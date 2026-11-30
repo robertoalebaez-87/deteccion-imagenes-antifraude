@@ -131,8 +131,7 @@ deteccion-imagenes-antifraude/
 - **Estrategia de ramas:** `feat/...`, `fix/...`, `docs/...`, `refactor/...`, `test/...`, `chore/...`; integración vía Pull Request.
 - **Commits:** [Conventional Commits](https://www.conventionalcommits.org/) —
   `feat:`, `fix:`, `docs:`, `refactor:`, `style:`, `test:`, `chore:`.
-- **Identidad git:** se toma del `git config` global; opcionalmente por carpeta vía
-  `includeIf` (ver §11).
+- **Identidad git:** se resuelve por carpeta vía `includeIf` (ver §11).
 
 ## 8. Flujo diario (commit + push)
 
@@ -174,15 +173,23 @@ git push
 
 > Configuración específica de la máquina local. **NO incluir en commits.**
 
-Hoy la identidad se toma del `git config` global:
+La identidad Git automática está configurada **por carpeta** con `includeIf`:
 
 ```ini
+# ~/.gitconfig
+[includeIf "gitdir/i:C:/Users/Papito/Desktop/deteccion-imagenes-antifraude/"]
+    path = C:/Users/Papito/.gitconfig-personal
+```
+
+```ini
+# ~/.gitconfig-personal
 [user]
     name = Roberto
     email = roberto_ale.baez@uaovirtual.edu.co
+[core]
+    sshCommand = ssh -i C:/Users/Papito/.ssh/id_ed25519 -o IdentitiesOnly=yes
 ```
 
-Opcional: para fijar nombre, correo y llave SSH **por carpeta** (por ejemplo, esta carpeta
-de proyectos), añade un bloque `includeIf` en `~/.gitconfig` que apunte a un archivo con tus
-datos y `sshCommand`. Guía completa (macOS/Windows) en el skill `jan-project-standard` →
-`references/git-identity.md`.
+La llave pública `~/.ssh/id_ed25519.pub` debe registrarse en GitHub (Settings → SSH and
+GPG keys → New SSH key). Guía completa (macOS/Windows) en el skill `jan-project-standard`
+→ `references/git-identity.md`.
