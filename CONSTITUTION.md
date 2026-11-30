@@ -1,7 +1,7 @@
 # CONSTITUTION — Deteccion Imagenes Antifraude
 
-> **Verdad central del proyecto.** Este documento define el propósito, el stack, la
-> estructura, las convenciones y el flujo de trabajo de `Deteccion Imagenes Antifraude`. Si algo aquí
+> **Verdad central del proyecto.** Este documento define el propósito, el alcance, el stack,
+> la estructura, las convenciones y el flujo de trabajo de `Deteccion Imagenes Antifraude`. Si algo aquí
 > contradice al código, el código manda **y este archivo se actualiza**.
 
 > ⚠️ **Directiva de mantenimiento:** cada vez que se realicen cambios significativos
@@ -118,7 +118,7 @@ deteccion-imagenes-antifraude/
 | Ruff | Lint + formato | `make lint` / `make format` |
 | `pytest` | Pruebas | `make test` |
 | `pre-commit` | Hooks antes de cada commit | `make pre-commit` |
-| GitHub Actions | CI (pre-commit + pruebas) | `.github/workflows/ci.yml` |
+| GitHub Actions | CI (pre-commit + `make check`) | `.github/workflows/ci.yml` |
 
 - Ningún commit se salta los hooks (`--no-verify` está prohibido salvo causa justificada y documentada).
 - La **CI debe estar en verde** antes de fusionar un Pull Request.
@@ -167,7 +167,7 @@ git push
 - [ ] Calibrar umbrales y métricas (ROC-AUC, precisión/recall).
 - [ ] Añadir *fixtures* sintéticos y pruebas de inferencia.
 - [ ] Generar el diagrama de arquitectura con Archify (`docs/arquitectura.*`).
-- [ ] Configurar el remoto y proteger `main`.
+- [ ] Publicar en GitHub y proteger `main`.
 
 ## 11. Configuración local (no trackear)
 
