@@ -1,0 +1,188 @@
+# CONSTITUTION — Deteccion Imagenes Antifraude
+
+> **Verdad central del proyecto.** Este documento define el propósito, el stack, la
+> estructura, las convenciones y el flujo de trabajo de `Deteccion Imagenes Antifraude`. Si algo aquí
+> contradice al código, el código manda **y este archivo se actualiza**.
+
+> ⚠️ **Directiva de mantenimiento:** cada vez que se realicen cambios significativos
+> (nuevas funcionalidades, cambios arquitectónicos, adición de clases/módulos o ajustes
+> de tecnologías), **se debe actualizar este archivo en el mismo commit** para mantener
+> la verdad central del proyecto bien documentada.
+
+---
+
+## 0. Identidad del proyecto
+
+| Campo | Valor |
+|-------|-------|
+| **Nombre** | Deteccion Imagenes Antifraude |
+| **Descripción** | Proyecto para reconocimiento de imagenes Real/Fake, que entrega un score auditable con revision humana en antifraude |
+| **Repositorio** | https://github.com/robertoalebaez-87/deteccion-imagenes-antifraude |
+| **Autoría** | Roberto — roberto_ale.baez@uaovirtual.edu.co |
+| **Licencia** | MIT |
+| **Rama principal** | `main` |
+| **Estado** | En construcción 🚧 |
+
+## 1. Propósito y no-propósito
+
+### Propósito
+
+Detectar si una imagen es **real** o **falsa** (generada o manipulada) y devolver un
+**score auditable** que permita **priorizar la revisión humana** en flujos antifraude.
+El sistema apoya al analista; no decide por él.
+
+### No-propósito
+
+No es un veredicto automático ni una decisión final de fraude. No reemplaza al revisor
+humano ni cubre otros vectores (documentos, texto, identidad o transacciones).
+
+## 2. Alcance
+
+### Dentro del alcance
+
+- Ingesta y preprocesamiento básico de imágenes.
+- Clasificación Real/Fake con **score calibrado en [0, 1]** y umbrales configurables.
+- Registro **auditable** por inferencia: hash de la imagen, versión del modelo, umbral y
+  marca de tiempo.
+- Interfaz (CLI/API) para integrarse en un flujo de revisión humana.
+
+### Fuera del alcance (por ahora)
+
+- Entrenamiento de modelos a gran escala (se parte de un modelo preentrenado).
+- Detección en video o audio (deepfakes multimedia).
+- Interfaz web de revisión (esta etapa expone CLI/API).
+- Decisiones automáticas de bloqueo o sanción.
+
+## 3. Stack técnico
+
+| Categoría | Tecnología |
+|-----------|------------|
+| **Lenguaje** | Python 3.13+ |
+| **Gestor de paquetes y entorno** | [`uv`](https://docs.astral.sh/uv/) |
+| **Build backend** | `uv_build` (src-layout) |
+| **Paquete Python** | `deteccion_imagenes_antifraude` |
+| **Testing** | [`pytest`](https://docs.pytest.org/) |
+| **Linting / Formato** | [Ruff](https://docs.astral.sh/ruff/) |
+| **Pre-commit** | [pre-commit](https://pre-commit.com) |
+| **CI/CD** | [GitHub Actions](.github/workflows/ci.yml) |
+| **Diagramas de arquitectura** | [Archify](https://github.com/tt-a1i/archify) (HTML interactivo en `docs/`) |
+| **Dependencias automáticas** | [Dependabot](.github/dependabot.yml) |
+
+> ⚠️ **Regla dura:** toda gestión de dependencias y entornos pasa por `uv`. Está
+> **prohibido** `pip` y `requirements.txt`.
+
+## 4. Estructura del repositorio
+
+```text
+deteccion-imagenes-antifraude/
+├── src/deteccion_imagenes_antifraude/  # código del paquete (src-layout)
+├── tests/                   # pruebas (pytest)
+├── docs/                    # documentación, ADRs e investigación
+├── .github/                 # gobernanza (PR/issue templates, CI, Dependabot, labels)
+├── .opencode/rules/         # reglas para agentes (tgrep)
+├── AGENTS.md                # contexto para agentes LLM
+├── CONSTITUTION.md          # este archivo — verdad central
+├── README.md                # puerta de entrada pública
+├── CONTRIBUTING.md          # guía de contribución
+├── CODE_OF_CONDUCT.md       # código de conducta
+├── Makefile                 # automatización de tareas
+├── pyproject.toml           # metadatos y dependencias (uv)
+├── uv.lock                  # lockfile determinista (versionado)
+├── .python-version          # versión de Python fijada
+└── .pre-commit-config.yaml  # hooks de calidad
+```
+
+## 5. Convenciones de código
+
+- **Estilo:** [PEP 8](https://peps.python.org/pep-0008/) y [PEP 257](https://peps.python.org/pep-0257/),
+  impuesto por **Ruff** (`line-length = 100`, comillas dobles).
+- **Tipado:** anotaciones en funciones y firmas públicas.
+- **Nomenclatura:** `snake_case` (funciones/variables), `PascalCase` (clases),
+  `UPPER_CASE` (constantes).
+- **Docstrings:** en módulos, clases y funciones públicas.
+- **Pruebas:** `pytest` con el patrón **AAA** (*Arrange · Act · Assert*).
+- **Idioma:** UI, comentarios y commits en español; identificadores de código en inglés.
+- **Reglas propias:**
+  - Toda inferencia devuelve un **score en `[0, 1]`**, una etiqueta y la **versión del
+    modelo**; nunca solo un booleano.
+  - El score **nunca** dispara acciones irreversibles: la decisión final es humana.
+  - Cada resultado se persiste con metadatos auditables (hash de imagen, modelo, umbral,
+    timestamp).
+  - Los datos de entrada no se versionan; las pruebas usan *fixtures* sintéticos.
+
+## 6. Calidad y automatización
+
+| Herramienta | Rol | Comando |
+|-------------|-----|---------|
+| `uv` | Entornos y dependencias | `uv sync` |
+| Ruff | Lint + formato | `make lint` / `make format` |
+| `pytest` | Pruebas | `make test` |
+| `pre-commit` | Hooks antes de cada commit | `make pre-commit` |
+| GitHub Actions | CI (pre-commit + pruebas) | `.github/workflows/ci.yml` |
+
+- Ningún commit se salta los hooks (`--no-verify` está prohibido salvo causa justificada y documentada).
+- La **CI debe estar en verde** antes de fusionar un Pull Request.
+- Toda dependencia nueva entra con `uv add` / `uv add --dev` (nunca editando `uv.lock` a mano).
+
+## 7. Repositorio y Git
+
+- **Remoto (SSH):** `git@github.com:robertoalebaez-87/deteccion-imagenes-antifraude.git`
+- **Rama principal:** `main`
+- **Estrategia de ramas:** `feat/...`, `fix/...`, `docs/...`, `refactor/...`, `test/...`, `chore/...`; integración vía Pull Request.
+- **Commits:** [Conventional Commits](https://www.conventionalcommits.org/) —
+  `feat:`, `fix:`, `docs:`, `refactor:`, `style:`, `test:`, `chore:`.
+- **Identidad git:** se toma del `git config` global; opcionalmente por carpeta vía
+  `includeIf` (ver §11).
+
+## 8. Flujo diario (commit + push)
+
+```bash
+# 1. Ver cambios
+git status
+
+# 2. Verificación completa (lint + formato + pruebas)
+make check
+
+# 3. Agregar y commitear (los hooks se ejecutan solos)
+git add -A
+git commit -m "tipo: mensaje descriptivo"
+
+# 4. Subir a GitHub
+git push
+```
+
+## 9. Historial de decisiones técnicas
+
+| Fecha | Decisión | Motivo |
+|-------|----------|--------|
+| 2026-11-30 | Adoptar `uv` como gestor único de entornos y dependencias | Reproducibilidad; prohibido `pip`/`requirements.txt` |
+| 2026-11-30 | Adoptar Ruff (lint + formato) y pre-commit | Calidad automatizada antes de cada commit |
+| 2026-11-30 | Adoptar Conventional Commits | Historial legible y automatizable |
+| 2026-11-30 | Adoptar licencia MIT y `CONSTITUTION.md` como fuente única de verdad | Claridad legal y operativa |
+| 2026-11-30 | Salida = score auditable + revisión humana (no veredicto automático) | Reduce falsos positivos y garantiza trazabilidad antifraude |
+
+## 10. Notas y tareas pendientes
+
+- [ ] Definir el modelo base y el pipeline de inferencia.
+- [ ] Implementar la CLI/API de scoring auditable.
+- [ ] Calibrar umbrales y métricas (ROC-AUC, precisión/recall).
+- [ ] Añadir *fixtures* sintéticos y pruebas de inferencia.
+- [ ] Generar el diagrama de arquitectura con Archify (`docs/arquitectura.*`).
+- [ ] Configurar el remoto y proteger `main`.
+
+## 11. Configuración local (no trackear)
+
+> Configuración específica de la máquina local. **NO incluir en commits.**
+
+Hoy la identidad se toma del `git config` global:
+
+```ini
+[user]
+    name = Roberto
+    email = roberto_ale.baez@uaovirtual.edu.co
+```
+
+Opcional: para fijar nombre, correo y llave SSH **por carpeta** (por ejemplo, esta carpeta
+de proyectos), añade un bloque `includeIf` en `~/.gitconfig` que apunte a un archivo con tus
+datos y `sshCommand`. Guía completa (macOS/Windows) en el skill `jan-project-standard` →
+`references/git-identity.md`.
