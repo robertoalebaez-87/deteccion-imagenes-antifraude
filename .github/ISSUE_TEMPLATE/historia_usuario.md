@@ -15,10 +15,10 @@ labels: user story
 - [ ] Criterio 2
 
 ### Trazabilidad
-- **SP (h):** 
+- **SP (h):**
 - **Ticket:** `TKT-XX`
 - **Prueba:** `TST-XX`
-- **Gantt:** 
+- **Gantt:**
 
 ### Definición de Hecho (DoD)
 - [ ] Código implementado y funcionando
