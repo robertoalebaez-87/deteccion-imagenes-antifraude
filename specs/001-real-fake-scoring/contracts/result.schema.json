@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/robertoalebaez-87/deteccion-imagenes-antifraude/contracts/result.schema.json",
+  "title": "Evaluacion",
+  "description": "Resultado auditable de una evaluación Real/Fake.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "image_hash",
+    "label",
+    "score",
+    "model_version",
+    "threshold",
+    "source",
+    "low_confidence",
+    "recommendation",
+    "created_at",
+    "retention_days"
+  ],
+  "properties": {
+    "image_hash": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$",
+      "description": "SHA-256 hexadecimal del contenido de la imagen."
+    },
+    "label": {
+      "type": "string",
+      "enum": ["real", "fake"]
+    },
+    "score": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "model_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "threshold": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "source": {
+      "type": "string",
+      "enum": ["local", "external"]
+    },
+    "low_confidence": {
+      "type": "boolean"
+    },
+    "recommendation": {
+      "type": "string",
+      "enum": ["review_priority", "standard_flow"]
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "retention_days": {
+      "type": "integer",
+      "minimum": 1
+    }
+  }
+}
