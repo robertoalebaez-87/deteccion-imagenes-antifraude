@@ -21,7 +21,7 @@
 | **Autoría** | Roberto — roberto_ale.baez@uaovirtual.edu.co |
 | **Licencia** | MIT |
 | **Rama principal** | `main` |
-| **Estado** | En construcción 🚧 |
+| **Estado** | MVP implementado (en calibración) 🧪 |
 
 ## 1. Propósito y no-propósito
 
@@ -77,6 +77,8 @@ humano ni cubre otros vectores (documentos, texto, identidad o transacciones).
 deteccion-imagenes-antifraude/
 ├── src/deteccion_imagenes_antifraude/  # código del paquete (src-layout)
 ├── tests/                   # pruebas (pytest)
+├── scripts/                 # arnés de exactitud y benchmark
+├── specs/                   # especificaciones y planes (Spec-Kit)
 ├── docs/                    # documentación, ADRs e investigación
 ├── .github/                 # gobernanza (PR/issue templates, CI, Dependabot, labels)
 ├── .opencode/rules/         # reglas para agentes (tgrep)
@@ -159,13 +161,18 @@ git push
 | 2026-11-30 | Adoptar Conventional Commits | Historial legible y automatizable |
 | 2026-11-30 | Adoptar licencia MIT y `CONSTITUTION.md` como fuente única de verdad | Claridad legal y operativa |
 | 2026-11-30 | Salida = score auditable + revisión humana (no veredicto automático) | Reduce falsos positivos y garantiza trazabilidad antifraude |
+| 2026-12-04 | CLI `evaluate` con salida `text`/`json` y códigos `0/2/3/4` | Integración legible y consumible por herramientas (FR-006, FR-009) |
+| 2026-12-04 | Registro auditable JSONL append-only con `flush`+`fsync` y reconstrucción tolerante | Garantiza auditoría antes de reportar y tolera escrituras truncadas (FR-005, FR-010) |
+| 2026-12-04 | Respaldo externo *opt-in* deshabilitado por defecto | Evita enviar imágenes a terceros sin consentimiento explícito (FR-011) |
+| 2026-12-04 | Configuración TOML + entorno con precedencia CLI > entorno > TOML > defaults | Umbral y retención configurables con política clara (FR-004, Q1, Q3) |
+| 2026-12-05 | Nombrar el umbral de decisión como **tau (umbral)**; flag `--tau` (alias `--threshold`) y default `0.5` | Terminología explícita y validada contra la card de `king1oo1/deepfake-model` (veredicto `fake` si `fake_prob > 50%`) |
 
 ## 10. Notas y tareas pendientes
 
-- [ ] Definir el modelo base y el pipeline de inferencia.
-- [ ] Implementar la CLI/API de scoring auditable.
-- [ ] Calibrar umbrales y métricas (ROC-AUC, precisión/recall).
-- [ ] Añadir *fixtures* sintéticos y pruebas de inferencia.
+- [x] Definir el modelo base y el pipeline de inferencia.
+- [x] Implementar la CLI/API de scoring auditable.
+- [ ] Calibrar umbrales y métricas (ROC-AUC, precisión/recall) sobre el conjunto de referencia.
+- [x] Añadir *fixtures* sintéticos y pruebas de inferencia.
 - [ ] Generar el diagrama de arquitectura con Archify (`docs/arquitectura.*`).
 - [ ] Publicar en GitHub y proteger `main`.
 

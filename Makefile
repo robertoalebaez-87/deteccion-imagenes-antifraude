@@ -5,7 +5,7 @@
 SHELL := /bin/bash
 
 .DEFAULT_GOAL := help
-.PHONY: help install dev pre-commit-install pre-commit lint format format-check test check build clean
+.PHONY: help install dev pre-commit-install pre-commit lint format format-check test check build clean run
 
 help: ## Muestra esta ayuda
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
@@ -37,6 +37,9 @@ check: lint format-check test ## Verificación completa (lint + formato + prueba
 
 build: ## Construye el paquete (sdist + wheel)
 	uv build
+
+run: ## Evalua una imagen por nombre (make run IMAGEN=foto_local.jpg)
+	uv run deteccion-imagenes-antifraude evaluate "$(IMAGEN)"
 
 clean: ## Limpia cachés y artefactos
 	rm -rf .pytest_cache .ruff_cache .mypy_cache dist build htmlcov .coverage
