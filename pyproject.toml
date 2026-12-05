@@ -16,7 +16,17 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Typing :: Typed",
 ]
-dependencies = []
+dependencies = [
+    "gradio-client>=2.7.2",
+    "huggingface-hub>=2.5.0",
+    "mlflow>=3.18.0",
+    "pillow>=13.0.0",
+    "torch>=2.15.0",
+    "transformers>=5.26.0",
+]
+
+[project.scripts]
+deteccion-imagenes-antifraude = "deteccion_imagenes_antifraude.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/robertoalebaez-87/deteccion-imagenes-antifraude"

@@ -49,3 +49,6 @@ node_modules/
 
 # Índice de tgrep
 .tgrep/
+
+# Datos locales del scoring (registro auditable y configuracion)
+.deteccion/

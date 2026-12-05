@@ -33,6 +33,7 @@ No emite un veredicto automático: el analista conserva la decisión final.
 - [Estado del proyecto](#-estado-del-proyecto)
 - [Stack tecnológico](#-stack-tecnológico)
 - [Primeros pasos](#-primeros-pasos)
+- [Uso de la CLI](#-uso-de-la-cli)
 - [Calidad y automatización](#-calidad-y-automatización)
 - [Arquitectura del proyecto](#-arquitectura-del-proyecto)
 - [Estructura del repositorio](#-estructura-del-repositorio)
@@ -45,8 +46,8 @@ No emite un veredicto automático: el analista conserva la decisión final.
 |------|:------:|
 | Estructura del repositorio y entorno (`uv`) | ✅ |
 | Constitución técnica y gobernanza | ✅ |
-| Primera funcionalidad | ⏳ |
-| Suite de pruebas | ⏳ |
+| Primera funcionalidad (evaluación Real/Fake) | ✅ |
+| Suite de pruebas | ✅ |
 
 ## 🛠️ Stack tecnológico
 
@@ -87,6 +88,26 @@ make check   # lint + formato + pruebas
 > ⚠️ **Regla del proyecto:** toda gestión de dependencias y entornos pasa por `uv`.
 > Está **prohibido** `pip` y `requirements.txt`.
 
+## 🖥️ Uso de la CLI
+
+Evalúa una imagen y obtén un score auditable (no bloquea ni sanciona: solo prioriza la revisión):
+
+```bash
+uv run deteccion-imagenes-antifraude evaluate ./muestra.jpg
+uv run deteccion-imagenes-antifraude evaluate ./muestra.png --format json
+uv run deteccion-imagenes-antifraude evaluate ./muestra.webp --tau 0.7
+```
+
+Configura `image_dir` (en `.deteccion/config.toml` o `DETECCION_IMAGE_DIR`) para evaluar con solo el
+nombre, o usa el atajo `make run IMAGEN=foto_local.jpg`.
+
+La salida en texto es un reporte con veredicto, confianza y porcentajes Real/Fake; el `score` en
+`[0,1]`, el modelo, el **tau (umbral)** y la línea del registro auditable (`./.deteccion/audit.jsonl`)
+se exponen con `--format json`. El tau (umbral) es ajustable (`--tau`, alias `--threshold`, o
+`DETECCION_THRESHOLD` / TOML). Códigos de salida: `0` éxito, `2` entrada inválida, `3` fuentes no
+disponibles, `4` error de configuración. El respaldo externo es **opt-in** (`--allow-external`).
+Guía completa: [`docs/uso-cli.md`](./docs/uso-cli.md).
+
 ## ✅ Calidad y automatización
 
 | Herramienta | Rol |
@@ -103,6 +124,7 @@ make check   # lint + formato + pruebas
 | `make check` | Verificación completa (lint + formato + pruebas). |
 | `make lint` / `make format` | Ruff. |
 | `make test` | `pytest`. |
+| `make run` | Evalúa una imagen por nombre (`make run IMAGEN=foto_local.jpg`). |
 | `make build` | Construye el paquete (sdist + wheel). |
 
 ## 🗺️ Arquitectura del proyecto
@@ -124,6 +146,8 @@ Mapa de arquitectura interactivo (autocontenido, generado con [Archify](https://
 deteccion-imagenes-antifraude/
 ├── src/deteccion_imagenes_antifraude/   # código del paquete
 ├── tests/                              # pruebas
+├── scripts/                            # arnés de exactitud y benchmark
+├── specs/                              # especificaciones y planes (Spec-Kit)
 ├── docs/                               # documentación
 ├── CONSTITUTION.md                     # verdad central del proyecto
 ├── README.md                           # este archivo
