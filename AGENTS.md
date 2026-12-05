@@ -59,6 +59,33 @@ make test      # pytest
 
 ---
 
+## Revisión de código con IA: GGA
+
+El hook `gga` (Gentleman Guardian Angel) se ejecuta **antes** que el resto de hooks
+de pre-commit y revisa los archivos *staged* (`.py`, `.toml`, `.yaml`, `.yml`) contra
+las reglas de este archivo. Si detecta violaciones, bloquea el commit.
+
+```bash
+gga version      # GGA debe estar instalado (v2.10.1+)
+gga run          # revisa manualmente lo que está staged
+gga run --no-cache   # ignora la caché de archivos ya aprobados
+```
+
+- **Requisito local:** GGA es una herramienta de sistema (no una dependencia Python).
+  Instalación: `brew install gentleman-programming/tap/gga` o clonar
+  <https://github.com/Gentleman-Programming/gentleman-guardian-angel> y ejecutar
+  `bash install.sh`. En Windows requiere **Git Bash** y `gga` en el `PATH`.
+- **Configuración:** `.gga` (provider y modelo). El estándar revisado es `AGENTS.md`.
+- **Agente:** `.opencode/agents/gga-reviewer.md` limita la revisión a una sola
+  respuesta sin herramientas, para que la línea `STATUS:` quede al inicio.
+- **Modo actual:** `STRICT_MODE="false"` en `.gga` — si el proveedor falla (cuota,
+  red, timeout) o la respuesta es ambigua, el commit continúa con advertencia; solo
+  un `STATUS: FAILED` explícito lo bloquea. Cambia a `"true"` para máximo rigor.
+- Si no tienes GGA instalado, retira temporalmente el bloque `repo: local` del
+  `.pre-commit-config.yaml`; no uses `--no-verify` (prohibido por `CONSTITUTION.md`).
+
+---
+
 ## Búsqueda de código: `tgrep`
 
 Si [`tgrep`](https://github.com/microsoft/tgrep) está instalado, úsalo para búsquedas de

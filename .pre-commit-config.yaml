@@ -11,6 +11,19 @@ minimum_pre_commit_version: "3.7.0"
 fail_fast: false
 
 repos:
+  # --- Gentleman Guardian Angel: revisión de código con IA ---
+  # Config en `.gga`; estándares en `AGENTS.md`. Corre primero para bloquear
+  # el commit antes de que el resto de hooks toquen archivos.
+  - repo: local
+    hooks:
+      - id: gga
+        name: Gentleman Guardian Angel (revisión con IA)
+        entry: gga run
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-commit]
+
   # --- Higiene general de archivos ---
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0

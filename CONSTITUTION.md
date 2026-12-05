@@ -64,6 +64,7 @@ humano ni cubre otros vectores (documentos, texto, identidad o transacciones).
 | **Testing** | [`pytest`](https://docs.pytest.org/) |
 | **Linting / Formato** | [Ruff](https://docs.astral.sh/ruff/) |
 | **Pre-commit** | [pre-commit](https://pre-commit.com) |
+| **Revisión de código con IA** | [GGA](https://github.com/Gentleman-Programming/gentleman-guardian-angel) (`gga` + `.gga`) |
 | **CI/CD** | [GitHub Actions](.github/workflows/ci.yml) |
 | **Diagramas de arquitectura** | [Archify](https://github.com/tt-a1i/archify) (HTML interactivo en `docs/`) |
 | **Dependencias automáticas** | [Dependabot](.github/dependabot.yml) |
@@ -120,11 +121,15 @@ deteccion-imagenes-antifraude/
 | Ruff | Lint + formato | `make lint` / `make format` |
 | `pytest` | Pruebas | `make test` |
 | `pre-commit` | Hooks antes de cada commit | `make pre-commit` |
+| GGA (`gga`) | Revisión del diff staged contra `AGENTS.md` con IA | `gga run` |
 | GitHub Actions | CI (pre-commit + `make check`) | `.github/workflows/ci.yml` |
 
 - Ningún commit se salta los hooks (`--no-verify` está prohibido salvo causa justificada y documentada).
 - La **CI debe estar en verde** antes de fusionar un Pull Request.
 - Toda dependencia nueva entra con `uv add` / `uv add --dev` (nunca editando `uv.lock` a mano).
+- **GGA es una herramienta de sistema, no una dependencia Python.** Se instala aparte
+  (ver `AGENTS.md`); el hook `gga` vive en `.pre-commit-config.yaml` y requiere `gga`
+  en el `PATH` (en Windows, Git Bash). El provider y el modelo se configuran en `.gga`.
 
 ## 7. Repositorio y Git
 
@@ -166,6 +171,7 @@ git push
 | 2026-12-04 | Respaldo externo *opt-in* deshabilitado por defecto | Evita enviar imágenes a terceros sin consentimiento explícito (FR-011) |
 | 2026-12-04 | Configuración TOML + entorno con precedencia CLI > entorno > TOML > defaults | Umbral y retención configurables con política clara (FR-004, Q1, Q3) |
 | 2026-12-05 | Nombrar el umbral de decisión como **tau (umbral)**; flag `--tau` (alias `--threshold`) y default `0.5` | Terminología explícita y validada contra la card de `king1oo1/deepfake-model` (veredicto `fake` si `fake_prob > 50%`) |
+| 2026-12-05 | Adoptar GGA como revisor de IA de los archivos staged, integrado en pre-commit | Detecta desviaciones de `AGENTS.md` antes del commit; el hook bloquea si el modelo reporta `FAILED` |
 
 ## 10. Notas y tareas pendientes
 

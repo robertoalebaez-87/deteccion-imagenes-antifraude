@@ -1,0 +1,33 @@
+# Gentleman Guardian Angel Configuration
+# https://github.com/Gentleman-Programming/gentleman-guardian-angel
+
+# AI Provider (required)
+# Options: claude, gemini, codex, opencode, cursor[:model], kilo[:model], kiro,
+#          ollama:<model>, lmstudio[:model], github:<model>, minimax[:model]
+# Se fija el modelo explícitamente para que el hook no dependa del último
+# modelo usado en OpenCode.
+PROVIDER="opencode:opencode/big-pickle"
+
+# File patterns to include in review (comma-separated)
+# GGA solo entiende patrones de sufijo (*.ext) o nombres exactos.
+FILE_PATTERNS="*.py,*.toml,*.yaml,*.yml"
+
+# File patterns to exclude from review (comma-separated)
+EXCLUDE_PATTERNS="*.lock"
+
+# File containing code review rules
+# Se reutiliza el AGENTS.md del proyecto como fuente de estándares.
+RULES_FILE="AGENTS.md"
+
+# Strict mode: fail if AI response is ambiguous
+# false = un fallo del proveedor (cuota, red, timeout) o una respuesta ambigua
+# NO bloquea el commit; solo bloquea un `STATUS: FAILED` explícito.
+# Pon "true" si prefieres que cualquier duda detenga el commit.
+STRICT_MODE="false"
+
+# Timeout in seconds for AI provider response (default: 300)
+TIMEOUT="300"
+
+# Agente de OpenCode sin herramientas: evita que la traza de tool-calls
+# desplace la línea STATUS fuera de las primeras 30 que GGA parsea.
+OPENCODE_AGENT="gga-reviewer"
