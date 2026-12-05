@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 from collections.abc import Callable, Mapping
@@ -168,3 +169,74 @@ def evaluate_and_audit(
     )
     audit_line = append_record(Path(config.audit_path), evaluation)
     return EvaluationOutcome(evaluation=evaluation, audit_line=audit_line)
+
+
+def saliency_overlay(image_path: Path) -> str | None:
+    """PNG data-URL con las zonas que mas pesan en la clase dominante del modelo.
+
+    Usa el gradiente de la clase ganadora respecto a los pixeles de entrada.
+    Devuelve None si el modelo local no esta disponible o algo falla: nunca
+    interrumpe una evaluacion.
+    """
+    try:
+        import base64
+        import io
+
+        import numpy as np
+        import torch
+        from PIL import Image
+
+        processor, model = _load_local_model()
+        with Image.open(image_path) as image:
+            rgb = image.convert("RGB")
+
+        inputs = processor(images=rgb, return_tensors="pt")
+        pixels = inputs["pixel_values"].detach().requires_grad_(True)
+        inputs["pixel_values"] = pixels
+
+        model.zero_grad(set_to_none=True)
+        with torch.enable_grad():
+            logits = model(**inputs).logits[0]
+            target = int(torch.argmax(logits))
+            logits[target].backward()
+
+        grads = pixels.grad
+        if grads is None:
+            return None
+        heat = grads[0].abs().sum(dim=0)
+        maximum = float(heat.max())
+        if maximum <= 0.0:
+            return None
+        heat = (heat / maximum).detach().cpu().numpy()
+
+        heat_img = Image.fromarray((heat * 255).astype("uint8"), mode="L")
+        heat_img = heat_img.resize(rgb.size, Image.Resampling.BILINEAR)
+
+        width, height = rgb.size
+        alpha = (np.asarray(heat_img, dtype=np.uint8).astype(np.float32) * 0.75).astype("uint8")
+        tint = np.zeros((height, width, 4), dtype=np.uint8)
+        tint[..., 0] = 157
+        tint[..., 1] = 28
+        tint[..., 2] = 37
+        tint[..., 3] = alpha
+        overlay = Image.alpha_composite(rgb.convert("RGBA"), Image.fromarray(tint, "RGBA"))
+
+        if overlay.width > 1024:
+            ratio = 1024 / overlay.width
+            overlay = overlay.resize((1024, max(1, round(overlay.height * ratio))))
+        buffer = io.BytesIO()
+        overlay.save(buffer, format="PNG", optimize=True)
+        encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+        return f"data:image/png;base64,{encoded}"
+    except Exception:
+        return None
+    finally:
+        _release_gradients()
+
+
+def _release_gradients() -> None:
+    """Libera los gradientes del modelo cacheado tras un mapa de saliencia."""
+    if _LOCAL_CACHE is None:
+        return
+    with contextlib.suppress(Exception):
+        _LOCAL_CACHE[1].zero_grad(set_to_none=True)

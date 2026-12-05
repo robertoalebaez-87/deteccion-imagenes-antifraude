@@ -15,7 +15,8 @@ from starlette.concurrency import run_in_threadpool
 from .config import load_config
 from .entities import Configuration
 from .errors import ConfigurationError, InvalidInputError, SourcesUnavailableError
-from .inference import evaluate_and_audit
+from .explain import explain_evaluation
+from .inference import evaluate_and_audit, saliency_overlay
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 MAX_BATCH_FILES = 20
@@ -69,7 +70,17 @@ async def _evaluate_upload(upload: UploadFile, config: Configuration) -> dict[st
         temp_path = Path(temporary.name)
     try:
         outcome = await run_in_threadpool(evaluate_and_audit, temp_path, config)
-        return {**outcome.evaluation.as_record(), "audit_line": outcome.audit_line}
+        saliency = None
+        if outcome.evaluation.source == "local":
+            saliency = await run_in_threadpool(saliency_overlay, temp_path)
+        return {
+            **outcome.evaluation.as_record(),
+            "audit_line": outcome.audit_line,
+            "explanation": explain_evaluation(
+                outcome.evaluation, has_saliency=saliency is not None
+            ),
+            "saliency_png": saliency,
+        }
     except InvalidInputError as exc:
         raise _error(422, str(exc), exc.exit_code) from exc
     except SourcesUnavailableError as exc:

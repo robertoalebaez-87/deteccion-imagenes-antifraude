@@ -21,6 +21,10 @@ const scoreDelta = document.getElementById("score-delta");
 const labelValue = document.getElementById("label-value");
 const confidenceValue = document.getElementById("confidence-value");
 const flags = document.getElementById("flags");
+const whySection = document.getElementById("why");
+const whySummary = document.getElementById("why-summary");
+const whyReasons = document.getElementById("why-reasons");
+const toggleSaliency = document.getElementById("toggle-saliency");
 const hashValue = document.getElementById("hash-value");
 const copyHash = document.getElementById("copy-hash");
 const modelValue = document.getElementById("model-value");
@@ -61,6 +65,9 @@ const RECOMMENDATIONS = {
 
 const historyItems = [];
 let currentObjectUrl = null;
+let currentSaliencySrc = null;
+let preSaliencySrc = "";
+let showingSaliency = false;
 let currentHash = "";
 let copyTimer = null;
 let controller = null;
@@ -125,6 +132,10 @@ function validate(file) {
 function showPreview(file) {
   if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
   currentObjectUrl = URL.createObjectURL(file);
+  currentSaliencySrc = null;
+  showingSaliency = false;
+  toggleSaliency.hidden = true;
+  toggleSaliency.textContent = "Mapa de calor";
   preview.src = currentObjectUrl;
   preview.alt = `Vista previa de ${file.name}`;
   fileMeta.textContent = `${file.name} · ${formatBytes(file.size)}`;
@@ -493,6 +504,25 @@ function renderResult(data) {
   }
   flags.hidden = notes.length === 0;
 
+  whyReasons.innerHTML = "";
+  const explanation = data.explanation;
+  if (explanation && Array.isArray(explanation.reasons)) {
+    whySummary.textContent = explanation.summary || "";
+    for (const reason of explanation.reasons) {
+      const item = document.createElement("li");
+      item.textContent = reason;
+      whyReasons.append(item);
+    }
+    whySection.hidden = false;
+  } else {
+    whySection.hidden = true;
+  }
+
+  currentSaliencySrc = data.saliency_png || null;
+  showingSaliency = false;
+  toggleSaliency.textContent = "Mapa de calor";
+  toggleSaliency.hidden = !currentSaliencySrc;
+
   currentHash = data.image_hash;
   hashValue.textContent = `${data.image_hash.slice(0, 12)}…${data.image_hash.slice(-8)}`;
   hashValue.title = data.image_hash;
@@ -650,6 +680,21 @@ document.addEventListener("paste", (event) => {
 
 copyHash.addEventListener("click", copyCurrentHash);
 
+toggleSaliency.addEventListener("click", () => {
+  if (!currentSaliencySrc) return;
+  if (!showingSaliency) {
+    preSaliencySrc = preview.src;
+    preview.src = currentSaliencySrc;
+    preview.alt = "Mapa de calor: zonas que más pesaron en la predicción";
+    toggleSaliency.textContent = "Imagen original";
+  } else {
+    preview.src = preSaliencySrc;
+    preview.alt = "Imagen en análisis";
+    toggleSaliency.textContent = "Mapa de calor";
+  }
+  showingSaliency = !showingSaliency;
+});
+
 // ---------- Modo demostración (?demo=1 | ?demo=2) ----------
 // Permite revisar el diseño sin cargar el modelo. Nunca llama a /predict.
 
@@ -666,6 +711,15 @@ const DEMO_CASES = {
     created_at: "2026-12-05T18:30:00Z",
     retention_days: 365,
     audit_line: 12,
+    explanation: {
+      summary: "El modelo favorece la clase fake: score 0.87 ≥ τ 0.50.",
+      reasons: [
+        "Probabilidad estimada de imagen sintética: 87.0%, por encima del umbral τ=0.50 (+37.0 puntos).",
+        "La probabilidad máxima supera el piso de confianza (0.60).",
+        "El score es una probabilidad global de la imagen completa: el modelo no señala artefactos concretos. El mapa de calor resalta las zonas que más pesaron en su clase dominante.",
+      ],
+    },
+    saliency_png: demoSaliency(),
   },
   2: {
     image_hash: "4c1d0b8e2f6a9d3c5e7b1f4a8c0d2e6b9f3a5c7e1d4b8f0a2c6e9d3b5f7a1c4e",
@@ -679,6 +733,16 @@ const DEMO_CASES = {
     created_at: "2026-12-05T18:42:00Z",
     retention_days: 365,
     audit_line: 13,
+    explanation: {
+      summary: "El modelo favorece la clase real: score 0.38 < τ 0.50.",
+      reasons: [
+        "Probabilidad estimada de imagen sintética: 38.0%, por debajo del umbral τ=0.50 (-12.0 puntos).",
+        "El modelo no es concluyente: su probabilidad máxima quedó por debajo del piso de confianza (0.60). Conviene revisión humana.",
+        "La inferencia se hizo en un Space externo (MaaS), no en el modelo local.",
+        "El score es una probabilidad global de la imagen completa: el modelo no señala artefactos concretos. El mapa de calor resalta las zonas que más pesaron en su clase dominante.",
+      ],
+    },
+    saliency_png: demoSaliency(),
   },
 };
 
@@ -694,6 +758,27 @@ function demoPortrait() {
     <rect x="120" y="330" width="330" height="240" fill="#8d867a" opacity=".55"/>
     <rect x="300" y="120" width="190" height="190" fill="#a89f8e" opacity=".7"/>
     <path d="M0 620 L960 520 L960 720 L0 720 Z" fill="#a39a88" opacity=".6"/>
+  </svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+function demoSaliency() {
+  const grid = Array.from(
+    { length: 17 },
+    (_, i) => `<line x1="${i * 60}" y1="0" x2="${i * 60}" y2="720"/>`,
+  ).join("");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="960" height="720" viewBox="0 0 960 720">
+    <rect width="960" height="720" fill="#d6d2c8"/>
+    <g stroke="#bcb6a8" stroke-width="1">${grid}</g>
+    <circle cx="640" cy="250" r="210" fill="#c2b49c" opacity=".8"/>
+    <rect x="120" y="330" width="330" height="240" fill="#8d867a" opacity=".55"/>
+    <rect x="300" y="120" width="190" height="190" fill="#a89f8e" opacity=".7"/>
+    <path d="M0 620 L960 520 L960 720 L0 720 Z" fill="#a39a88" opacity=".6"/>
+    <defs>
+      <radialGradient id="heat"><stop offset="0" stop-color="#9d1c25" stop-opacity=".7"/><stop offset="1" stop-color="#9d1c25" stop-opacity="0"/></radialGradient>
+    </defs>
+    <circle cx="640" cy="250" r="270" fill="url(#heat)"/>
+    <circle cx="250" cy="450" r="190" fill="url(#heat)" opacity=".65"/>
   </svg>`;
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }

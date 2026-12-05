@@ -116,7 +116,12 @@
       <figure class="photo panel" id="photo" hidden>
         <header class="panel-head">
           <h2>Imagen</h2>
-          <span class="panel-meta" id="file-meta"></span>
+          <div class="panel-tools">
+            <span class="panel-meta" id="file-meta"></span>
+            <button type="button" class="button-quiet" id="toggle-saliency" hidden>
+              Mapa de calor
+            </button>
+          </div>
         </header>
         <div class="photo-body">
           <img id="preview" alt="" />
@@ -172,6 +177,12 @@
           </dl>
 
           <ul class="flags" id="flags" hidden></ul>
+
+          <section class="why" id="why" hidden>
+            <h3 class="why-title">Por qué</h3>
+            <p class="why-summary" id="why-summary"></p>
+            <ul class="why-reasons" id="why-reasons"></ul>
+          </section>
         </div>
       </section>
 
