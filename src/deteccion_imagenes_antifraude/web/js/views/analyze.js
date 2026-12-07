@@ -89,7 +89,7 @@ export async function renderAnalyze(host, ctx) {
   `;
   host.append(layout);
 
-  layout.querySelector("[data-action='docs']").addEventListener("click", () => {
+  host.querySelector("[data-action='docs']")?.addEventListener("click", () => {
     window.open("/api/docs", "_blank", "noopener");
   });
 
