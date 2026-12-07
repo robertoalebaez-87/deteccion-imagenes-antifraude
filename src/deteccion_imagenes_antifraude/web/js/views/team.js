@@ -3,6 +3,7 @@ import {
   PERMISSIONS,
   emptyState,
   esc,
+  fmtBytes,
   fmtDateTime,
   hasPermission,
   openModal,
@@ -336,6 +337,9 @@ export async function renderSystem(host, ctx) {
                   ? `Configurado · ${esc(capabilities.smtp_from || "")}`
                   : "Sin configurar"
               }</dd></div>
+              <div><dt>Ingesta</dt><dd>${fmtBytes(
+                capabilities.max_upload_bytes,
+              )} por imagen · ${capabilities.max_batch_files} por lote</dd></div>
             </dl>
           </div>
         </section>

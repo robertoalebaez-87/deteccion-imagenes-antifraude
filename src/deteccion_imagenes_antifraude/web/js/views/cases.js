@@ -368,9 +368,10 @@ export async function openCaseDetail(caseId, ctx, onChanged) {
         ${["Resumen", "Explicación", "Detectores", "Metadatos", "Observaciones", "Historial"]
           .map(
             (label, index) =>
-              `<button class="tab ${index === 0 ? "is-active" : ""}" role="tab" data-tab="${
-                index + 1
-              }">${label}</button>`,
+              `<button class="tab ${index === 0 ? "is-active" : ""}" role="tab"
+                 id="case-tab-${index + 1}" aria-selected="${index === 0}"
+                 aria-controls="case-panel-${index + 1}" tabindex="${index === 0 ? 0 : -1}"
+                 data-tab="${index + 1}">${label}</button>`,
           )
           .join("")}
       </div>
@@ -392,14 +393,39 @@ export async function openCaseDetail(caseId, ctx, onChanged) {
     size: "xl",
   });
 
-  body.querySelectorAll("[role='tab']").forEach((tab) => {
-    tab.addEventListener("click", () => {
-      body.querySelectorAll("[role='tab']").forEach((item) => {
-        item.classList.toggle("is-active", item === tab);
-      });
-      body.querySelectorAll("[data-panel]").forEach((panel) => {
-        panel.hidden = panel.dataset.panel !== tab.dataset.tab;
-      });
+  const tabs = [...body.querySelectorAll("[role='tab']")];
+  const panels = [...body.querySelectorAll("[data-panel]")];
+  panels.forEach((panel) => {
+    panel.setAttribute("role", "tabpanel");
+    panel.id = `case-panel-${panel.dataset.panel}`;
+    panel.setAttribute("aria-labelledby", `case-tab-${panel.dataset.panel}`);
+  });
+
+  const activateTab = (tab) => {
+    tabs.forEach((item) => {
+      const active = item === tab;
+      item.classList.toggle("is-active", active);
+      item.setAttribute("aria-selected", String(active));
+      item.tabIndex = active ? 0 : -1;
+    });
+    panels.forEach((panel) => {
+      panel.hidden = panel.dataset.panel !== tab.dataset.tab;
+    });
+  };
+
+  tabs.forEach((tab) => {
+    tab.addEventListener("click", () => activateTab(tab));
+    tab.addEventListener("keydown", (event) => {
+      const index = tabs.indexOf(tab);
+      let target = null;
+      if (event.key === "ArrowRight") target = tabs[(index + 1) % tabs.length];
+      if (event.key === "ArrowLeft") target = tabs[(index - 1 + tabs.length) % tabs.length];
+      if (event.key === "Home") target = tabs[0];
+      if (event.key === "End") target = tabs[tabs.length - 1];
+      if (!target) return;
+      event.preventDefault();
+      activateTab(target);
+      target.focus();
     });
   });
 

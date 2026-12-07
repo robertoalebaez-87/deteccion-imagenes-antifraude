@@ -16,6 +16,8 @@ Documentos de referencia:
 
 - [`arquitectura-plataforma.md`](./arquitectura-plataforma.md): capas, API, roles, flujo
   de análisis y despliegue de la plataforma.
+- [`qa/evaluacion-forense.md`](./qa/evaluacion-forense.md): evaluación de QA con
+  Chromium/Playwright, hallazgos corregidos y pruebas que los fijan.
 - [`uso-cli.md`](./uso-cli.md): uso del comando `deteccion-imagenes-antifraude`.
 - [`dataset-referencia.md`](./dataset-referencia.md): procedencia del dataset.
 

@@ -497,3 +497,93 @@ def test_login_invalido_muestra_error(browser: Any, base_url: str) -> None:
         expect(page.locator("#login-error")).to_contain_text("correo o contrasena incorrectos")
     finally:
         context.close()
+
+
+# ------------------------------------------------- endurecimiento y a11y
+def test_limite_de_carga_refleja_el_del_servidor(page: Any, base_url: str) -> None:
+    _go(page, base_url, "analyze")
+
+    # El fixture configura 2 MB; la interfaz debe anunciar ese limite y no 20 MB.
+    expect(page.locator("[data-dropzone]")).to_be_visible()
+    expect(page.locator("#view")).to_contain_text("hasta 2.0 MB")
+    assert "20.0 MB" not in page.locator("#view").inner_text()
+
+
+def test_sistema_muestra_limites_de_ingesta(page: Any, base_url: str) -> None:
+    _go(page, base_url, "system")
+
+    expect(page.locator("#view")).to_contain_text("2.0 MB por imagen")
+    expect(page.locator("#view")).to_contain_text("20 por lote")
+
+
+def test_cabeceras_de_seguridad_en_el_navegador(page: Any, base_url: str) -> None:
+    document = page.request.get(base_url)
+    headers = document.headers
+
+    assert document.ok
+    assert "script-src 'self'" in headers["content-security-policy"]
+    assert "frame-ancestors 'none'" in headers["content-security-policy"]
+    assert headers["x-frame-options"] == "DENY"
+    assert headers["x-content-type-options"] == "nosniff"
+    assert headers["referrer-policy"] == "no-referrer"
+
+    api = page.request.get(f"{base_url}/api/health")
+    assert api.headers["cache-control"] == "no-store"
+
+
+def test_pestanas_del_caso_son_accesibles_por_teclado(
+    page: Any, base_url: str, sample_image: Path
+) -> None:
+    case_id = _create_case(page, base_url, sample_image)
+    _go(page, base_url, "cases")
+    _open_case(page, case_id)
+
+    tabs = page.get_by_role("dialog", name="Detalle del caso").get_by_role("tab")
+    expect(tabs).to_have_count(6)
+    expect(tabs.nth(0)).to_have_attribute("aria-selected", "true")
+    expect(page.locator("[data-panel='1']")).to_have_attribute("role", "tabpanel")
+
+    tabs.nth(0).focus()
+    page.keyboard.press("ArrowRight")
+    expect(tabs.nth(1)).to_have_attribute("aria-selected", "true")
+    expect(tabs.nth(0)).to_have_attribute("aria-selected", "false")
+    expect(page.locator("[data-panel='2']")).to_be_visible()
+    expect(page.locator("[data-panel='1']")).to_be_hidden()
+
+    page.keyboard.press("End")
+    expect(tabs.nth(5)).to_have_attribute("aria-selected", "true")
+    expect(page.locator("[data-panel='6']")).to_be_visible()
+
+
+def test_el_foco_no_escapa_del_modal(page: Any, base_url: str, sample_image: Path) -> None:
+    case_id = _create_case(page, base_url, sample_image)
+    _go(page, base_url, "cases")
+    _open_case(page, case_id)
+
+    page.wait_for_function(
+        "() => !!document.querySelector('.modal')?.contains(document.activeElement)"
+    )
+    for _ in range(40):
+        page.keyboard.press("Tab")
+        inside = page.evaluate(
+            "() => !!document.querySelector('.modal')?.contains(document.activeElement)"
+        )
+        assert inside, "el foco escapó del modal abierto"
+
+    page.keyboard.press("Shift+Tab")
+    assert page.evaluate(
+        "() => !!document.querySelector('.modal')?.contains(document.activeElement)"
+    )
+
+
+def test_vistas_sin_desbordamiento_horizontal_movil(page: Any, base_url: str) -> None:
+    page.set_viewport_size({"width": 390, "height": 844})
+    try:
+        for route in ("dashboard", "analyze", "cases", "audit", "team", "system"):
+            _go(page, base_url, route)
+            overflow = page.evaluate(
+                "() => document.documentElement.scrollWidth - document.documentElement.clientWidth"
+            )
+            assert overflow <= 1, f"{route} desborda {overflow}px en 390px de ancho"
+    finally:
+        page.set_viewport_size({"width": 1440, "height": 900})

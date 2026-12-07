@@ -303,3 +303,5 @@ class CapabilitiesResponse(BaseModel):
     roles: list[str]
     statuses: list[str]
     risk_levels: list[str]
+    max_upload_bytes: int
+    max_batch_files: int

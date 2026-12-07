@@ -1,0 +1,197 @@
+"""Pruebas de endurecimiento HTTP y contratos de capacidades.
+
+Estas pruebas nacen de la auditoria forense de QA: la plataforma no enviaba
+cabeceras de seguridad, no marcaba la API como no cacheable y la interfaz no
+conocia el limite real de carga del servidor. Aqui se fija ese comportamiento.
+"""
+
+from __future__ import annotations
+
+import io
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from deteccion_imagenes_antifraude.api.app import create_app
+from deteccion_imagenes_antifraude.container import Container
+from deteccion_imagenes_antifraude.entities import Configuration, Evaluation, EvaluationOutcome
+from deteccion_imagenes_antifraude.settings import Settings
+
+ADMIN_EMAIL = "admin@antifraude.local"
+ADMIN_PASSWORD = "Antifraude2026!"
+JWT_SECRET = "hardening-secret-1234567890-abcdefghijk"
+MAX_UPLOAD_BYTES = 4096
+
+
+def _image_bytes(size: tuple[int, int] = (64, 64)) -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", size, (110, 90, 70)).save(buffer, format="JPEG")
+    return buffer.getvalue()
+
+
+def _evaluator(path: Path, config: Configuration) -> EvaluationOutcome:
+    from datetime import UTC, datetime
+
+    return EvaluationOutcome(
+        evaluation=Evaluation(
+            image_hash="0" * 64,
+            label="real",
+            score=0.1,
+            model_version="modelo-de-prueba",
+            threshold=config.threshold,
+            source="external",
+            low_confidence=False,
+            recommendation="standard_review",
+            created_at=datetime.now(UTC),
+            retention_days=365,
+        ),
+        audit_line=1,
+    )
+
+
+def _settings(tmp_path: Path, **overrides: object) -> Settings:
+    values = {
+        "database_path": tmp_path / "antifraude.db",
+        "storage_dir": tmp_path / "cases",
+        "secret_file": tmp_path / "jwt.secret",
+        "jwt_secret": JWT_SECRET,
+        "admin_email": ADMIN_EMAIL,
+        "admin_password": ADMIN_PASSWORD,
+        "max_upload_bytes": MAX_UPLOAD_BYTES,
+    }
+    values.update(overrides)
+    return Settings(**values)  # type: ignore[arg-type]
+
+
+def _app(settings: Settings):
+    container = Container.build(settings, evaluator=_evaluator)
+    return create_app(container=container)
+
+
+@pytest.fixture()
+def client(tmp_path: Path) -> Iterator[TestClient]:
+    with TestClient(_app(_settings(tmp_path))) as test_client:
+        yield test_client
+
+
+def _login(client: TestClient) -> None:
+    response = client.post(
+        "/api/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD}
+    )
+    assert response.status_code == 200, response.text
+
+
+# --------------------------------------------------------------- cabeceras
+def test_spa_document_sets_strict_security_headers(client: TestClient) -> None:
+    response = client.get("/")
+
+    assert response.status_code == 200
+    csp = response.headers["content-security-policy"]
+    assert "script-src 'self'" in csp
+    assert "frame-ancestors 'none'" in csp
+    assert "object-src 'none'" in csp
+    assert response.headers["x-frame-options"] == "DENY"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["referrer-policy"] == "no-referrer"
+    assert "geolocation=()" in response.headers["permissions-policy"]
+    assert "strict-transport-security" not in response.headers
+
+
+def test_api_responses_are_not_cacheable(client: TestClient) -> None:
+    public = client.get("/api/health")
+    assert public.status_code == 200
+    assert public.headers["cache-control"] == "no-store"
+
+    anonymous = client.get("/api/cases")
+    assert anonymous.status_code == 401
+    assert anonymous.headers["cache-control"] == "no-store"
+    assert anonymous.headers["x-content-type-options"] == "nosniff"
+
+
+def test_api_docs_keep_csp_disabled_for_cdn_assets(client: TestClient) -> None:
+    response = client.get("/api/docs")
+
+    assert response.status_code == 200
+    assert "content-security-policy" not in response.headers
+    assert response.headers["x-content-type-options"] == "nosniff"
+
+
+def test_static_assets_keep_csp_disabled(client: TestClient) -> None:
+    response = client.get("/static/styles.css")
+
+    assert response.status_code == 200
+    assert "content-security-policy" not in response.headers
+    assert response.headers["x-content-type-options"] == "nosniff"
+
+
+def test_hsts_is_sent_only_when_cookie_is_secure(tmp_path: Path) -> None:
+    with TestClient(_app(_settings(tmp_path, cookie_secure=True))) as secure_client:
+        response = secure_client.get("/")
+    assert response.headers["strict-transport-security"].startswith("max-age=31536000")
+
+
+# ------------------------------------------------------------- capacidades
+def test_capabilities_publish_ingest_limits(client: TestClient) -> None:
+    _login(client)
+
+    body = client.get("/api/capabilities").json()
+
+    assert body["max_upload_bytes"] == MAX_UPLOAD_BYTES
+    assert body["max_batch_files"] == 20
+
+
+def test_upload_over_limit_is_rejected_with_server_message(client: TestClient) -> None:
+    _login(client)
+    oversized = b"x" * (MAX_UPLOAD_BYTES + 1)
+
+    response = client.post("/api/analyze", files={"image": ("grande.jpg", oversized, "image/jpeg")})
+
+    assert response.status_code == 422
+    assert "supera el limite" in response.json()["error"]
+
+
+# ------------------------------------------------------------------ sesion
+def test_session_cookie_is_httponly_and_samesite_lax(client: TestClient) -> None:
+    response = client.post(
+        "/api/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD}
+    )
+
+    cookie = response.headers["set-cookie"].lower()
+    assert cookie.startswith("antifraude_session=")
+    assert "httponly" in cookie
+    assert "samesite=lax" in cookie
+    assert "max-age=" in cookie
+
+
+def test_login_is_rate_limited_after_five_failures(client: TestClient) -> None:
+    for _ in range(5):
+        failed = client.post(
+            "/api/auth/login", json={"email": ADMIN_EMAIL, "password": "incorrecta123"}
+        )
+        assert failed.status_code == 401
+
+    blocked = client.post(
+        "/api/auth/login", json={"email": ADMIN_EMAIL, "password": "incorrecta123"}
+    )
+    assert blocked.status_code == 429
+    assert "demasiados intentos" in blocked.json()["error"]
+
+
+# ---------------------------------------------------------------- evidencia
+def test_case_image_is_private_and_not_sniffable(client: TestClient) -> None:
+    _login(client)
+    analyzed = client.post(
+        "/api/analyze", files={"image": ("evidencia.jpg", _image_bytes(), "image/jpeg")}
+    )
+    assert analyzed.status_code == 200, analyzed.text
+    case_id = analyzed.json()["case"]["id"]
+
+    image = client.get(f"/api/cases/{case_id}/image")
+
+    assert image.status_code == 200
+    assert image.headers["content-type"].startswith("image/")
+    assert image.headers["cache-control"].startswith("private")
+    assert image.headers["x-content-type-options"] == "nosniff"

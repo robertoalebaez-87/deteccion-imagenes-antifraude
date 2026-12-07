@@ -188,6 +188,23 @@ el esquema ni la UI.
 - La cuenta inicial `admin@antifraude.local` se crea con `must_change_password=true`.
 - En producción: `DETECCION_COOKIE_SECURE=true`, secreto explícito y HTTPS.
 
+Cabeceras HTTP añadidas por `api/security_headers.py`:
+
+| Cabecera | Valor | Alcance |
+|----------|-------|---------|
+| `Content-Security-Policy` | `default-src 'self'` + `frame-ancestors 'none'` + `object-src 'none'` | Documento `/` (no en Swagger/ReDoc) |
+| `X-Frame-Options` | `DENY` | Todas las respuestas |
+| `X-Content-Type-Options` | `nosniff` | Todas las respuestas |
+| `Referrer-Policy` | `no-referrer` | Todas las respuestas |
+| `Permissions-Policy` | `camera=(), microphone=(), geolocation=()` | Todas las respuestas |
+| `Cache-Control` | `no-store` | `/api/*`, `/predict`, `/metrics` sin caché propia |
+| `Strict-Transport-Security` | `max-age=31536000; includeSubDomains` | Solo con `DETECCION_COOKIE_SECURE=true` |
+
+La CSP permite `blob:` y `data:` en imágenes (vista previa y mapas de calor) e
+`'unsafe-inline'` solo en estilos, porque la SPA usa atributos `style`. La API
+publica `max_upload_bytes` y `max_batch_files` en `/api/capabilities` para que la
+interfaz valide con el mismo límite que el servidor.
+
 ## 10. Interfaz
 
 SPA vanilla sin build step:
@@ -230,6 +247,11 @@ quedan en `.deteccion/`, ignorado por Git.
   prioridad, inicia la revisión, descarga el PDF, filtra casos, exporta el CSV, crea
   un usuario, valida el rol auditor de solo lectura y el menú responsive. Cada prueba
   falla si el navegador registra errores de JavaScript, consola o respuestas 4xx/5xx.
+- `tests/test_http_hardening.py`: cabeceras de seguridad, HSTS condicional, caché
+  `no-store` de la API, banderas de la cookie de sesión, límites de ingesta,
+  rate limit de acceso y cabeceras de la evidencia.
+- `docs/qa/evaluacion-forense.md`: informe de la auditoría de QA con hallazgos,
+  correcciones y riesgos residuales.
 - El evaluador se inyecta con `Container.build(..., evaluator=...)`, de modo que las
   pruebas no dependen de torch ni del artefacto entrenado.
 - `make check` ejecuta Ruff + formato + pytest.

@@ -233,8 +233,37 @@ export function openModal({
     document.removeEventListener("keydown", onKey);
     if (previousFocus instanceof HTMLElement) previousFocus.focus();
   };
+  const focusables = () =>
+    Array.from(
+      backdrop.querySelectorAll(
+        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), ' +
+          'textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter((node) => node.tabIndex >= 0 && node.getClientRects().length > 0);
   const onKey = (event) => {
-    if (dismissible && event.key === "Escape") close();
+    if (event.key === "Escape" && dismissible) {
+      close();
+      return;
+    }
+    if (event.key !== "Tab") return;
+    // Solo el dialogo superior atrapa el foco; los anteriores quedan inertes.
+    if (root.lastElementChild !== backdrop) return;
+    const items = focusables();
+    if (!items.length) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (!backdrop.contains(document.activeElement)) {
+      event.preventDefault();
+      first.focus();
+      return;
+    }
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
   };
 
   backdrop.querySelector(".modal__close")?.addEventListener("click", close);

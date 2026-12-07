@@ -34,6 +34,7 @@ from .routers import (
     system,
     users,
 )
+from .security_headers import SecurityHeadersMiddleware
 
 STATIC_DIR = Path(__file__).parent.parent / "web"
 
@@ -96,6 +97,7 @@ def create_app(
     _register_errors(app)
     _register_routes(app)
     _register_openapi(app, resolved.settings)
+    app.add_middleware(SecurityHeadersMiddleware, hsts=resolved.settings.cookie_secure)
     return app
 
 

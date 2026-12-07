@@ -33,6 +33,7 @@ def capabilities(
     container: Container = Depends(get_container),
 ) -> CapabilitiesResponse:
     email = container.reports.capabilities()
+    settings = container.settings
     return CapabilitiesResponse(
         detectors=container.detection.capabilities,
         email_configured=bool(email["email_configured"]),
@@ -40,4 +41,6 @@ def capabilities(
         roles=[role.value for role in Role],
         statuses=[status.value for status in CaseStatus],
         risk_levels=[risk.value for risk in RiskLevel],
+        max_upload_bytes=settings.max_upload_bytes,
+        max_batch_files=settings.max_batch_files,
     )
