@@ -13,6 +13,7 @@ from pathlib import Path
 from .audit import analyze_image, append_record
 from .entities import Configuration, Evaluation, EvaluationOutcome, Source
 from .errors import SourcesUnavailableError
+from .heatmap import colorize_saliency
 from .scoring import score_from_probabilities, softmax
 
 LOCAL_MODEL_NAME = "king1oo1/deepfake-model"
@@ -204,21 +205,15 @@ def saliency_overlay(image_path: Path) -> str | None:
         if grads is None:
             return None
         heat = grads[0].abs().sum(dim=0)
-        maximum = float(heat.max())
-        if maximum <= 0.0:
+        if float(heat.max()) <= 0.0:
             return None
-        heat = (heat / maximum).detach().cpu().numpy()
 
-        heat_img = Image.fromarray((heat * 255).astype("uint8"), mode="L")
-        heat_img = heat_img.resize(rgb.size, Image.Resampling.BILINEAR)
-
-        width, height = rgb.size
-        alpha = (np.asarray(heat_img, dtype=np.uint8).astype(np.float32) * 0.75).astype("uint8")
-        tint = np.zeros((height, width, 4), dtype=np.uint8)
-        tint[..., 0] = 157
-        tint[..., 1] = 28
-        tint[..., 2] = 37
-        tint[..., 3] = alpha
+        # Se interpola el calor al tamano real antes de colorear: mantiene el
+        # detalle fino y evita mezclar alfa y color por separado.
+        heat_img = Image.fromarray(heat.detach().cpu().numpy(), mode="F").resize(
+            rgb.size, Image.Resampling.BILINEAR
+        )
+        tint = colorize_saliency(np.asarray(heat_img, dtype=np.float32))
         overlay = Image.alpha_composite(rgb.convert("RGBA"), Image.fromarray(tint, "RGBA"))
 
         if overlay.width > 1024:

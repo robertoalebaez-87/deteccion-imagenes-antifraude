@@ -429,3 +429,58 @@ export const PERMISSIONS = {
   exportRun: "export:run",
   usersManage: "users:manage",
 };
+
+/* ---------------------------------------------------------- mapa de calor */
+/**
+ * Visor de evidencia: la imagen original sirve de base y el mapa de calor se
+ * apila encima con opacidad ajustable, de modo que el analista puede bajar la
+ * intensidad para leer los detalles de la foto sin perder las zonas calidas.
+ */
+export function heatmapViewer({
+  original = "",
+  heatmap,
+  alt = "Mapa de calor del análisis",
+  compact = false,
+}) {
+  const base = original || heatmap;
+  return `
+    <figure class="heatmap${compact ? " heatmap--compact" : ""}" data-heatmap>
+      <div class="heatmap__stage">
+        <img class="heatmap__base" src="${esc(base)}" alt="Imagen original del caso" loading="lazy" />
+        <img class="heatmap__overlay" src="${esc(heatmap)}" alt="${esc(alt)}" loading="lazy" />
+      </div>
+      <div class="heatmap__legend" aria-hidden="true">
+        <span>Menor peso</span>
+        <i></i>
+        <span>Mayor peso</span>
+      </div>
+      <figcaption class="heatmap__controls">
+        <label class="heatmap__slider">
+          <span>Intensidad</span>
+          <input type="range" min="0" max="100" step="5" value="100"
+                 data-heat-opacity aria-label="Intensidad del mapa de calor" />
+          <output data-heat-value>100%</output>
+        </label>
+        <a class="heatmap__link" href="${esc(heatmap)}" target="_blank" rel="noopener">
+          Ver completa
+        </a>
+      </figcaption>
+    </figure>
+  `;
+}
+
+export function wireHeatmapViewer(scope) {
+  scope.querySelectorAll("[data-heatmap]").forEach((figure) => {
+    const input = figure.querySelector("[data-heat-opacity]");
+    const overlay = figure.querySelector(".heatmap__overlay");
+    const output = figure.querySelector("[data-heat-value]");
+    if (!input || !overlay) return;
+    const apply = () => {
+      const value = Number(input.value);
+      overlay.style.opacity = String(value / 100);
+      if (output) output.textContent = `${value}%`;
+    };
+    input.addEventListener("input", apply);
+    apply();
+  });
+}

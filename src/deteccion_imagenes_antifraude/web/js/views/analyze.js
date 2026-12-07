@@ -8,9 +8,11 @@ import {
   fmtBytes,
   fmtMs,
   hasPermission,
+  heatmapViewer,
   pageHeader,
   setBusy,
   toast,
+  wireHeatmapViewer,
 } from "../components.js";
 
 const DEFAULT_MAX_BYTES = 10 * 1024 * 1024;
@@ -247,6 +249,16 @@ export async function renderAnalyze(host, ctx) {
         </p>
 
         ${
+          data.heatmap_url
+            ? `<div style="margin-top:16px">${heatmapViewer({
+                original: data.image_url || "",
+                heatmap: data.heatmap_url,
+                compact: true,
+              })}</div>`
+            : ""
+        }
+
+        ${
           analysis.low_confidence
             ? '<div class="flag flag--warning" style="margin-top:12px"><strong>Confianza baja</strong><span>El score está cerca del umbral. Se recomienda revisión humana antes de decidir.</span></div>'
             : ""
@@ -297,6 +309,7 @@ export async function renderAnalyze(host, ctx) {
       }
     });
     target.querySelector("[data-again]")?.addEventListener("click", clear);
+    wireHeatmapViewer(target);
   }
 
   if (lastResult) renderResult(resultHost, lastResult, ctx);

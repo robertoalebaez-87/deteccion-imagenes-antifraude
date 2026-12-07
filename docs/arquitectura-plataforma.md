@@ -151,6 +151,15 @@ Endpoints heredados conservados: `/predict`, `/predict/batch`, `/metrics`, `/cas
 La explicación **no** afirma texturas sintéticas, rostros alterados ni identidades si las
 señales no lo respaldan. Los detectores no disponibles se muestran como `not_available`.
 
+### Mapa de calor
+
+`heatmap.colorize_saliency` convierte el mapa de saliencia en RGBA: normaliza contra el
+percentil 99, realza las zonas tibias con gamma y aplica una paleta de paradas múltiples
+(burdeos → ámbar → marfil) que deja transparente el ruido de fondo. La SPA superpone ese
+mapa sobre la imagen original con un control de intensidad y su leyenda, tanto en el
+resultado del análisis como en el detalle del caso. El módulo solo depende de `numpy`,
+así que se prueba sin torch ni PIL.
+
 ## 8. Detectores
 
 Contrato en `domain/detection.py`:

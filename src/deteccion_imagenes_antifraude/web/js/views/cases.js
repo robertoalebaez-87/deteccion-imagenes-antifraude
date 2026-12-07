@@ -15,6 +15,7 @@ import {
   fmtNumber,
   fmtPct,
   hasPermission,
+  heatmapViewer,
   openModal,
   pageHeader,
   promptDialog,
@@ -22,6 +23,7 @@ import {
   skeletonTable,
   statusLabel,
   toast,
+  wireHeatmapViewer,
 } from "../components.js";
 
 const TRANSITIONS = {
@@ -386,6 +388,8 @@ export async function openCaseDetail(caseId, ctx, onChanged) {
     </div>
   `;
 
+  wireHeatmapViewer(body);
+
   const modal = openModal({
     title: "Detalle del caso",
     subtitle: "Evidencia, explicabilidad y trazabilidad en una sola vista.",
@@ -439,20 +443,17 @@ function renderSummary(data) {
       <div class="grid grid--two">
         <div class="evidence">
           ${
-            data.image_url
-              ? `<div class="evidence__frame">
-                   <img src="${esc(data.image_url)}" alt="Imagen original del caso" loading="lazy" />
-                   <span class="evidence__label">Original</span>
-                 </div>`
-              : '<div class="chart-empty">Imagen original no disponible</div>'
-          }
-          ${
             data.heatmap_url
-              ? `<div class="evidence__frame">
-                   <img src="${esc(data.heatmap_url)}" alt="Mapa de calor del análisis" loading="lazy" />
-                   <span class="evidence__label">Mapa de calor</span>
-                 </div>`
-              : ""
+              ? heatmapViewer({
+                  original: data.image_url || "",
+                  heatmap: data.heatmap_url,
+                })
+              : data.image_url
+                ? `<div class="evidence__frame">
+                     <img src="${esc(data.image_url)}" alt="Imagen original del caso" loading="lazy" />
+                     <span class="evidence__label">Original</span>
+                   </div>`
+                : '<div class="chart-empty">Imagen original no disponible</div>'
           }
         </div>
         <div>

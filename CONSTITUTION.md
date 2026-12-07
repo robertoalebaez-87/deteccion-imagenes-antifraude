@@ -96,6 +96,7 @@ deteccion-imagenes-antifraude/
 │   ├── db/                  # conexión y migraciones SQL versionadas
 │   ├── web/                 # SPA vanilla (HTML, CSS, JS)
 │   ├── container.py         # raíz de composición (inyección manual)
+│   ├── heatmap.py           # colorización del mapa de saliencia
 │   ├── settings.py          # configuración de la plataforma
 │   ├── report.py            # constructor de PDF
 │   └── web.py               # entrada ASGI histórica (`app`)
