@@ -161,7 +161,7 @@ externa importa `api`; el dominio no importa FastAPI ni SQLite. La raíz de comp
 | Playwright + Chromium | Pruebas E2E de la SPA | `make test-e2e` |
 | `pre-commit` | Hooks antes de cada commit | `make pre-commit` |
 | GGA (`gga`) | Revisión del diff staged contra `AGENTS.md` con IA | `gga run` |
-| GitHub Actions | CI (pre-commit + `make check`) | `.github/workflows/ci.yml` |
+| GitHub Actions | CI (pre-commit, Ruff y pytest; E2E en job dedicado) | `.github/workflows/ci.yml` |
 
 Comandos disponibles (`make`):
 
