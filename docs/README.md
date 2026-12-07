@@ -12,6 +12,13 @@ Carpeta de documentación del proyecto. Convenciones sugeridas:
 > [`../CONSTITUTION.md`](../CONSTITUTION.md); los ADR entran en detalle cuando la decisión
 > lo amerita.
 
+Documentos de referencia:
+
+- [`arquitectura-plataforma.md`](./arquitectura-plataforma.md): capas, API, roles, flujo
+  de análisis y despliegue de la plataforma.
+- [`uso-cli.md`](./uso-cli.md): uso del comando `deteccion-imagenes-antifraude`.
+- [`dataset-referencia.md`](./dataset-referencia.md): procedencia del dataset.
+
 Reglas:
 
 - Un documento, un tema.

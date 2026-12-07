@@ -1,0 +1,178 @@
+"""Fabrica de la aplicacion FastAPI de la plataforma antifraude.
+
+Expone la API versionada bajo `/api`, conserva los endpoints heredados en la
+raiz y sirve la interfaz web. El contenedor de dependencias se construye una
+sola vez y se guarda en `app.state.container`.
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.utils import get_openapi
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from .. import __version__
+from ..container import Container
+from ..domain.errors import PlatformError
+from ..settings import Settings, load_settings
+from .routers import (
+    analysis,
+    audit,
+    auth,
+    cases,
+    dashboard,
+    legacy,
+    reports,
+    system,
+    users,
+)
+
+STATIC_DIR = Path(__file__).parent.parent / "web"
+
+_TAGS = [
+    {"name": "Autenticación", "description": "Sesion, contrasena y usuario actual."},
+    {"name": "Análisis", "description": "Ingesta de imagenes y creacion de casos."},
+    {"name": "Casos", "description": "Ciclo de vida, evidencia y observaciones."},
+    {"name": "Tablero", "description": "Indicadores y series ejecutivas."},
+    {"name": "Auditoría", "description": "Historial inmutable de acciones."},
+    {"name": "Reportes", "description": "Generacion y envio del paquete de evidencia."},
+    {"name": "Usuarios", "description": "Administracion de roles y accesos."},
+    {"name": "Sistema", "description": "Salud y capacidades del despliegue."},
+    {"name": "Compatibilidad", "description": "Endpoints heredados del piloto."},
+]
+
+
+def create_app(
+    settings: Settings | None = None,
+    *,
+    container: Container | None = None,
+) -> FastAPI:
+    """Construye la aplicacion y su grafo de dependencias."""
+    resolved = container or Container.build(settings or load_settings())
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        resolved.startup()
+        app.state.container = resolved
+        try:
+            yield
+        finally:
+            pass
+
+    app = FastAPI(
+        title="Antifraude - Analisis de imagenes",
+        description=(
+            "Plataforma de scoring auditable de imagenes para antifraude. "
+            "El modelo prioriza casos; la decision final es humana."
+        ),
+        version=__version__,
+        lifespan=lifespan,
+        docs_url="/api/docs",
+        redoc_url="/api/redoc",
+        openapi_url="/api/openapi.json",
+        openapi_tags=_TAGS,
+        contact={"name": "Equipo antifraude"},
+        license_info={"name": "MIT"},
+    )
+    app.state.container = resolved
+
+    if resolved.settings.cors_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=list(resolved.settings.cors_origins),
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
+
+    _register_errors(app)
+    _register_routes(app)
+    _register_openapi(app, resolved.settings)
+    return app
+
+
+def _register_openapi(app: FastAPI, settings: Settings) -> None:
+    """Documenta la cookie de sesion ademas del Bearer opcional."""
+
+    def openapi() -> dict:
+        if app.openapi_schema:
+            return app.openapi_schema
+        schema = get_openapi(
+            title=app.title,
+            version=app.version,
+            description=app.description,
+            routes=app.routes,
+            tags=app.openapi_tags,
+        )
+        schemes = schema.setdefault("components", {}).setdefault("securitySchemes", {})
+        schemes["cookieAuth"] = {
+            "type": "apiKey",
+            "in": "cookie",
+            "name": settings.cookie_name,
+            "description": (
+                "Sesion HttpOnly emitida por /api/auth/login. Es el mecanismo "
+                "principal de la interfaz web."
+            ),
+        }
+        app.openapi_schema = schema
+        return schema
+
+    app.openapi = openapi  # type: ignore[method-assign]
+
+
+def _register_routes(app: FastAPI) -> None:
+    app.include_router(system.router, prefix="/api")
+    app.include_router(auth.router, prefix="/api")
+    app.include_router(analysis.router, prefix="/api")
+    app.include_router(cases.router, prefix="/api")
+    app.include_router(dashboard.router, prefix="/api")
+    app.include_router(audit.router, prefix="/api")
+    app.include_router(reports.router, prefix="/api")
+    app.include_router(users.router, prefix="/api")
+    # Compatibilidad: mismos paths y forma de respuesta que el piloto.
+    app.include_router(legacy.router)
+
+    @app.get("/health", include_in_schema=False)
+    def health() -> dict[str, str]:
+        return {"status": "ok", "version": __version__}
+
+    @app.get("/", include_in_schema=False)
+    def index() -> FileResponse:
+        return FileResponse(STATIC_DIR / "index.html")
+
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+def _register_errors(app: FastAPI) -> None:
+    @app.exception_handler(PlatformError)
+    async def platform_error(_: Request, exc: PlatformError) -> JSONResponse:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"error": exc.message, "code": exc.code},
+            headers=_auth_header(exc),
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
+        return JSONResponse(
+            status_code=422,
+            content={
+                "error": "datos invalidos en la solicitud",
+                "code": 2,
+                "details": jsonable_encoder(exc.errors()),
+            },
+        )
+
+
+def _auth_header(exc: PlatformError) -> dict[str, str] | None:
+    if exc.status_code == 401:
+        return {"WWW-Authenticate": "Bearer"}
+    return None

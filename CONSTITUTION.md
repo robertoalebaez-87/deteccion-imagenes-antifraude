@@ -44,13 +44,18 @@ humano ni cubre otros vectores (documentos, texto, identidad o transacciones).
 - Clasificación Real/Fake con **score calibrado en [0, 1]** y umbrales configurables.
 - Registro **auditable** por inferencia: hash de la imagen, versión del modelo, umbral y
   marca de tiempo.
-- Interfaz (CLI/API) para integrarse en un flujo de revisión humana.
+- Plataforma web de revisión: casos, historial inmutable, tablero ejecutivo, reportes PDF,
+  envío por correo, análisis de metadatos y detección de alteraciones con detectores
+  conectables.
+- Autenticación por roles (Administrador, Supervisor, Analista, Auditor) y API REST
+  documentada con OpenAPI.
 
 ### Fuera del alcance (por ahora)
 
 - Entrenamiento de modelos a gran escala (se parte de un modelo preentrenado).
 - Detección en video o audio (deepfakes multimedia).
-- Interfaz web de revisión (esta etapa expone CLI/API).
+- Modelos especializados de face swap o verificación de identidad (la arquitectura los
+  admite como detectores futuros, pero hoy se declaran como no disponibles).
 - Decisiones automáticas de bloqueo o sanción.
 
 ## 3. Stack técnico
@@ -61,6 +66,11 @@ humano ni cubre otros vectores (documentos, texto, identidad o transacciones).
 | **Gestor de paquetes y entorno** | [`uv`](https://docs.astral.sh/uv/) |
 | **Build backend** | `uv_build` (src-layout) |
 | **Paquete Python** | `deteccion_imagenes_antifraude` |
+| **API** | [FastAPI](https://fastapi.tiangolo.com/) + Uvicorn (ASGI, OpenAPI) |
+| **Persistencia** | SQLite (stdlib `sqlite3`) con migraciones SQL versionadas en `db/migrations/` |
+| **Autenticación** | PyJWT (HS256) + cookie HttpOnly; contraseñas con `scrypt` |
+| **Reportes** | `fpdf2` (PDF) + `smtplib` (correo) |
+| **Frontend** | SPA vanilla (ES modules, SVG, CSS) servida por FastAPI |
 | **Testing** | [`pytest`](https://docs.pytest.org/) |
 | **Linting / Formato** | [Ruff](https://docs.astral.sh/ruff/) |
 | **Pre-commit** | [pre-commit](https://pre-commit.com) |
@@ -77,6 +87,17 @@ humano ni cubre otros vectores (documentos, texto, identidad o transacciones).
 ```text
 deteccion-imagenes-antifraude/
 ├── src/deteccion_imagenes_antifraude/  # código del paquete (src-layout)
+│   ├── api/                 # FastAPI: app, routers, DTOs y dependencias
+│   ├── domain/              # entidades, enums, permisos y errores (sin I/O)
+│   ├── repositories/        # acceso a datos (SQLite)
+│   ├── services/            # casos de uso: análisis, auth, casos, reportes, tablero
+│   ├── infrastructure/      # storage de evidencia y correo SMTP
+│   ├── db/                  # conexión y migraciones SQL versionadas
+│   ├── web/                 # SPA vanilla (HTML, CSS, JS)
+│   ├── container.py         # raíz de composición (inyección manual)
+│   ├── settings.py          # configuración de la plataforma
+│   ├── report.py            # constructor de PDF
+│   └── web.py               # entrada ASGI histórica (`app`)
 ├── tests/                   # pruebas (pytest)
 ├── scripts/                 # arnés de exactitud y benchmark
 ├── specs/                   # especificaciones y planes (Spec-Kit)
@@ -95,6 +116,12 @@ deteccion-imagenes-antifraude/
 └── .pre-commit-config.yaml  # hooks de calidad
 ```
 
+### Dependencias entre capas
+
+`api → services → repositories/domain`, y `services → infrastructure`. Ninguna capa
+externa importa `api`; el dominio no importa FastAPI ni SQLite. La raíz de composición
+(`container.py`) es el único lugar donde se construyen los objetos concretos.
+
 ## 5. Convenciones de código
 
 - **Estilo:** [PEP 8](https://peps.python.org/pep-0008/) y [PEP 257](https://peps.python.org/pep-0257/),
@@ -112,6 +139,14 @@ deteccion-imagenes-antifraude/
   - Cada resultado se persiste con metadatos auditables (hash de imagen, modelo, umbral,
     timestamp).
   - Los datos de entrada no se versionan; las pruebas usan *fixtures* sintéticos.
+  - **Explicabilidad honesta:** la explicación solo usa score, umbral, confianza,
+    metadatos, forense y detectores. Nunca se inventan hallazgos (p. ej. texturas
+    sintéticas) que las señales no respalden.
+  - **Autorización centralizada:** los permisos viven en `domain/permissions.py`; la API
+    los aplica con `require(...)` y la UI los oculta con la misma matriz.
+  - **Persistencia:** SQLite con migraciones SQL versionadas; prohibido crear tablas
+    ad-hoc desde el código de aplicación. La evidencia vive en `.deteccion/cases/`
+    (ignorada por Git).
 
 ## 6. Calidad y automatización
 
@@ -123,6 +158,16 @@ deteccion-imagenes-antifraude/
 | `pre-commit` | Hooks antes de cada commit | `make pre-commit` |
 | GGA (`gga`) | Revisión del diff staged contra `AGENTS.md` con IA | `gga run` |
 | GitHub Actions | CI (pre-commit + `make check`) | `.github/workflows/ci.yml` |
+
+Comandos disponibles (`make`):
+
+| Comando | Descripción |
+|---------|-------------|
+| `make dev` | Sincroniza el entorno e instala hooks de pre-commit. |
+| `make check` | Lint + formato + pruebas. |
+| `make serve` | Levanta la plataforma en `http://127.0.0.1:8000`. |
+| `make serve PORT=8080` | Levanta la plataforma en otro puerto. |
+| `make run IMAGEN=...` | Evalúa una imagen por CLI. |
 
 - Ningún commit se salta los hooks (`--no-verify` está prohibido salvo causa justificada y documentada).
 - La **CI debe estar en verde** antes de fusionar un Pull Request.
@@ -172,6 +217,11 @@ git push
 | 2026-12-04 | Configuración TOML + entorno con precedencia CLI > entorno > TOML > defaults | Umbral y retención configurables con política clara (FR-004, Q1, Q3) |
 | 2026-12-05 | Nombrar el umbral de decisión como **tau (umbral)**; flag `--tau` (alias `--threshold`) y default `0.5` | Terminología explícita y validada contra la card de `king1oo1/deepfake-model` (veredicto `fake` si `fake_prob > 50%`) |
 | 2026-12-05 | Adoptar GGA como revisor de IA de los archivos staged, integrado en pre-commit | Detecta desviaciones de `AGENTS.md` antes del commit; el hook bloquea si el modelo reporta `FAILED` |
+| 2026-12-06 | Plataforma empresarial sobre el MVP: casos, auditoría, tablero, reportes, roles y API REST | El piloto necesitaba operación real con trazabilidad y revisión humana |
+| 2026-12-06 | Persistencia SQLite con migraciones SQL versionadas (sin ORM) | Cero dependencias nuevas, esquema explícito y auditable |
+| 2026-12-06 | Autenticación JWT HS256 en cookie HttpOnly + Bearer opcional | Protege la UI y permite integraciones sin exponer el token al JavaScript |
+| 2026-12-06 | Detectores conectables con contrato `Detector` y estados honestos (`not_available`) | Permite añadir face swap/deepfake sin cambiar API ni UI, sin inventar evidencia |
+| 2026-12-06 | SPA vanilla con módulos ES y gráficos SVG propios | Evita toolchain de frontend y mantiene el despliegue en un solo proceso |
 
 ## 10. Notas y tareas pendientes
 

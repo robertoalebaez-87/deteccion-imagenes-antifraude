@@ -52,6 +52,7 @@ make check     # lint + formato + pruebas
 make lint      # Ruff (lint)
 make format    # Ruff (formato)
 make test      # pytest
+make serve     # plataforma web en http://127.0.0.1:8000
 ```
 
 > ⚠️ **Regla dura:** toda gestión de dependencias y entornos pasa por `uv`. Está
@@ -108,8 +109,16 @@ En OpenCode la preferencia se aplica automáticamente mediante la regla
 ## Estructura y convenciones
 
 - `src/deteccion_imagenes_antifraude/` — código del paquete (src-layout).
+  - `api/` — FastAPI (routers, DTOs, dependencias).
+  - `domain/` — entidades, permisos, detectores y errores.
+  - `repositories/` — acceso a SQLite.
+  - `services/` — casos de uso (análisis, auth, casos, reportes, tablero).
+  - `infrastructure/` — evidencia y correo SMTP.
+  - `db/` — conexión y migraciones SQL versionadas.
+  - `web/` — SPA vanilla (HTML, CSS, JS).
 - `tests/` — pruebas con `pytest` (patrón AAA).
 - `docs/` — documentación, ADRs y notas de investigación.
+- `docs/arquitectura-plataforma.md` — capas, API, roles y flujo de la plataforma.
 - `CONSTITUTION.md` — fuente única de verdad.
 - Estilo impuesto por **Ruff** (`line-length = 100`, comillas dobles).
 - Idioma: UI, comentarios y commits en español; identificadores en inglés.

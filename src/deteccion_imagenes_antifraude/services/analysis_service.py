@@ -1,0 +1,204 @@
+"""Servicio de analisis: orquesta inferencia, evidencia y creacion de caso."""
+
+from __future__ import annotations
+
+import secrets
+import tempfile
+import time
+from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+from ..cases import case_id, priority_for
+from ..config import load_config
+from ..domain.clock import utc_now
+from ..domain.enums import CaseResult, CaseStatus, RiskLevel
+from ..domain.errors import ValidationError
+from ..domain.models import Case, User
+from ..entities import Configuration, EvaluationOutcome
+from ..explain import build_case_explanation
+from ..inference import evaluate_and_audit, saliency_overlay
+from ..infrastructure.storage import CaseStorage
+from ..repositories.case_repository import CaseRepository
+from ..settings import Settings
+from .case_service import CaseService
+from .detection_service import DetectionService
+from .forensics_service import analyze_forensics
+from .metadata_service import analyze_metadata
+
+_ALLOWED_TYPES = frozenset({"image/jpeg", "image/png", "image/webp", "image/jpg"})
+_ALLOWED_SUFFIXES = frozenset({".jpg", ".jpeg", ".png", ".webp"})
+
+Evaluator = Callable[[Path, Configuration], EvaluationOutcome]
+Saliency = Callable[[Path], str | None]
+
+
+class AnalysisService:
+    """Ejecuta un analisis completo y deja trazabilidad desde el primer segundo."""
+
+    def __init__(
+        self,
+        *,
+        settings: Settings,
+        cases: CaseService,
+        case_repository: CaseRepository,
+        storage: CaseStorage,
+        detection: DetectionService | None = None,
+        evaluator: Evaluator | None = None,
+        saliency: Saliency | None = None,
+        metadata_analyzer: Callable[[Path], dict[str, Any]] = analyze_metadata,
+        forensics_analyzer: Callable[[Path], dict[str, Any]] = analyze_forensics,
+        config_loader: Callable[[], Configuration] = load_config,
+    ) -> None:
+        self._settings = settings
+        self._cases = cases
+        self._case_repository = case_repository
+        self._storage = storage
+        self._detection = detection or DetectionService()
+        self._evaluator = evaluator or evaluate_and_audit
+        self._saliency = saliency or saliency_overlay
+        self._metadata_analyzer = metadata_analyzer
+        self._forensics_analyzer = forensics_analyzer
+        self._config_loader = config_loader
+
+    def analyze(
+        self,
+        *,
+        payload: bytes,
+        filename: str,
+        content_type: str,
+        actor: User,
+        tau: float | None = None,
+        ip_address: str | None = None,
+        user_agent: str | None = None,
+    ) -> dict[str, Any]:
+        """Valida, evalua, persiste evidencia y crea el caso."""
+        suffix = self._validate(filename, content_type, payload)
+        config = self._config_loader()
+        if tau is not None:
+            if not 0.0 <= tau <= 1.0:
+                raise ValidationError("tau debe estar en [0, 1]")
+            config = replace(config, threshold=tau)
+
+        started = time.perf_counter()
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as temporary:
+            temporary.write(payload)
+            temp_path = Path(temporary.name)
+        try:
+            outcome = self._evaluator(temp_path, config)
+            evaluation = outcome.evaluation
+            heatmap = self._saliency(temp_path) if evaluation.source == "local" else None
+            metadata = self._metadata_analyzer(temp_path)
+            forensics = self._forensics_analyzer(temp_path)
+            detections = self._detection.evaluate(
+                image_path=temp_path,
+                evaluation=evaluation,
+                metadata=metadata,
+                forensics=forensics,
+            )
+            explanation = build_case_explanation(
+                evaluation,
+                metadata=metadata,
+                detections=detections,
+                forensics=forensics,
+                has_saliency=heatmap is not None,
+            )
+            latency_ms = round((time.perf_counter() - started) * 1000, 1)
+            record = evaluation.as_record()
+            base_id = case_id(record, outcome.audit_line)
+            resolved_id = self._unique_case_id(base_id)
+            original_path, heatmap_path = self._storage.save(
+                resolved_id,
+                payload,
+                suffix=suffix,
+                heatmap_data_url=heatmap,
+            )
+            risk = RiskLevel(
+                priority_for(evaluation.score, evaluation.threshold, evaluation.low_confidence)
+            )
+            width = int(metadata.get("width") or 0)
+            height = int(metadata.get("height") or 0)
+            case = Case(
+                id=resolved_id,
+                created_at=evaluation.created_at,
+                updated_at=utc_now(),
+                status=CaseStatus.PENDING,
+                risk_level=risk,
+                result=CaseResult(evaluation.label),
+                score=evaluation.score,
+                threshold=evaluation.threshold,
+                image_hash=evaluation.image_hash,
+                image_filename=_display_name(filename),
+                image_format=str(metadata.get("format") or _format_from_suffix(suffix)),
+                image_size_bytes=len(payload),
+                image_width=width,
+                image_height=height,
+                model_version=evaluation.model_version,
+                source=evaluation.source,
+                low_confidence=evaluation.low_confidence,
+                recommendation=evaluation.recommendation,
+                audit_line=outcome.audit_line,
+                retention_days=evaluation.retention_days,
+                created_by=actor.email,
+                created_by_name=actor.full_name,
+                latency_ms=latency_ms,
+                metadata=metadata,
+                detections=detections,
+                explanation=explanation,
+                original_path=original_path,
+                heatmap_path=heatmap_path,
+            )
+            try:
+                created = self._cases.create(case)
+            except Exception:
+                self._storage.delete(resolved_id)
+                raise
+            return {
+                "case": created.as_detail(),
+                "record": {**record, "audit_line": outcome.audit_line, "case_id": resolved_id},
+                "priority": risk.value,
+                "explanation": explanation,
+                "metadata": metadata,
+                "detections": detections,
+                "forensics": forensics,
+                "latency_ms": latency_ms,
+                "image_url": f"/api/cases/{resolved_id}/image",
+                "heatmap_url": f"/api/cases/{resolved_id}/heatmap" if heatmap_path else None,
+            }
+        finally:
+            temp_path.unlink(missing_ok=True)
+
+    def _validate(self, filename: str, content_type: str, payload: bytes) -> str:
+        suffix = Path(filename or "").suffix.lower()
+        if suffix not in _ALLOWED_SUFFIXES:
+            raise ValidationError("formato no soportado: usa JPEG, PNG o WebP")
+        if (content_type or "").lower() not in _ALLOWED_TYPES:
+            raise ValidationError("tipo de contenido no soportado: usa JPEG, PNG o WebP")
+        if not payload:
+            raise ValidationError("el archivo esta vacio")
+        if len(payload) > self._settings.max_upload_bytes:
+            limit_mb = self._settings.max_upload_bytes // (1024 * 1024)
+            raise ValidationError(f"la imagen supera el limite de {limit_mb} MB")
+        return ".jpg" if suffix == ".jpeg" else suffix
+
+    def _unique_case_id(self, base: str) -> str:
+        if not self._case_repository.exists(base):
+            return base
+        for attempt in range(2, 100):
+            candidate = f"{base}-R{attempt}"
+            if not self._case_repository.exists(candidate):
+                return candidate
+        return f"{base}-{secrets.token_hex(2).upper()}"
+
+
+def _display_name(filename: str) -> str:
+    name = Path(filename or "imagen").name
+    cleaned = "".join(char for char in name if char.isprintable())[:160]
+    return cleaned or "imagen"
+
+
+def _format_from_suffix(suffix: str) -> str:
+    return {".jpg": "jpeg", ".jpeg": "jpeg", ".png": "png", ".webp": "webp"}.get(
+        suffix, "desconocido"
+    )

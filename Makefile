@@ -4,8 +4,10 @@
 
 SHELL := /bin/bash
 
+PORT ?= 8000
+
 .DEFAULT_GOAL := help
-.PHONY: help install dev pre-commit-install pre-commit lint format format-check test check build clean run
+.PHONY: help install dev pre-commit-install pre-commit lint format format-check test check build clean run serve serve-dev
 
 help: ## Muestra esta ayuda
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
@@ -40,6 +42,12 @@ build: ## Construye el paquete (sdist + wheel)
 
 run: ## Evalua una imagen por nombre (make run IMAGEN=foto_local.jpg)
 	uv run deteccion-imagenes-antifraude evaluate "$(IMAGEN)"
+
+serve: ## Levanta la plataforma web (make serve PORT=8000)
+	uv run uvicorn deteccion_imagenes_antifraude.web:app --host 127.0.0.1 --port $(PORT)
+
+serve-dev: ## Levanta la plataforma con recarga automatica
+	uv run uvicorn deteccion_imagenes_antifraude.web:app --host 127.0.0.1 --port $(PORT) --reload
 
 clean: ## Limpia cachés y artefactos
 	rm -rf .pytest_cache .ruff_cache .mypy_cache dist build htmlcov .coverage

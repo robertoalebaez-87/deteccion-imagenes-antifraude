@@ -19,10 +19,14 @@
 
 ## 📖 Descripción general
 
-**Deteccion Imagenes Antifraude** es un paquete en Python que clasifica imágenes como
+**Deteccion Imagenes Antifraude** es una plataforma en Python que clasifica imágenes como
 **reales** o **falsas** (generadas o manipuladas) y devuelve un **score auditable** —con
 metadatos y evidencia— pensado para **priorizar la revisión humana** en procesos antifraude.
 No emite un veredicto automático: el analista conserva la decisión final.
+
+Sobre ese motor, el proyecto incluye una **plataforma operativa** con casos, historial
+inmutable, tablero ejecutivo, explicabilidad, reportes PDF, envío por correo, roles y una
+API REST documentada.
 
 > 📘 La verdad técnica central —stack, decisiones, convenciones y flujo— vive en
 > [`CONSTITUTION.md`](./CONSTITUTION.md). Es de lectura obligatoria antes de contribuir.
@@ -33,6 +37,7 @@ No emite un veredicto automático: el analista conserva la decisión final.
 - [Estado del proyecto](#-estado-del-proyecto)
 - [Stack tecnológico](#-stack-tecnológico)
 - [Primeros pasos](#-primeros-pasos)
+- [Plataforma web](#-plataforma-web)
 - [Uso de la CLI](#-uso-de-la-cli)
 - [Calidad y automatización](#-calidad-y-automatización)
 - [Arquitectura del proyecto](#-arquitectura-del-proyecto)
@@ -48,6 +53,9 @@ No emite un veredicto automático: el analista conserva la decisión final.
 | Constitución técnica y gobernanza | ✅ |
 | Primera funcionalidad (evaluación Real/Fake) | ✅ |
 | Suite de pruebas | ✅ |
+| Casos, auditoría, tablero y reportes | ✅ |
+| Roles, autenticación y API REST | ✅ |
+| Interfaz web responsive | ✅ |
 
 ## 🛠️ Stack tecnológico
 
@@ -56,6 +64,11 @@ No emite un veredicto automático: el analista conserva la decisión final.
 | **Lenguaje** | Python 3.13+ |
 | **Gestor de paquetes** | [`uv`](https://docs.astral.sh/uv/) |
 | **Build backend** | `uv_build` (src-layout) |
+| **API** | [FastAPI](https://fastapi.tiangolo.com/) + Uvicorn |
+| **Persistencia** | SQLite (`sqlite3`) con migraciones SQL versionadas |
+| **Autenticación** | PyJWT (HS256) + cookie HttpOnly; `scrypt` para contraseñas |
+| **Reportes** | `fpdf2` + SMTP |
+| **Frontend** | SPA vanilla (ES modules, SVG, CSS) |
 | **Testing** | [`pytest`](https://docs.pytest.org/) |
 | **Linting / Formato** | [Ruff](https://docs.astral.sh/ruff/) |
 | **Pre-commit** | [pre-commit](https://pre-commit.com) |
@@ -87,6 +100,48 @@ make check   # lint + formato + pruebas
 
 > ⚠️ **Regla del proyecto:** toda gestión de dependencias y entornos pasa por `uv`.
 > Está **prohibido** `pip` y `requirements.txt`.
+
+## 🌐 Plataforma web
+
+Levanta la aplicación completa (API + interfaz + migraciones automáticas):
+
+```bash
+make serve              # http://127.0.0.1:8000
+make serve PORT=8080    # otro puerto
+```
+
+La primera ejecución crea la base SQLite, aplica las migraciones y siembra la cuenta
+inicial:
+
+| Campo | Valor inicial |
+|-------|---------------|
+| Correo | `admin@antifraude.local` |
+| Contraseña | `Antifraude2026!` |
+
+> Cambia la contraseña en el primer ingreso. La cuenta se crea solo si no existe y queda
+> marcada con `must_change_password=true`.
+
+### Qué incluye
+
+- **Casos:** bandeja filtrable, detalle con evidencia, mapa de calor, notas e historial.
+- **Auditoría:** registro inmutable de análisis, transiciones, comentarios y envíos.
+- **Tablero:** KPIs, actividad diaria, semáforo de riesgo y distribución del score.
+- **Explicabilidad:** factores y señales derivados del score, metadatos y forense; nunca
+  se inventan hallazgos. Los detectores no disponibles se declaran como tales.
+- **Reportes:** PDF profesional y envío por correo con evidencia adjunta (si hay SMTP).
+- **Roles:** Administrador, Supervisor, Analista y Auditor, con permisos centralizados.
+- **API REST:** Swagger en `/api/docs`, ReDoc en `/api/redoc` y OpenAPI en
+  `/api/openapi.json`.
+- **Compatibilidad:** se conservan `/predict`, `/predict/batch`, `/metrics`, `/cases`,
+  `/notes`, `/report/pdf` y `/audit/export` (ahora autenticados).
+
+### Configuración
+
+Copia [`.env.example`](./.env.example) como `.env` y ajusta las variables
+`DETECCION_*`; la aplicación carga el archivo automáticamente sin sobreescribir el
+entorno. Los datos locales (base, evidencia y secreto JWT) viven en `.deteccion/`,
+ignorado por Git. La referencia completa está en
+[`docs/arquitectura-plataforma.md`](./docs/arquitectura-plataforma.md).
 
 ## 🖥️ Uso de la CLI
 
@@ -125,6 +180,8 @@ Guía completa: [`docs/uso-cli.md`](./docs/uso-cli.md).
 | `make lint` / `make format` | Ruff. |
 | `make test` | `pytest`. |
 | `make run` | Evalúa una imagen por nombre (`make run IMAGEN=foto_local.jpg`). |
+| `make serve` | Levanta la plataforma web (`make serve PORT=8000`). |
+| `make serve-dev` | Igual que `serve`, con recarga automática. |
 | `make build` | Construye el paquete (sdist + wheel). |
 
 ## 🗺️ Arquitectura del proyecto
@@ -145,6 +202,16 @@ Mapa de arquitectura interactivo (autocontenido, generado con [Archify](https://
 ```text
 deteccion-imagenes-antifraude/
 ├── src/deteccion_imagenes_antifraude/   # código del paquete
+│   ├── api/                             # FastAPI (routers, DTOs, dependencias)
+│   ├── domain/                          # entidades, permisos, detectores, errores
+│   ├── repositories/                    # acceso a SQLite
+│   ├── services/                        # casos de uso y reglas de negocio
+│   ├── infrastructure/                  # evidencia y correo SMTP
+│   ├── db/                              # conexión y migraciones SQL
+│   ├── web/                             # SPA (HTML, CSS, JS)
+│   ├── container.py                     # raíz de composición
+│   ├── settings.py                      # configuración de plataforma
+│   └── report.py                        # constructor de PDF
 ├── tests/                              # pruebas
 ├── scripts/                            # arnés de exactitud y benchmark
 ├── specs/                              # especificaciones y planes (Spec-Kit)

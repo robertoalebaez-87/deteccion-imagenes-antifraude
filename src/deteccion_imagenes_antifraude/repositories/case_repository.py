@@ -1,0 +1,423 @@
+"""Repositorio de casos antifraude."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from ..db.database import Database
+from ..domain.clock import parse_iso, to_iso
+from ..domain.enums import CaseResult, CaseStatus, RiskLevel
+from ..domain.models import Case, CaseNote
+
+_SORT_CLAUSES = {
+    "newest": "created_at DESC",
+    "oldest": "created_at ASC",
+    "score_desc": "score DESC, created_at DESC",
+    "score_asc": "score ASC, created_at DESC",
+    "risk": (
+        "CASE risk_level WHEN 'critical' THEN 0 WHEN 'high' THEN 1 "
+        "WHEN 'medium' THEN 2 ELSE 3 END ASC, created_at DESC"
+    ),
+    "updated": "updated_at DESC",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class CaseQuery:
+    """Filtros de consulta de casos."""
+
+    status: str | None = None
+    risk: str | None = None
+    result: str | None = None
+    date_from: str | None = None
+    date_to: str | None = None
+    search: str | None = None
+    assigned_to: str | None = None
+    min_score: float | None = None
+    max_score: float | None = None
+    sort: str = "newest"
+    page: int = 1
+    page_size: int = 25
+
+    @property
+    def offset(self) -> int:
+        return max(0, (self.page - 1) * self.page_size)
+
+
+class CaseRepository:
+    """Acceso a casos, observaciones y agregados del tablero."""
+
+    def __init__(self, database: Database) -> None:
+        self._database = database
+
+    # ------------------------------------------------------------------ CRUD
+    def exists(self, case_id: str) -> bool:
+        with self._database.connect() as connection:
+            row = connection.execute("SELECT 1 FROM cases WHERE id = ?", (case_id,)).fetchone()
+        return row is not None
+
+    def create(self, case: Case) -> None:
+        with self._database.connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO cases (
+                    id, created_at, updated_at, status, risk_level, result, score,
+                    threshold, image_hash, image_filename, image_format,
+                    image_size_bytes, image_width, image_height, model_version,
+                    source, low_confidence, recommendation, audit_line,
+                    retention_days, created_by, created_by_name, assigned_to,
+                    assigned_to_name, latency_ms, resolution, closed_at, closed_by,
+                    metadata_json, detections_json, explanation_json,
+                    original_path, heatmap_path
+                ) VALUES (
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                )
+                """,
+                (
+                    case.id,
+                    to_iso(case.created_at),
+                    to_iso(case.updated_at),
+                    case.status.value,
+                    case.risk_level.value,
+                    case.result.value,
+                    case.score,
+                    case.threshold,
+                    case.image_hash,
+                    case.image_filename,
+                    case.image_format,
+                    case.image_size_bytes,
+                    case.image_width,
+                    case.image_height,
+                    case.model_version,
+                    case.source,
+                    int(case.low_confidence),
+                    case.recommendation,
+                    case.audit_line,
+                    case.retention_days,
+                    case.created_by,
+                    case.created_by_name,
+                    case.assigned_to,
+                    case.assigned_to_name,
+                    case.latency_ms,
+                    case.resolution,
+                    to_iso(case.closed_at),
+                    case.closed_by,
+                    _dump(case.metadata),
+                    _dump(case.detections),
+                    _dump(case.explanation),
+                    case.original_path,
+                    case.heatmap_path,
+                ),
+            )
+            connection.commit()
+
+    def get(self, case_id: str) -> Case | None:
+        with self._database.connect() as connection:
+            row = connection.execute("SELECT * FROM cases WHERE id = ?", (case_id,)).fetchone()
+        return _case_from_row(row) if row else None
+
+    def list(self, query: CaseQuery) -> tuple[list[Case], int]:
+        where, params = _where(query)
+        order = _SORT_CLAUSES.get(query.sort, _SORT_CLAUSES["newest"])
+        with self._database.connect() as connection:
+            total_row = connection.execute(
+                f"SELECT COUNT(*) AS total FROM cases{where}", params
+            ).fetchone()
+            rows = connection.execute(
+                f"SELECT * FROM cases{where} ORDER BY {order} LIMIT ? OFFSET ?",
+                [*params, query.page_size, query.offset],
+            ).fetchall()
+        return [_case_from_row(row) for row in rows], int(total_row["total"])
+
+    def iter_all(self, query: CaseQuery) -> list[Case]:
+        where, params = _where(query)
+        order = _SORT_CLAUSES.get(query.sort, _SORT_CLAUSES["newest"])
+        with self._database.connect() as connection:
+            rows = connection.execute(
+                f"SELECT * FROM cases{where} ORDER BY {order}", params
+            ).fetchall()
+        return [_case_from_row(row) for row in rows]
+
+    def update_status(
+        self,
+        case_id: str,
+        *,
+        status: CaseStatus,
+        updated_at: datetime,
+        resolution: str | None,
+        closed_at: datetime | None,
+        closed_by: str | None,
+    ) -> Case | None:
+        with self._database.connect() as connection:
+            connection.execute(
+                """
+                UPDATE cases
+                   SET status = ?, updated_at = ?, resolution = ?,
+                       closed_at = ?, closed_by = ?
+                 WHERE id = ?
+                """,
+                (
+                    status.value,
+                    to_iso(updated_at),
+                    resolution,
+                    to_iso(closed_at),
+                    closed_by,
+                    case_id,
+                ),
+            )
+            connection.commit()
+        return self.get(case_id)
+
+    def update_risk(self, case_id: str, *, risk: RiskLevel, updated_at: datetime) -> Case | None:
+        with self._database.connect() as connection:
+            connection.execute(
+                "UPDATE cases SET risk_level = ?, updated_at = ? WHERE id = ?",
+                (risk.value, to_iso(updated_at), case_id),
+            )
+            connection.commit()
+        return self.get(case_id)
+
+    def assign(
+        self,
+        case_id: str,
+        *,
+        email: str | None,
+        full_name: str | None,
+        updated_at: datetime,
+    ) -> Case | None:
+        with self._database.connect() as connection:
+            connection.execute(
+                """
+                UPDATE cases
+                   SET assigned_to = ?, assigned_to_name = ?, updated_at = ?
+                 WHERE id = ?
+                """,
+                (email, full_name, to_iso(updated_at), case_id),
+            )
+            connection.commit()
+        return self.get(case_id)
+
+    # -------------------------------------------------------------- notas
+    def add_note(
+        self,
+        *,
+        case_id: str,
+        author: str,
+        author_name: str,
+        note: str,
+        created_at: datetime,
+    ) -> CaseNote:
+        with self._database.connect() as connection:
+            cursor = connection.execute(
+                """
+                INSERT INTO case_notes (case_id, author, author_name, note, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (case_id, author, author_name, note, to_iso(created_at)),
+            )
+            connection.commit()
+            note_id = int(cursor.lastrowid or 0)
+        return CaseNote(
+            id=note_id,
+            case_id=case_id,
+            author=author,
+            author_name=author_name,
+            note=note,
+            created_at=created_at,
+        )
+
+    def notes(self, case_id: str) -> list[CaseNote]:
+        with self._database.connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM case_notes WHERE case_id = ? ORDER BY created_at ASC",
+                (case_id,),
+            ).fetchall()
+        return [
+            CaseNote(
+                id=int(row["id"]),
+                case_id=str(row["case_id"]),
+                author=str(row["author"]),
+                author_name=str(row["author_name"]),
+                note=str(row["note"]),
+                created_at=parse_iso(row["created_at"]) or datetime.min,
+            )
+            for row in rows
+        ]
+
+    # ----------------------------------------------------------- agregados
+    def aggregates(self, query: CaseQuery) -> dict[str, Any]:
+        """Metricas del tablero ejecutivo para el filtro vigente."""
+        where, params = _where(query)
+        with self._database.connect() as connection:
+            row = connection.execute(
+                f"""
+                SELECT
+                    COUNT(*) AS total,
+                    SUM(CASE WHEN result = 'fake' THEN 1 ELSE 0 END) AS fake,
+                    SUM(CASE WHEN result = 'real' THEN 1 ELSE 0 END) AS real,
+                    SUM(CASE WHEN low_confidence = 1 THEN 1 ELSE 0 END) AS low_confidence,
+                    SUM(CASE WHEN source = 'external' THEN 1 ELSE 0 END) AS external,
+                    SUM(CASE WHEN risk_level = 'critical' THEN 1 ELSE 0 END) AS critical,
+                    SUM(CASE WHEN risk_level = 'high' THEN 1 ELSE 0 END) AS high,
+                    SUM(CASE WHEN risk_level = 'medium' THEN 1 ELSE 0 END) AS medium,
+                    SUM(CASE WHEN risk_level = 'low' THEN 1 ELSE 0 END) AS low,
+                    SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending,
+                    SUM(CASE WHEN status = 'in_review' THEN 1 ELSE 0 END) AS in_review,
+                    SUM(CASE WHEN status = 'escalated' THEN 1 ELSE 0 END) AS escalated,
+                    SUM(CASE WHEN status = 'confirmed_fraud' THEN 1 ELSE 0 END)
+                        AS confirmed_fraud,
+                    SUM(CASE WHEN status = 'discarded' THEN 1 ELSE 0 END) AS discarded,
+                    SUM(CASE WHEN status IN ('pending', 'in_review', 'escalated')
+                        THEN 1 ELSE 0 END) AS open_cases,
+                    AVG(score) AS mean_score,
+                    AVG(latency_ms) AS avg_latency_ms,
+                    AVG(CASE WHEN closed_at IS NOT NULL
+                        THEN (julianday(closed_at) - julianday(created_at)) * 86400.0
+                        END) AS avg_close_seconds
+                FROM cases{where}
+                """,
+                params,
+            ).fetchone()
+            by_day = connection.execute(
+                f"""
+                SELECT substr(created_at, 1, 10) AS day,
+                       COUNT(*) AS total,
+                       SUM(CASE WHEN result = 'fake' THEN 1 ELSE 0 END) AS fake,
+                       SUM(CASE WHEN result = 'real' THEN 1 ELSE 0 END) AS real,
+                       SUM(CASE WHEN risk_level = 'critical' THEN 1 ELSE 0 END) AS critical
+                  FROM cases{where}
+                 GROUP BY day
+                 ORDER BY day ASC
+                """,
+                params,
+            ).fetchall()
+            by_month = connection.execute(
+                f"""
+                SELECT substr(created_at, 1, 7) AS month,
+                       COUNT(*) AS total,
+                       SUM(CASE WHEN result = 'fake' THEN 1 ELSE 0 END) AS fake,
+                       SUM(CASE WHEN result = 'real' THEN 1 ELSE 0 END) AS real,
+                       AVG(score) AS mean_score
+                  FROM cases{where}
+                 GROUP BY month
+                 ORDER BY month ASC
+                """,
+                params,
+            ).fetchall()
+            score_bins = connection.execute(
+                f"""
+                SELECT MIN(CAST(score * 10 AS INTEGER), 9) AS bin, COUNT(*) AS total
+                  FROM cases{where}
+                 GROUP BY bin
+                """,
+                params,
+            ).fetchall()
+        return {
+            "totals": dict(row) if row else {},
+            "by_day": [dict(item) for item in by_day],
+            "by_month": [dict(item) for item in by_month],
+            "score_bins": {int(item["bin"]): int(item["total"]) for item in score_bins},
+        }
+
+    def recent(self, limit: int = 8) -> list[Case]:
+        with self._database.connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM cases ORDER BY created_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [_case_from_row(row) for row in rows]
+
+
+def _where(query: CaseQuery) -> tuple[str, list[Any]]:
+    clauses: list[str] = []
+    params: list[Any] = []
+    if query.status:
+        clauses.append("status = ?")
+        params.append(query.status)
+    if query.risk:
+        clauses.append("risk_level = ?")
+        params.append(query.risk)
+    if query.result:
+        clauses.append("result = ?")
+        params.append(query.result)
+    if query.date_from:
+        clauses.append("substr(created_at, 1, 10) >= ?")
+        params.append(query.date_from)
+    if query.date_to:
+        clauses.append("substr(created_at, 1, 10) <= ?")
+        params.append(query.date_to)
+    if query.assigned_to:
+        clauses.append("assigned_to = ?")
+        params.append(query.assigned_to.strip().lower())
+    if query.min_score is not None:
+        clauses.append("score >= ?")
+        params.append(query.min_score)
+    if query.max_score is not None:
+        clauses.append("score <= ?")
+        params.append(query.max_score)
+    if query.search:
+        needle = f"%{query.search.strip().lower()}%"
+        clauses.append(
+            "(lower(id) LIKE ? OR lower(image_filename) LIKE ? OR "
+            "lower(COALESCE(assigned_to, '')) LIKE ? OR lower(image_hash) LIKE ?)"
+        )
+        params.extend([needle, needle, needle, needle])
+    if not clauses:
+        return "", params
+    return " WHERE " + " AND ".join(clauses), params
+
+
+def _dump(value: dict[str, Any] | None) -> str:
+    return json.dumps(value or {}, ensure_ascii=False, sort_keys=True)
+
+
+def _loads(value: object) -> dict[str, Any]:
+    if not value:
+        return {}
+    try:
+        parsed = json.loads(str(value))
+    except (TypeError, json.JSONDecodeError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _case_from_row(row: sqlite3.Row) -> Case:
+    return Case(
+        id=str(row["id"]),
+        created_at=parse_iso(row["created_at"]) or datetime.min,
+        updated_at=parse_iso(row["updated_at"]) or datetime.min,
+        status=CaseStatus(str(row["status"])),
+        risk_level=RiskLevel(str(row["risk_level"])),
+        result=CaseResult(str(row["result"])),
+        score=float(row["score"]),
+        threshold=float(row["threshold"]),
+        image_hash=str(row["image_hash"]),
+        image_filename=str(row["image_filename"]),
+        image_format=str(row["image_format"]),
+        image_size_bytes=int(row["image_size_bytes"]),
+        image_width=int(row["image_width"]),
+        image_height=int(row["image_height"]),
+        model_version=str(row["model_version"]),
+        source=str(row["source"]),
+        low_confidence=bool(row["low_confidence"]),
+        recommendation=str(row["recommendation"]),
+        audit_line=int(row["audit_line"]),
+        retention_days=int(row["retention_days"]),
+        created_by=str(row["created_by"]),
+        created_by_name=str(row["created_by_name"]),
+        assigned_to=str(row["assigned_to"]) if row["assigned_to"] else None,
+        assigned_to_name=str(row["assigned_to_name"]) if row["assigned_to_name"] else None,
+        latency_ms=float(row["latency_ms"]) if row["latency_ms"] is not None else None,
+        resolution=str(row["resolution"]) if row["resolution"] else None,
+        closed_at=parse_iso(row["closed_at"]),
+        closed_by=str(row["closed_by"]) if row["closed_by"] else None,
+        metadata=_loads(row["metadata_json"]),
+        detections=_loads(row["detections_json"]),
+        explanation=_loads(row["explanation_json"]),
+        original_path=str(row["original_path"]) if row["original_path"] else None,
+        heatmap_path=str(row["heatmap_path"]) if row["heatmap_path"] else None,
+    )

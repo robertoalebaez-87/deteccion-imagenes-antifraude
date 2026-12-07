@@ -1,0 +1,239 @@
+/**
+ * Cliente HTTP de la API antifraude.
+ * Centraliza errores, credenciales de sesión y descarga de archivos.
+ */
+
+export class ApiError extends Error {
+  constructor(message, status = 0, code = 0, details = null) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+const JSON_HEADERS = { Accept: "application/json" };
+
+async function request(path, { method = "GET", body, headers = {}, as = "json" } = {}) {
+  const init = {
+    method,
+    credentials: "same-origin",
+    headers: { ...JSON_HEADERS, ...headers },
+  };
+
+  if (body instanceof FormData) {
+    init.body = body;
+    delete init.headers["Content-Type"];
+    init.headers.Accept = "application/json";
+  } else if (body !== undefined) {
+    init.headers["Content-Type"] = "application/json";
+    init.body = JSON.stringify(body);
+  }
+
+  let response;
+  try {
+    response = await fetch(path, init);
+  } catch (error) {
+    throw new ApiError(
+      "No se pudo contactar el servidor. Verifica tu conexión.",
+      0,
+      0,
+      String(error),
+    );
+  }
+
+  if (
+    response.status === 401 &&
+    !path.endsWith("/auth/login") &&
+    !path.endsWith("/auth/logout")
+  ) {
+    window.dispatchEvent(new CustomEvent("api:unauthorized"));
+  }
+
+  if (!response.ok) {
+    let payload = null;
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
+    const message =
+      payload?.error ||
+      payload?.detail?.error ||
+      (typeof payload?.detail === "string" ? payload.detail : null) ||
+      `La operación falló (HTTP ${response.status}).`;
+    throw new ApiError(message, response.status, payload?.code ?? 0, payload?.details);
+  }
+
+  if (as === "blob") {
+    return response.blob();
+  }
+  if (as === "text") {
+    return response.text();
+  }
+  if (response.status === 204) {
+    return null;
+  }
+  return response.json();
+}
+
+function query(params = {}) {
+  const search = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value === undefined || value === null || value === "") return;
+    if (Array.isArray(value)) {
+      value.forEach((item) => search.append(key, item));
+      return;
+    }
+    search.set(key, String(value));
+  });
+  const encoded = search.toString();
+  return encoded ? `?${encoded}` : "";
+}
+
+export const api = {
+  // ------------------------------------------------------------- sesión
+  login(email, password) {
+    return request("/api/auth/login", {
+      method: "POST",
+      body: { email, password },
+    });
+  },
+  logout() {
+    return request("/api/auth/logout", { method: "POST" });
+  },
+  me() {
+    return request("/api/auth/me");
+  },
+  changePassword(currentPassword, newPassword) {
+    return request("/api/auth/password", {
+      method: "POST",
+      body: { current_password: currentPassword, new_password: newPassword },
+    });
+  },
+
+  // ------------------------------------------------------------ sistema
+  capabilities() {
+    return request("/api/capabilities");
+  },
+  health() {
+    return request("/api/health");
+  },
+
+  // ----------------------------------------------------------- análisis
+  analyze(file, { tau } = {}) {
+    const form = new FormData();
+    form.append("image", file, file.name);
+    if (tau !== undefined && tau !== null && tau !== "") {
+      form.append("tau", String(tau));
+    }
+    return request("/api/analyze", { method: "POST", body: form });
+  },
+  analyzeBatch(files, { tau } = {}) {
+    const form = new FormData();
+    files.forEach((file) => form.append("images", file, file.name));
+    if (tau !== undefined && tau !== null && tau !== "") {
+      form.append("tau", String(tau));
+    }
+    return request("/api/analyze/batch", { method: "POST", body: form });
+  },
+
+  // -------------------------------------------------------------- casos
+  cases: {
+    list(params) {
+      return request(`/api/cases${query(params)}`);
+    },
+    get(caseId) {
+      return request(`/api/cases/${encodeURIComponent(caseId)}`);
+    },
+    status(caseId, status, reason = "") {
+      return request(`/api/cases/${encodeURIComponent(caseId)}/status`, {
+        method: "POST",
+        body: { status, reason },
+      });
+    },
+    risk(caseId, riskLevel, reason = "") {
+      return request(`/api/cases/${encodeURIComponent(caseId)}/risk`, {
+        method: "POST",
+        body: { risk_level: riskLevel, reason },
+      });
+    },
+    assign(caseId, email) {
+      return request(`/api/cases/${encodeURIComponent(caseId)}/assign`, {
+        method: "POST",
+        body: { email: email || null },
+      });
+    },
+    notes(caseId) {
+      return request(`/api/cases/${encodeURIComponent(caseId)}/notes`);
+    },
+    addNote(caseId, note) {
+      return request(`/api/cases/${encodeURIComponent(caseId)}/notes`, {
+        method: "POST",
+        body: { note },
+      });
+    },
+    audit(caseId) {
+      return request(`/api/cases/${encodeURIComponent(caseId)}/audit`);
+    },
+    async report(caseId) {
+      return request(`/api/cases/${encodeURIComponent(caseId)}/report`, { as: "blob" });
+    },
+    exportCsv(params) {
+      return request(`/api/cases/export${query(params)}`, { as: "blob" });
+    },
+  },
+
+  sendReport(caseId, recipients, message = "") {
+    return request("/api/send-report", {
+      method: "POST",
+      body: { case_id: caseId, recipients, message },
+    });
+  },
+
+  // ----------------------------------------------------------- tablero
+  dashboard(params) {
+    return request(`/api/dashboard${query(params)}`);
+  },
+
+  // ---------------------------------------------------------- auditoría
+  audit: {
+    list(params) {
+      return request(`/api/audit${query(params)}`);
+    },
+    actions() {
+      return request("/api/audit/actions");
+    },
+  },
+
+  // ------------------------------------------------------------ usuarios
+  users: {
+    list() {
+      return request("/api/users");
+    },
+    assignable() {
+      return request("/api/users/assignable");
+    },
+    create(payload) {
+      return request("/api/users", { method: "POST", body: payload });
+    },
+    update(userId, payload) {
+      return request(`/api/users/${encodeURIComponent(userId)}`, {
+        method: "PATCH",
+        body: payload,
+      });
+    },
+  },
+};
+
+export function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}

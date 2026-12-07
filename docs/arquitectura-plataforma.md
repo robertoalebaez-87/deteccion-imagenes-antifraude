@@ -1,0 +1,230 @@
+# Arquitectura de la plataforma antifraude
+
+> Documento de referencia de la evolución del MVP al producto operativo.
+> La fuente única de verdad sigue siendo [`CONSTITUTION.md`](../CONSTITUTION.md).
+
+## 1. Objetivo
+
+Convertir el scoring Real/Fake en una plataforma de revisión antifraude que:
+
+- registre cada análisis como un **caso auditable**;
+- permita **revisión humana** con estados, responsables y decisiones motivadas;
+- explique el resultado sin inventar evidencia;
+- entregue reportes PDF y los envíe por correo;
+- separe responsabilidades por rol;
+- exponga una API REST documentada y una interfaz web moderna.
+
+El veredicto automático no existe: el score **prioriza** el trabajo humano.
+
+## 2. Capas
+
+```text
+api/            FastAPI: routers, DTOs, dependencias, errores HTTP
+services/       Casos de uso y reglas de negocio
+repositories/   Acceso a SQLite (SQL explícito)
+domain/         Entidades, enums, permisos, errores, detectores (sin I/O)
+infrastructure/ Almacenamiento de evidencia y correo SMTP
+db/             Conexión, migraciones y esquema versionado
+web/            SPA vanilla (HTML/CSS/JS)
+container.py    Raíz de composición (inyección manual)
+settings.py     Configuración de plataforma
+```
+
+Reglas de dependencia:
+
+- `api → services → repositories/domain`.
+- `services → infrastructure`.
+- `domain` no importa FastAPI, SQLite ni servicios.
+- Solo `container.py` construye implementaciones concretas.
+
+## 3. Flujo de un análisis
+
+1. El cliente autenticado sube una imagen a `POST /api/analyze` (JPEG/PNG/WebP).
+2. `AnalysisService` valida tipo, tamaño y extensión; rechaza contenido incoherente.
+3. Se evalúa con el modelo (`evaluate_and_audit`) o con un evaluador inyectado.
+4. Se analizan metadatos EXIF/PNG, forense digital (ELA + ruido) y detectores.
+5. Se construye la explicación con las señales disponibles.
+6. Se guarda la evidencia en `.deteccion/cases/{case_id}/` (original, mapa de calor).
+7. Se crea el caso con ID determinista `C-YYYYMMDD-HASH-AUDIT` y se audita `case.created`.
+8. La respuesta incluye caso, registro, prioridad, explicación, metadatos y detecciones.
+
+Estados del caso:
+
+```text
+pending → in_review → escalated → confirmed_fraud
+                    ↘ confirmed_fraud / discarded
+```
+
+Reglas:
+
+- El analista solo puede **iniciar revisión** (`in_review`).
+- Escalar y decidir requieren supervisor o administrador.
+- Cerrar (`confirmed_fraud`, `discarded`) exige un motivo de al menos 8 caracteres.
+- Iniciar revisión asigna el caso al actor si no tenía responsable.
+
+## 4. Roles y permisos
+
+| Rol | Alcance |
+|-----|---------|
+| Administrador | Todo: usuarios, configuración, casos, reportes, auditoría. |
+| Supervisor | Escala, decide, asigna, ajusta prioridad y envía reportes. |
+| Analista | Analiza, comenta, inicia revisión y genera reportes. |
+| Auditor | Solo lectura + generación de PDF; no comenta, no modifica, no envía correo. |
+
+La matriz vive en `domain/permissions.py`. La API aplica `require(permission)` y la UI
+oculta acciones con la misma lista de permisos.
+
+## 5. Persistencia
+
+- SQLite mediante `sqlite3` (sin ORM).
+- Migraciones SQL versionadas en `src/deteccion_imagenes_antifraude/db/migrations/`.
+- Tablas principales: `users`, `cases`, `case_notes`, `audit_events`, `schema_migrations`.
+- El historial es **append-only** desde la aplicación: no se exponen endpoints de edición
+  ni borrado.
+- La evidencia binaria no vive en la base: se guarda por caso y se sirve autenticada.
+
+Variables relevantes:
+
+| Variable | Default |
+|----------|---------|
+| `DETECCION_DATABASE_PATH` | `.deteccion/antifraude.db` |
+| `DETECCION_STORAGE_DIR` | `.deteccion/cases` |
+| `DETECCION_SECRET_FILE` | `.deteccion/jwt.secret` |
+| `DETECCION_JWT_SECRET` | generado si falta |
+| `DETECCION_JWT_TTL_MINUTES` | `480` |
+| `DETECCION_MAX_UPLOAD_BYTES` | `10485760` |
+| `DETECCION_MAX_BATCH_FILES` | `20` |
+| `DETECCION_COOKIE_SECURE` | `false` |
+
+## 6. API
+
+Documentación interactiva:
+
+- Swagger UI: `/api/docs`
+- ReDoc: `/api/redoc`
+- OpenAPI: `/api/openapi.json`
+
+Rutas nuevas bajo `/api`:
+
+| Método | Ruta | Propósito |
+|--------|------|-----------|
+| POST | `/auth/login` | Iniciar sesión (cookie HttpOnly o Bearer). |
+| POST | `/auth/logout` | Cerrar sesión. |
+| GET | `/auth/me` | Usuario y permisos efectivos. |
+| POST | `/auth/password` | Cambiar contraseña propia. |
+| POST | `/analyze` | Analizar una imagen y crear caso. |
+| POST | `/analyze/batch` | Analizar un lote con errores por archivo. |
+| GET | `/cases` | Listar/filtrar/paginar casos. |
+| GET | `/cases/export` | Exportar CSV. |
+| GET | `/cases/{id}` | Detalle con evidencia e historial. |
+| GET | `/cases/{id}/image` | Imagen original autenticada. |
+| GET | `/cases/{id}/heatmap` | Mapa de calor autenticado. |
+| GET | `/cases/{id}/notes` | Observaciones. |
+| POST | `/cases/{id}/notes` | Agregar observación. |
+| POST | `/cases/{id}/status` | Transición con motivo auditable. |
+| POST | `/cases/{id}/risk` | Ajustar prioridad. |
+| POST | `/cases/{id}/assign` | Asignar o liberar responsable. |
+| GET | `/cases/{id}/audit` | Historial del caso. |
+| GET | `/cases/{id}/report` | PDF del caso. |
+| POST | `/send-report` | Enviar PDF + evidencia por correo. |
+| GET | `/dashboard` | KPIs y series ejecutivas. |
+| GET | `/audit` | Historial global filtrable. |
+| GET | `/audit/actions` | Catálogo de acciones. |
+| GET/POST | `/users` | Administración de usuarios. |
+| PATCH | `/users/{id}` | Rol, estado o contraseña. |
+| GET | `/users/assignable` | Candidatos a responsable. |
+| GET | `/health` | Estado del servicio. |
+| GET | `/capabilities` | Detectores, correo y catálogos. |
+
+Endpoints heredados conservados: `/predict`, `/predict/batch`, `/metrics`, `/cases`,
+`/notes`, `/report/pdf`, `/audit/export`. Ahora exigen sesión y permisos.
+
+## 7. Explicabilidad
+
+`explain.build_case_explanation` produce:
+
+- `human_summary`: resumen legible del resultado.
+- `factors`: score, margen frente al umbral, confianza, metadatos y forense.
+- `signals`: hallazgos concretos con su fuente.
+- `limitations`: límites del análisis (p. ej. detector no disponible).
+
+La explicación **no** afirma texturas sintéticas, rostros alterados ni identidades si las
+señales no lo respaldan. Los detectores no disponibles se muestran como `not_available`.
+
+## 8. Detectores
+
+Contrato en `domain/detection.py`:
+
+```python
+class Detector(Protocol):
+    key: str
+    label: str
+
+    def detect(self, context: DetectionContext) -> DetectionSignal: ...
+```
+
+Registro por defecto (`services/detectors.py`):
+
+| Detector | Estado | Nota |
+|----------|--------|------|
+| `ai_generated` | Disponible | Clasificación global del modelo. |
+| `deepfake` | Disponible | Indicio global; no verifica identidad. |
+| `face_swap` | No disponible | Requiere modelo especializado. |
+| `digital_manipulation` | Disponible | ELA, ruido y coherencia de compresión. |
+| `suspicious_alteration` | Disponible | Agregado metadatos + forense. |
+
+Para conectar un modelo nuevo: implementar `Detector`, registrarlo en
+`build_default_registry` y declarar `available`/`description`. No hace falta tocar la API,
+el esquema ni la UI.
+
+## 9. Seguridad
+
+- Contraseñas con `scrypt` y salt por usuario.
+- Política mínima: 10 caracteres, al menos una letra y un número.
+- Sesión JWT HS256 en cookie `HttpOnly`, `SameSite=Lax`; `Secure` configurable.
+- Bloqueo temporal tras intentos fallidos de login.
+- Rate limiting en memoria por correo/IP.
+- Toda acción sensible exige permiso y registra actor, IP y user-agent.
+- La cuenta inicial `admin@antifraude.local` se crea con `must_change_password=true`.
+- En producción: `DETECCION_COOKIE_SECURE=true`, secreto explícito y HTTPS.
+
+## 10. Interfaz
+
+SPA vanilla sin build step:
+
+- `web/index.html`: login y shell.
+- `web/styles.css`: sistema visual editorial (papel cálido, tinta, burdeos).
+- `web/js/app.js`: router por hash, sesión, navegación por rol.
+- `web/js/api.js`: cliente HTTP y descargas.
+- `web/js/charts.js`: línea, dona, barras y medidor SVG.
+- `web/js/components.js`: badges, toasts, modales, utilidades.
+- `web/js/views/`: tablero, análisis, casos, auditoría, equipo y sistema.
+
+Vistas principales:
+
+1. **Tablero:** KPIs, actividad, semáforo de riesgo, distribución de score, recientes.
+2. **Analizar:** drag & drop, vista previa, medidor y acciones sobre el caso creado.
+3. **Casos:** filtros, paginación, detalle con pestañas (resumen, explicación, detectores,
+   metadatos, observaciones, historial) y acciones por permiso.
+4. **Auditoría:** historial global filtrable con enlaces a casos.
+5. **Equipo:** alta y edición de usuarios (solo administración).
+6. **Sistema:** salud, SMTP, roles, detectores y enlaces a Swagger/ReDoc.
+
+## 11. Despliegue
+
+```bash
+uv sync
+make serve            # http://127.0.0.1:8000
+make serve PORT=8080
+```
+
+El proceso aplica migraciones y crea el administrador inicial al arrancar. Los datos
+quedan en `.deteccion/`, ignorado por Git.
+
+## 12. Pruebas
+
+- `tests/test_platform.py`: login, permisos por rol, transiciones, cierre con motivo,
+  auditoría, tablero, reporte PDF, exportación y compatibilidad heredada.
+- El evaluador se inyecta con `Container.build(..., evaluator=...)`, de modo que las
+  pruebas no dependen de torch ni del artefacto entrenado.
+- `make check` ejecuta Ruff + formato + pytest.

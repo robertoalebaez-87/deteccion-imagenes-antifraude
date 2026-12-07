@@ -1,0 +1,159 @@
+"""Enumeraciones del dominio antifraude."""
+
+from __future__ import annotations
+
+from enum import StrEnum
+
+
+class Role(StrEnum):
+    """Rol funcional dentro de la plataforma."""
+
+    ADMIN = "admin"
+    SUPERVISOR = "supervisor"
+    ANALYST = "analyst"
+    AUDITOR = "auditor"
+
+    @property
+    def label(self) -> str:
+        return _ROLE_LABELS[self]
+
+
+class CaseStatus(StrEnum):
+    """Ciclo de vida de un caso antifraude."""
+
+    PENDING = "pending"
+    IN_REVIEW = "in_review"
+    ESCALATED = "escalated"
+    CONFIRMED_FRAUD = "confirmed_fraud"
+    DISCARDED = "discarded"
+
+    @property
+    def label(self) -> str:
+        return _STATUS_LABELS[self]
+
+    @property
+    def is_closed(self) -> bool:
+        return self in (CaseStatus.CONFIRMED_FRAUD, CaseStatus.DISCARDED)
+
+
+class RiskLevel(StrEnum):
+    """Prioridad de revision derivada del score (semaforo de riesgo)."""
+
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+    CRITICAL = "critical"
+
+    @property
+    def label(self) -> str:
+        return _RISK_LABELS[self]
+
+
+class CaseResult(StrEnum):
+    """Resultado del modelo para una imagen."""
+
+    REAL = "real"
+    FAKE = "fake"
+
+    @property
+    def label(self) -> str:
+        return "Real" if self is CaseResult.REAL else "Fake"
+
+
+class DetectionStatus(StrEnum):
+    """Estado de un detector de alteraciones."""
+
+    DETECTED = "detected"
+    SUSPICIOUS = "suspicious"
+    INCONCLUSIVE = "inconclusive"
+    NOT_DETECTED = "not_detected"
+    NOT_AVAILABLE = "not_available"
+    NOT_APPLICABLE = "not_applicable"
+
+    @property
+    def label(self) -> str:
+        return _DETECTION_LABELS[self]
+
+    @property
+    def is_alarming(self) -> bool:
+        return self in (DetectionStatus.DETECTED, DetectionStatus.SUSPICIOUS)
+
+
+class AuditAction(StrEnum):
+    """Acciones registradas en el historial auditable."""
+
+    CASE_CREATED = "case.created"
+    CASE_STATUS_CHANGED = "case.status_changed"
+    CASE_REVIEW_STARTED = "case.review_started"
+    CASE_ESCALATED = "case.escalated"
+    CASE_CONFIRMED = "case.confirmed_fraud"
+    CASE_DISCARDED = "case.discarded"
+    CASE_RISK_CHANGED = "case.risk_changed"
+    CASE_ASSIGNED = "case.assigned"
+    CASE_NOTE_ADDED = "case.note_added"
+    REPORT_GENERATED = "report.generated"
+    REPORT_SENT = "report.sent"
+    ANALYSIS_COMPLETED = "analysis.completed"
+    USER_CREATED = "user.created"
+    USER_UPDATED = "user.updated"
+    USER_PASSWORD_CHANGED = "user.password_changed"
+    AUTH_LOGIN = "auth.login"
+    AUTH_LOGIN_FAILED = "auth.login_failed"
+    AUTH_LOGOUT = "auth.logout"
+
+    @property
+    def label(self) -> str:
+        return _ACTION_LABELS[self]
+
+
+_ROLE_LABELS = {
+    Role.ADMIN: "Administrador",
+    Role.SUPERVISOR: "Supervisor",
+    Role.ANALYST: "Analista",
+    Role.AUDITOR: "Auditor",
+}
+
+_STATUS_LABELS = {
+    CaseStatus.PENDING: "Pendiente",
+    CaseStatus.IN_REVIEW: "En revisión",
+    CaseStatus.ESCALATED: "Escalado",
+    CaseStatus.CONFIRMED_FRAUD: "Confirmado fraude",
+    CaseStatus.DISCARDED: "Descartado",
+}
+
+_RISK_LABELS = {
+    RiskLevel.LOW: "Bajo",
+    RiskLevel.MEDIUM: "Medio",
+    RiskLevel.HIGH: "Alto",
+    RiskLevel.CRITICAL: "Crítico",
+}
+
+_DETECTION_LABELS = {
+    DetectionStatus.DETECTED: "Detectado",
+    DetectionStatus.SUSPICIOUS: "Sospechoso",
+    DetectionStatus.INCONCLUSIVE: "Inconcluso",
+    DetectionStatus.NOT_DETECTED: "No detectado",
+    DetectionStatus.NOT_AVAILABLE: "No disponible",
+    DetectionStatus.NOT_APPLICABLE: "No aplica",
+}
+
+_ACTION_LABELS = {
+    AuditAction.CASE_CREATED: "Caso creado",
+    AuditAction.CASE_STATUS_CHANGED: "Estado modificado",
+    AuditAction.CASE_REVIEW_STARTED: "Caso revisado",
+    AuditAction.CASE_ESCALATED: "Caso escalado",
+    AuditAction.CASE_CONFIRMED: "Caso confirmado como fraude",
+    AuditAction.CASE_DISCARDED: "Caso descartado",
+    AuditAction.CASE_RISK_CHANGED: "Prioridad modificada",
+    AuditAction.CASE_ASSIGNED: "Caso asignado",
+    AuditAction.CASE_NOTE_ADDED: "Observación agregada",
+    AuditAction.REPORT_GENERATED: "Reporte generado",
+    AuditAction.REPORT_SENT: "Reporte enviado",
+    AuditAction.ANALYSIS_COMPLETED: "Análisis completado",
+    AuditAction.USER_CREATED: "Usuario creado",
+    AuditAction.USER_UPDATED: "Usuario actualizado",
+    AuditAction.USER_PASSWORD_CHANGED: "Contraseña cambiada",
+    AuditAction.AUTH_LOGIN: "Inicio de sesión",
+    AuditAction.AUTH_LOGIN_FAILED: "Intento de acceso fallido",
+    AuditAction.AUTH_LOGOUT: "Cierre de sesión",
+}

@@ -1,0 +1,305 @@
+"""DTOs de la API (Pydantic v2).
+
+Los DTOs son la frontera entre el dominio y el mundo HTTP: validan entrada,
+documentan OpenAPI y evitan exponer campos internos como el hash de contrasena.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Annotated, Any, Literal
+
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    WithJsonSchema,
+)
+
+RoleName = Literal["admin", "supervisor", "analyst", "auditor"]
+CaseStatusName = Literal["pending", "in_review", "escalated", "confirmed_fraud", "discarded"]
+RiskName = Literal["low", "medium", "high", "critical"]
+ResultName = Literal["real", "fake"]
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$")
+
+
+def _normalize_email(value: str) -> str:
+    """Acepta dominios internos (`.local`) que email-validator rechaza."""
+    cleaned = value.strip()
+    if not _EMAIL_RE.match(cleaned):
+        raise ValueError("correo electronico invalido")
+    return cleaned.lower()
+
+
+Email = Annotated[
+    str,
+    StringConstraints(max_length=254),
+    AfterValidator(_normalize_email),
+    WithJsonSchema({"type": "string", "format": "email"}),
+]
+
+
+class ApiMessage(BaseModel):
+    """Respuesta simple de estado."""
+
+    status: str = "ok"
+    message: str | None = None
+
+
+class LoginRequest(BaseModel):
+    """Credenciales de acceso."""
+
+    email: Email
+    password: str = Field(min_length=1, max_length=256)
+
+
+class UserResponse(BaseModel):
+    """Usuario publico con permisos efectivos."""
+
+    id: str
+    email: str
+    full_name: str
+    role: RoleName
+    role_label: str
+    is_active: bool
+    created_at: str
+    last_login_at: str | None = None
+    must_change_password: bool = False
+    permissions: list[str] = Field(default_factory=list)
+
+
+class SessionResponse(BaseModel):
+    """Sesion emitida tras autenticar."""
+
+    user: UserResponse
+    expires_at: str
+    token_type: str = "cookie"
+    # Solo se expone cuando el cliente pide token explicito (integraciones).
+    access_token: str | None = None
+
+
+class PasswordChangeRequest(BaseModel):
+    """Cambio de contrasena propia."""
+
+    current_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=10, max_length=256)
+
+
+class CaseSummary(BaseModel):
+    """Fila de la tabla de casos."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str
+    created_at: str
+    updated_at: str
+    status: CaseStatusName
+    status_label: str
+    risk_level: RiskName
+    risk_label: str
+    result: ResultName
+    result_label: str
+    score: float
+    score_percent: float
+    threshold: float
+    image_filename: str
+    image_format: str
+    image_width: int
+    image_height: int
+    model_version: str
+    source: str
+    low_confidence: bool
+    assigned_to: str | None = None
+    assigned_to_name: str | None = None
+    created_by: str
+    created_by_name: str
+    is_open: bool
+
+
+class CaseNoteResponse(BaseModel):
+    """Observacion del analista."""
+
+    id: int
+    case_id: str
+    author: str
+    author_name: str
+    note: str
+    created_at: str
+
+
+class AuditEventResponse(BaseModel):
+    """Evento del historial auditable."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: int
+    created_at: str
+    action: str
+    action_label: str
+    actor: str
+    actor_name: str
+    case_id: str | None = None
+    result: str
+    description: str
+    detail: dict[str, Any] = Field(default_factory=dict)
+    ip_address: str | None = None
+    user_agent: str | None = None
+
+
+class CaseDetail(CaseSummary):
+    """Caso con evidencia, explicabilidad e historial."""
+
+    image_hash: str
+    image_size_bytes: int
+    recommendation: str
+    audit_line: int
+    retention_days: int
+    latency_ms: float | None = None
+    resolution: str | None = None
+    closed_at: str | None = None
+    closed_by: str | None = None
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    detections: dict[str, Any] = Field(default_factory=dict)
+    explanation: dict[str, Any] = Field(default_factory=dict)
+    has_original: bool = False
+    has_heatmap: bool = False
+    notes: list[CaseNoteResponse] = Field(default_factory=list)
+    history: list[AuditEventResponse] = Field(default_factory=list)
+    image_url: str | None = None
+    heatmap_url: str | None = None
+
+
+class CaseListResponse(BaseModel):
+    """Pagina de casos."""
+
+    total: int
+    page: int
+    page_size: int
+    pages: int
+    items: list[CaseSummary]
+
+
+class AnalyzeResponse(BaseModel):
+    """Resultado completo de un analisis."""
+
+    case: CaseDetail
+    record: dict[str, Any]
+    priority: RiskName
+    explanation: dict[str, Any]
+    metadata: dict[str, Any]
+    detections: dict[str, Any]
+    forensics: dict[str, Any]
+    latency_ms: float
+    image_url: str
+    heatmap_url: str | None = None
+
+
+class BatchAnalysisResponse(BaseModel):
+    """Resultado de un lote con errores por archivo."""
+
+    results: list[AnalyzeResponse]
+    errors: list[dict[str, Any]]
+    threshold: float
+    total: int
+
+
+class NoteCreateRequest(BaseModel):
+    """Nueva observacion."""
+
+    note: str = Field(min_length=3, max_length=2000)
+
+
+class StatusChangeRequest(BaseModel):
+    """Transicion de estado con motivo auditable."""
+
+    status: CaseStatusName
+    reason: str = Field(default="", max_length=2000)
+
+
+class RiskChangeRequest(BaseModel):
+    """Ajuste manual de prioridad."""
+
+    risk_level: RiskName
+    reason: str = Field(default="", max_length=2000)
+
+
+class AssignRequest(BaseModel):
+    """Asignacion de responsable; `email` vacio libera el caso."""
+
+    email: Email | None = None
+
+
+class SendReportRequest(BaseModel):
+    """Envio del paquete de evidencia por correo."""
+
+    case_id: str = Field(min_length=3, max_length=120)
+    recipients: list[Email] = Field(min_length=1, max_length=10)
+    message: str = Field(default="", max_length=2000)
+
+
+class SendReportResponse(BaseModel):
+    """Confirmacion de entrega."""
+
+    case_id: str
+    recipients: list[str]
+    message_id: str
+    attachments: list[str]
+    sent_at: str
+
+
+class UserCreateRequest(BaseModel):
+    """Alta de usuario (solo administracion)."""
+
+    email: Email
+    full_name: str = Field(min_length=2, max_length=120)
+    role: RoleName
+    password: str = Field(min_length=10, max_length=256)
+
+
+class UserUpdateRequest(BaseModel):
+    """Actualizacion parcial de usuario."""
+
+    full_name: str | None = Field(default=None, min_length=2, max_length=120)
+    role: RoleName | None = None
+    is_active: bool | None = None
+    password: str | None = Field(default=None, min_length=10, max_length=256)
+
+
+class AuditListResponse(BaseModel):
+    """Pagina del historial auditable."""
+
+    total: int
+    page: int
+    page_size: int
+    pages: int
+    items: list[AuditEventResponse]
+
+
+class DashboardResponse(BaseModel):
+    """Tablero ejecutivo; las series se mantienen flexibles para evolucionar."""
+
+    generated_at: str
+    range: dict[str, Any]
+    kpis: dict[str, Any]
+    risk_distribution: dict[str, int]
+    status_distribution: dict[str, int]
+    label_distribution: dict[str, int]
+    score_bins: list[int]
+    score_bin_labels: list[str]
+    daily: list[dict[str, Any]]
+    monthly: list[dict[str, Any]]
+    recent_cases: list[CaseSummary]
+
+
+class CapabilitiesResponse(BaseModel):
+    """Capacidades del despliegue."""
+
+    detectors: list[dict[str, Any]]
+    email_configured: bool
+    smtp_from: str | None = None
+    roles: list[str]
+    statuses: list[str]
+    risk_levels: list[str]
