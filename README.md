@@ -70,6 +70,7 @@ API REST documentada.
 | **Reportes** | `fpdf2` + SMTP |
 | **Frontend** | SPA vanilla (ES modules, SVG, CSS) |
 | **Testing** | [`pytest`](https://docs.pytest.org/) |
+| **E2E de interfaz** | [Playwright](https://playwright.dev/) + Chromium |
 | **Linting / Formato** | [Ruff](https://docs.astral.sh/ruff/) |
 | **Pre-commit** | [pre-commit](https://pre-commit.com) |
 | **CI/CD** | [GitHub Actions](.github/workflows/ci.yml) |
@@ -171,6 +172,7 @@ Guía completa: [`docs/uso-cli.md`](./docs/uso-cli.md).
 | [Ruff](https://docs.astral.sh/ruff/) | Lint y formato. |
 | [pre-commit](https://pre-commit.com) | Hooks antes de cada commit. |
 | [pytest](https://docs.pytest.org/) | Pruebas unitarias. |
+| [Playwright](https://playwright.dev/) | Pruebas E2E de la interfaz con Chromium. |
 
 | Comando | Descripción |
 |---------|-------------|
@@ -179,6 +181,7 @@ Guía completa: [`docs/uso-cli.md`](./docs/uso-cli.md).
 | `make check` | Verificación completa (lint + formato + pruebas). |
 | `make lint` / `make format` | Ruff. |
 | `make test` | `pytest`. |
+| `make test-e2e` | Pruebas E2E con Chromium/Playwright. |
 | `make run` | Evalúa una imagen por nombre (`make run IMAGEN=foto_local.jpg`). |
 | `make serve` | Levanta la plataforma web (`make serve PORT=8000`). |
 | `make serve-dev` | Igual que `serve`, con recarga automática. |

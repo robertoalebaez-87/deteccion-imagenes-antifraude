@@ -7,7 +7,7 @@ SHELL := /bin/bash
 PORT ?= 8000
 
 .DEFAULT_GOAL := help
-.PHONY: help install dev pre-commit-install pre-commit lint format format-check test check build clean run serve serve-dev
+.PHONY: help install dev pre-commit-install pre-commit lint format format-check test test-e2e check build clean run serve serve-dev
 
 help: ## Muestra esta ayuda
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
@@ -34,6 +34,9 @@ format-check: ## Verifica el formato sin modificarlo
 
 test: ## Ejecuta las pruebas
 	uv run pytest
+
+test-e2e: ## Ejecuta las pruebas E2E de la SPA (Chromium/Playwright)
+	uv run pytest tests/test_ui_e2e.py
 
 check: lint format-check test ## Verificación completa (lint + formato + pruebas)
 

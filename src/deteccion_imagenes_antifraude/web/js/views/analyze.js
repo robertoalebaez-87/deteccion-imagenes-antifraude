@@ -13,12 +13,15 @@ import {
   toast,
 } from "../components.js";
 
-const MAX_BYTES = 20 * 1024 * 1024;
+const DEFAULT_MAX_BYTES = 10 * 1024 * 1024;
 const ALLOWED = ["image/jpeg", "image/png", "image/webp"];
 let tau = "";
 let lastResult = null;
 
 export async function renderAnalyze(host, ctx) {
+  const capabilities = ctx.state.capabilities || {};
+  const maxBytes = Number(capabilities.max_upload_bytes) || DEFAULT_MAX_BYTES;
+
   host.innerHTML = pageHeader({
     eyebrow: "Análisis",
     title: "Evaluar una imagen",
@@ -34,7 +37,7 @@ export async function renderAnalyze(host, ctx) {
       <div class="card__head">
         <div>
           <h2>Evidencia</h2>
-          <p class="muted">JPEG, PNG o WebP · hasta ${fmtBytes(MAX_BYTES)}</p>
+          <p class="muted">JPEG, PNG o WebP · hasta ${fmtBytes(maxBytes)}</p>
         </div>
       </div>
       <div class="card__body">
@@ -143,11 +146,13 @@ export async function renderAnalyze(host, ctx) {
       showError("Formato no admitido. Usa JPEG, PNG o WebP.");
       return;
     }
-    if (candidate.size > MAX_BYTES) {
-      showError(`El archivo supera ${fmtBytes(MAX_BYTES)}.`);
+    if (candidate.size > maxBytes) {
+      showError(`El archivo supera ${fmtBytes(maxBytes)}.`);
       return;
     }
     file = candidate;
+    lastResult = null;
+    resetResult();
     const url = URL.createObjectURL(candidate);
     previewImg.src = url;
     previewImg.onload = () => URL.revokeObjectURL(url);

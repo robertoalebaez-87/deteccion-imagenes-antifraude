@@ -46,6 +46,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "playwright>=1.65.3",
     "pre-commit>=3.7",
     "pytest>=8.0",
     "ruff>=0.6",
@@ -72,3 +73,6 @@ quote-style = "double"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+markers = [
+    "e2e: pruebas de interfaz con Chromium/Playwright (se omiten sin navegador)",
+]

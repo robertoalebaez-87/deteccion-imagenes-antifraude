@@ -1,0 +1,499 @@
+"""Evaluación E2E de la SPA con Chromium y Playwright.
+
+Cubre la navegación por todas las vistas, el análisis de una imagen, el detalle
+de un caso, filtros, exportación CSV, alta de usuarios y el menú responsive.
+Cada prueba falla si el navegador registra un error de JavaScript, un error de
+consola o una respuesta HTTP 4xx/5xx durante el flujo.
+
+Requiere `uv run playwright install chromium`. Si el Chromium de Playwright no
+está disponible, se usa Chrome o Edge del sistema (también basados en Chromium);
+si no hay ninguno, las pruebas se omiten en lugar de fallar.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import socket
+import threading
+import time
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+import uvicorn
+from PIL import Image
+
+from deteccion_imagenes_antifraude.api.app import create_app
+from deteccion_imagenes_antifraude.container import Container
+from deteccion_imagenes_antifraude.entities import Configuration, Evaluation, EvaluationOutcome
+from deteccion_imagenes_antifraude.settings import Settings
+
+pytestmark = pytest.mark.e2e
+
+_sync_api = pytest.importorskip("playwright.sync_api")
+sync_playwright = _sync_api.sync_playwright
+expect = _sync_api.expect
+
+ADMIN_EMAIL = "admin@antifraude.local"
+ADMIN_PASSWORD = "Antifraude2026!"
+NEW_PASSWORD = "Auditoria2026!"
+JWT_SECRET = "e2e-secret-1234567890-abcdefghijklmnop"
+
+_HEADINGS = {
+    "dashboard": "Pulso de la operación",
+    "analyze": "Evaluar una imagen",
+    "cases": "Bandeja de revisión",
+    "audit": "Historial inmutable",
+    "team": "Usuarios y roles",
+    "system": "Capacidades del despliegue",
+}
+
+
+# --------------------------------------------------------------------- dobles
+def _fake_metadata(path: Path) -> dict[str, object]:
+    return {
+        "available": True,
+        "width": 512,
+        "height": 512,
+        "megapixels": 0.26,
+        "size_bytes": path.stat().st_size,
+        "format": "PNG",
+        "mode": "RGB",
+        "exif_present": False,
+        "gps_present": False,
+        "icc_profile": False,
+        "created_at": "2025-01-15T10:00:00",
+        "software": ["Adobe Photoshop 25.0"],
+        "generative_tools": [],
+        "editing_tools": ["Adobe Photoshop 25.0"],
+        "png_text": {},
+        "suspicion_score": 0.42,
+        "flags": [
+            {
+                "severity": "warning",
+                "label": "Software de edición declarado",
+                "detail": "El archivo declara Adobe Photoshop en sus metadatos.",
+            }
+        ],
+    }
+
+
+def _fake_forensics(path: Path) -> dict[str, object]:
+    return {
+        "available": True,
+        "manipulation_index": 0.34,
+        "ela": {"p99_difference": 12.5},
+        "noise": {"inconsistency": 0.21},
+        "regions": [],
+    }
+
+
+def _fake_saliency(path: Path) -> None:
+    return None
+
+
+def _fake_evaluator(path: Path, config: Configuration) -> EvaluationOutcome:
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    return EvaluationOutcome(
+        evaluation=Evaluation(
+            image_hash=digest,
+            label="fake",
+            score=0.91,
+            model_version="modelo-de-prueba",
+            threshold=config.threshold,
+            source="external",
+            low_confidence=False,
+            recommendation="review_priority",
+            created_at=datetime.now(UTC),
+            retention_days=365,
+        ),
+        audit_line=1,
+    )
+
+
+def _free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+# ------------------------------------------------------------------ servidor
+@pytest.fixture(scope="module")
+def base_url(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
+    tmp = tmp_path_factory.mktemp("e2e")
+    settings = Settings(
+        database_path=tmp / "antifraude.db",
+        storage_dir=tmp / "cases",
+        secret_file=tmp / "jwt.secret",
+        jwt_secret=JWT_SECRET,
+        admin_email=ADMIN_EMAIL,
+        admin_password=ADMIN_PASSWORD,
+        max_upload_bytes=2 * 1024 * 1024,
+    )
+    container = Container.build(
+        settings,
+        evaluator=_fake_evaluator,
+        saliency=_fake_saliency,
+        metadata_analyzer=_fake_metadata,
+        forensics_analyzer=_fake_forensics,
+    )
+    app = create_app(container=container)
+    port = _free_port()
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 30
+    while not server.started and time.monotonic() < deadline:
+        time.sleep(0.05)
+    if not server.started:
+        raise RuntimeError("el servidor de pruebas no arrancó")
+    yield f"http://127.0.0.1:{port}"
+    server.should_exit = True
+    thread.join(timeout=10)
+
+
+@pytest.fixture(scope="module")
+def browser() -> Iterator[Any]:
+    with sync_playwright() as playwright:
+        instance = None
+        for options in ({}, {"channel": "chrome"}, {"channel": "msedge"}):
+            try:
+                instance = playwright.chromium.launch(**options)
+                break
+            except Exception:  # pragma: no cover - depende del entorno
+                continue
+        if instance is None:  # pragma: no cover - depende del entorno
+            pytest.skip("Chromium no disponible en este equipo")
+        yield instance
+        instance.close()
+
+
+@pytest.fixture(scope="module")
+def page(browser: Any, base_url: str) -> Iterator[Any]:
+    context = browser.new_context(
+        viewport={"width": 1440, "height": 900},
+        locale="es-CO",
+        accept_downloads=True,
+    )
+    current = context.new_page()
+    _login(current, base_url)
+    yield current
+    context.close()
+
+
+@pytest.fixture(autouse=True)
+def _clean_modals(page: Any) -> Iterator[None]:
+    """Cierra cualquier modal abierto si una prueba falla a mitad de flujo."""
+    yield
+    page.evaluate(
+        "() => document.querySelectorAll('.modal-backdrop').forEach((node) => node.remove())"
+    )
+
+
+@pytest.fixture()
+def browser_errors(page: Any) -> Iterator[list[str]]:
+    """Captura errores de JavaScript, consola y respuestas HTTP fallidas."""
+    errors: list[str] = []
+
+    def on_pageerror(error: Any) -> None:
+        errors.append(f"pageerror: {error}")
+
+    def on_console(message: Any) -> None:
+        if message.type == "error":
+            errors.append(f"console: {message.text}")
+
+    def on_response(response: Any) -> None:
+        if response.status >= 400:
+            errors.append(f"http {response.status}: {response.url}")
+
+    page.on("pageerror", on_pageerror)
+    page.on("console", on_console)
+    page.on("response", on_response)
+    yield errors
+    page.remove_listener("pageerror", on_pageerror)
+    page.remove_listener("console", on_console)
+    page.remove_listener("response", on_response)
+
+
+@pytest.fixture(scope="module")
+def sample_image(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    path = tmp_path_factory.mktemp("evidencia") / "evidencia.png"
+    Image.new("RGB", (320, 240), (90, 120, 150)).save(path)
+    return path
+
+
+# ------------------------------------------------------------------ helpers
+def _login_user(
+    page: Any,
+    base_url: str,
+    email: str,
+    password: str,
+    new_password: str = NEW_PASSWORD,
+) -> None:
+    page.goto(base_url)
+    page.fill("#login-form [name='email']", email)
+    page.fill("#login-form [name='password']", password)
+    page.click("#login-submit")
+    page.wait_for_selector(".modal [data-save]", timeout=15_000)
+    page.fill(".modal input[name='current']", password)
+    page.fill(".modal input[name='next']", new_password)
+    page.fill(".modal input[name='repeat']", new_password)
+    page.click(".modal [data-save]")
+    page.wait_for_selector(".modal", state="detached", timeout=15_000)
+    page.wait_for_selector("#app:not([hidden])")
+
+
+def _login(page: Any, base_url: str) -> None:
+    _login_user(page, base_url, ADMIN_EMAIL, ADMIN_PASSWORD)
+
+
+def _go(page: Any, base_url: str, route: str) -> None:
+    if page.url.rstrip("/").endswith(f"#/{route}"):
+        # Sin cambio de hash no hay re-render: recarga la SPA para aislar la prueba.
+        page.reload()
+        page.wait_for_selector("#app:not([hidden])")
+    page.goto(f"{base_url}/#/{route}")
+    expect(page.locator("#view h1")).to_have_text(_HEADINGS[route])
+    page.wait_for_function("() => !document.querySelector('#view .skeleton')")
+    expect(page.locator(".toast--error")).to_have_count(0)
+    if directory := os.environ.get("QA_SCREENSHOTS_DIR"):
+        target = Path(directory)
+        target.mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=str(target / f"{route}.png"), full_page=True)
+
+
+def _open_case(page: Any, case_id: str) -> None:
+    row = page.locator(f"[data-case='{case_id}']")
+    expect(row).to_be_visible()
+    row.click()
+    expect(page.get_by_role("dialog", name="Detalle del caso")).to_be_visible()
+
+
+def _create_case(page: Any, base_url: str, image: Path) -> str:
+    _go(page, base_url, "analyze")
+    page.set_input_files("[data-file]", str(image))
+    expect(page.locator("[data-preview]")).to_be_visible()
+    expect(page.locator("[data-result] .result-score")).to_have_count(0)
+    with page.expect_response(
+        lambda response: response.url.endswith("/api/analyze") and response.request.method == "POST"
+    ) as response_info:
+        page.click("[data-run]")
+    case_id = response_info.value.json()["case"]["id"]
+    expect(page.locator("[data-result] .card__head h2")).to_have_text(case_id)
+    expect(page.locator("[data-result] [data-gauge] svg")).to_be_visible()
+    return case_id
+
+
+def _close_modal(page: Any) -> None:
+    page.click(".modal__close")
+    page.wait_for_selector(".modal", state="detached")
+
+
+# -------------------------------------------------------------------- pruebas
+def test_todas_las_vistas_cargan_sin_errores(
+    browser_errors: list[str], page: Any, base_url: str
+) -> None:
+    for route in ("dashboard", "analyze", "cases", "audit", "team", "system"):
+        _go(page, base_url, route)
+    assert browser_errors == [], "\n".join(browser_errors)
+
+
+def test_analisis_crea_caso_y_abre_detalle(
+    browser_errors: list[str], page: Any, base_url: str, sample_image: Path
+) -> None:
+    case_id = _create_case(page, base_url, sample_image)
+    assert case_id.startswith("C-")
+
+    page.locator("[data-result] [data-open]").first.click()
+    expect(page.locator(".modal")).to_be_visible()
+    expect(page.locator(".modal")).to_contain_text(case_id)
+    _close_modal(page)
+
+    assert browser_errors == [], "\n".join(browser_errors)
+
+
+def test_casos_filtra_detalle_y_exporta(
+    browser_errors: list[str], page: Any, base_url: str, sample_image: Path
+) -> None:
+    case_id = _create_case(page, base_url, sample_image)
+    _go(page, base_url, "cases")
+    expect(page.locator("[data-case]").first).to_be_visible()
+
+    with page.expect_response(lambda r: "/api/cases?" in r.url and "status=pending" in r.url):
+        page.select_option("[data-filter='status']", "pending")
+    page.wait_for_function("() => !document.querySelector('#view .skeleton')")
+    expect(page.locator("[data-case]").first).to_be_visible()
+
+    page.locator("[data-case]").first.click()
+    expect(page.locator(".modal")).to_contain_text("Detalle del caso")
+    page.locator("[data-tab]").nth(1).click()
+    page.locator("[data-tab]").nth(2).click()
+    _close_modal(page)
+
+    with page.expect_download() as download_info:
+        page.click("[data-action='export']")
+    download = download_info.value
+    assert download.suggested_filename.startswith("casos-")
+    assert download.suggested_filename.endswith(".csv")
+
+    assert browser_errors == [], "\n".join(browser_errors)
+    assert case_id
+
+
+def test_equipo_crea_usuario(browser_errors: list[str], page: Any, base_url: str) -> None:
+    _go(page, base_url, "team")
+    page.click("[data-action='new']")
+    expect(page.locator(".modal")).to_contain_text("Nuevo usuario")
+    email = f"qa.{int(time.time())}@empresa.com"
+    page.fill(".modal [name='full_name']", "QA Supervisor")
+    page.fill(".modal [name='email']", email)
+    page.select_option(".modal [name='role']", "supervisor")
+    page.fill(".modal [name='password']", "Supervisor2026!")
+    with page.expect_response(
+        lambda response: response.url.endswith("/api/users") and response.request.method == "POST"
+    ) as response_info:
+        page.click(".modal [data-save]")
+    created = response_info.value
+    assert created.ok, f"{created.status}: {created.text()}"
+    page.wait_for_selector(".modal", state="detached", timeout=10_000)
+    expect(page.locator("[data-table]")).to_contain_text(email)
+    assert browser_errors == [], "\n".join(browser_errors)
+
+
+def test_menu_responsive(page: Any, base_url: str) -> None:
+    page.set_viewport_size({"width": 390, "height": 844})
+    try:
+        _go(page, base_url, "dashboard")
+        page.click("#menu-toggle")
+        expect(page.locator("#sidebar")).to_have_class(re.compile(r"is-open"))
+        page.click("#sidebar-close")
+        expect(page.locator("#sidebar")).not_to_have_class(re.compile(r"is-open"))
+    finally:
+        page.set_viewport_size({"width": 1440, "height": 900})
+
+
+def test_boton_documentacion_abre_swagger(page: Any, base_url: str) -> None:
+    _go(page, base_url, "analyze")
+    with page.expect_popup() as popup_info:
+        page.click("[data-action='docs']")
+    popup = popup_info.value
+    popup.wait_for_url("**/api/docs")
+    assert "/api/docs" in popup.url
+    popup.close()
+
+
+def test_analisis_rechaza_archivo_no_soportado(page: Any, base_url: str, tmp_path: Path) -> None:
+    invalid = tmp_path / "nota.txt"
+    invalid.write_text("no soy una imagen", encoding="utf-8")
+    _go(page, base_url, "analyze")
+    page.set_input_files("[data-file]", str(invalid))
+    expect(page.locator("[data-error]")).to_be_visible()
+    expect(page.locator("[data-error]")).to_contain_text("Formato no admitido")
+
+
+def test_detalle_acciones_nota_prioridad_estado_y_pdf(
+    browser_errors: list[str], page: Any, base_url: str, sample_image: Path
+) -> None:
+    case_id = _create_case(page, base_url, sample_image)
+    _go(page, base_url, "cases")
+    _open_case(page, case_id)
+
+    # Observación
+    page.click("[data-tab='5']")
+    page.fill("[data-note-form] textarea", "Observación registrada por la QA E2E.")
+    page.click("[data-note-form] button[type='submit']")
+    expect(page.locator(".toast--ok").filter(has_text="Observación agregada")).to_be_visible()
+    expect(page.locator("[data-notes]")).to_contain_text("Observación registrada por la QA E2E.")
+
+    # Prioridad
+    page.get_by_role("dialog", name="Detalle del caso").locator("[data-risk]").click()
+    risk_dialog = page.get_by_role("dialog", name="Ajustar prioridad")
+    expect(risk_dialog).to_be_visible()
+    risk_dialog.locator("[name='risk']").select_option("high")
+    risk_dialog.locator("[name='reason']").fill("Ajuste controlado desde QA.")
+    risk_dialog.locator("[data-save]").click()
+    expect(page.locator(".modal")).to_have_count(0)
+    _open_case(page, case_id)
+    expect(page.get_by_role("dialog", name="Detalle del caso")).to_contain_text("Alto")
+
+    # Transición a revisión
+    detail = page.get_by_role("dialog", name="Detalle del caso")
+    detail.locator("[data-status='in_review']").click()
+    page.locator(".modal [data-confirm]").click()
+    expect(page.locator(".modal")).to_have_count(0)
+    _open_case(page, case_id)
+    expect(page.get_by_role("dialog", name="Detalle del caso")).to_contain_text("En revisión")
+
+    # PDF
+    with page.expect_download() as download_info:
+        page.get_by_role("dialog", name="Detalle del caso").locator("[data-report]").click()
+    assert download_info.value.suggested_filename == f"{case_id}.pdf"
+
+    _close_modal(page)
+    assert browser_errors == [], "\n".join(browser_errors)
+
+
+def test_envio_sin_smtp_avisa(page: Any, base_url: str, sample_image: Path) -> None:
+    case_id = _create_case(page, base_url, sample_image)
+    _go(page, base_url, "cases")
+    _open_case(page, case_id)
+    page.click("[data-email]")
+    dialog = page.get_by_role("dialog", name="Enviar reporte")
+    expect(dialog).to_contain_text("SMTP no configurado")
+    expect(dialog.locator("[data-send]")).to_be_disabled()
+    dialog.locator("[data-cancel]").click()
+    expect(dialog).to_have_count(0)
+    page.get_by_role("dialog", name="Detalle del caso").locator(".modal__close").click()
+    expect(page.locator(".modal")).to_have_count(0)
+
+
+def test_auditor_es_solo_lectura(
+    browser: Any, page: Any, base_url: str, sample_image: Path
+) -> None:
+    case_id = _create_case(page, base_url, sample_image)
+    email = f"auditor.{int(time.time())}@empresa.com"
+    created = page.request.post(
+        f"{base_url}/api/users",
+        data={
+            "email": email,
+            "full_name": "Auditor QA",
+            "role": "auditor",
+            "password": "Auditor2026!",
+        },
+    )
+    assert created.ok, created.text()
+
+    context = browser.new_context(viewport={"width": 1280, "height": 800})
+    auditor = context.new_page()
+    try:
+        _login_user(auditor, base_url, email, "Auditor2026!", "AuditorNueva2026!")
+        expect(auditor.locator("#nav")).not_to_contain_text("Equipo")
+        auditor.goto(f"{base_url}/#/cases")
+        expect(auditor.locator("#view h1")).to_have_text("Bandeja de revisión")
+        _open_case(auditor, case_id)
+        expect(auditor.locator(".modal [data-report]")).to_be_visible()
+        expect(auditor.locator(".modal [data-status]")).to_have_count(0)
+        expect(auditor.locator(".modal [data-note-form]")).to_have_count(0)
+        expect(auditor.locator(".modal [data-risk]")).to_have_count(0)
+        expect(auditor.locator(".modal [data-assign]")).to_have_count(0)
+        expect(auditor.locator(".modal [data-email]")).to_have_count(0)
+    finally:
+        context.close()
+
+
+def test_login_invalido_muestra_error(browser: Any, base_url: str) -> None:
+    context = browser.new_context()
+    page = context.new_page()
+    try:
+        page.goto(base_url)
+        page.fill("#login-form [name='email']", ADMIN_EMAIL)
+        page.fill("#login-form [name='password']", "Incorrecta2026!")
+        page.click("#login-submit")
+        expect(page.locator("#login-error")).to_be_visible()
+        expect(page.locator("#login-error")).to_contain_text("correo o contrasena incorrectos")
+    finally:
+        context.close()

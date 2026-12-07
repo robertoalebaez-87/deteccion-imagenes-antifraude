@@ -72,6 +72,7 @@ humano ni cubre otros vectores (documentos, texto, identidad o transacciones).
 | **Reportes** | `fpdf2` (PDF) + `smtplib` (correo) |
 | **Frontend** | SPA vanilla (ES modules, SVG, CSS) servida por FastAPI |
 | **Testing** | [`pytest`](https://docs.pytest.org/) |
+| **E2E de interfaz** | [Playwright](https://playwright.dev/) + Chromium |
 | **Linting / Formato** | [Ruff](https://docs.astral.sh/ruff/) |
 | **Pre-commit** | [pre-commit](https://pre-commit.com) |
 | **Revisión de código con IA** | [GGA](https://github.com/Gentleman-Programming/gentleman-guardian-angel) (`gga` + `.gga`) |
@@ -131,6 +132,8 @@ externa importa `api`; el dominio no importa FastAPI ni SQLite. La raíz de comp
   `UPPER_CASE` (constantes).
 - **Docstrings:** en módulos, clases y funciones públicas.
 - **Pruebas:** `pytest` con el patrón **AAA** (*Arrange · Act · Assert*).
+- **E2E de interfaz:** Playwright + Chromium sobre la SPA servida por uvicorn; cada
+  prueba falla ante errores de JavaScript, consola o respuestas HTTP 4xx/5xx.
 - **Idioma:** UI, comentarios y commits en español; identificadores de código en inglés.
 - **Reglas propias:**
   - Toda inferencia devuelve un **score en `[0, 1]`**, una etiqueta y la **versión del
@@ -155,6 +158,7 @@ externa importa `api`; el dominio no importa FastAPI ni SQLite. La raíz de comp
 | `uv` | Entornos y dependencias | `uv sync` |
 | Ruff | Lint + formato | `make lint` / `make format` |
 | `pytest` | Pruebas | `make test` |
+| Playwright + Chromium | Pruebas E2E de la SPA | `make test-e2e` |
 | `pre-commit` | Hooks antes de cada commit | `make pre-commit` |
 | GGA (`gga`) | Revisión del diff staged contra `AGENTS.md` con IA | `gga run` |
 | GitHub Actions | CI (pre-commit + `make check`) | `.github/workflows/ci.yml` |
@@ -165,6 +169,7 @@ Comandos disponibles (`make`):
 |---------|-------------|
 | `make dev` | Sincroniza el entorno e instala hooks de pre-commit. |
 | `make check` | Lint + formato + pruebas. |
+| `make test-e2e` | Pruebas E2E de la SPA con Chromium/Playwright. |
 | `make serve` | Levanta la plataforma en `http://127.0.0.1:8000`. |
 | `make serve PORT=8080` | Levanta la plataforma en otro puerto. |
 | `make run IMAGEN=...` | Evalúa una imagen por CLI. |

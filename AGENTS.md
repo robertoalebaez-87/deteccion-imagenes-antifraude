@@ -52,6 +52,7 @@ make check     # lint + formato + pruebas
 make lint      # Ruff (lint)
 make format    # Ruff (formato)
 make test      # pytest
+make test-e2e  # pruebas E2E de la SPA (Chromium/Playwright)
 make serve     # plataforma web en http://127.0.0.1:8000
 ```
 

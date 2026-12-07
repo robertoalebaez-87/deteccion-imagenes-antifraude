@@ -225,6 +225,13 @@ quedan en `.deteccion/`, ignorado por Git.
 
 - `tests/test_platform.py`: login, permisos por rol, transiciones, cierre con motivo,
   auditoría, tablero, reporte PDF, exportación y compatibilidad heredada.
+- `tests/test_ui_e2e.py`: QA de la SPA con Chromium/Playwright. Recorre todas las
+  vistas, analiza una imagen, abre el detalle, agrega observaciones, cambia la
+  prioridad, inicia la revisión, descarga el PDF, filtra casos, exporta el CSV, crea
+  un usuario, valida el rol auditor de solo lectura y el menú responsive. Cada prueba
+  falla si el navegador registra errores de JavaScript, consola o respuestas 4xx/5xx.
 - El evaluador se inyecta con `Container.build(..., evaluator=...)`, de modo que las
   pruebas no dependen de torch ni del artefacto entrenado.
 - `make check` ejecuta Ruff + formato + pytest.
+- `make test-e2e` ejecuta solo la suite de navegador. Requiere
+  `uv run playwright install chromium`; si no hay navegador, las pruebas se omiten.
