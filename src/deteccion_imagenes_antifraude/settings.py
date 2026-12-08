@@ -10,6 +10,7 @@ Precedencia: defaults < `.deteccion/config.toml` (`[platform]`) < entorno.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import secrets
 import tomllib
@@ -94,6 +95,12 @@ class Settings:
             raise ValueError("max_upload_bytes debe ser mayor que 0")
         if self.max_batch_files <= 0:
             raise ValueError("max_batch_files debe ser mayor que 0")
+        if any(origin.strip() == "*" for origin in self.cors_origins):
+            raise ValueError("cors_origins no puede contener '*' con credenciales")
+        if any(
+            not origin.strip().startswith(("http://", "https://")) for origin in self.cors_origins
+        ):
+            raise ValueError("cors_origins debe usar http:// o https://")
 
     @property
     def smtp_configured(self) -> bool:
@@ -221,11 +228,18 @@ def _resolve_jwt_secret(values: Mapping[str, Any], env: Mapping[str, str]) -> st
         secret_path.parent.mkdir(parents=True, exist_ok=True)
         generated = secrets.token_urlsafe(48)
         secret_path.write_text(generated + "\n", encoding="utf-8")
+        _restrict_permissions(secret_path)
         return generated
     except OSError as exc:
         raise ConfigurationError(
             f"no se pudo preparar el secreto JWT en {secret_path}: {exc}"
         ) from exc
+
+
+def _restrict_permissions(path: Path) -> None:
+    """Limita el acceso al archivo a su propietario (mejor esfuerzo)."""
+    with contextlib.suppress(OSError):
+        path.chmod(0o600)
 
 
 def _as_tuple(value: object) -> tuple[str, ...]:

@@ -23,6 +23,7 @@ class CaseStatus(StrEnum):
 
     PENDING = "pending"
     IN_REVIEW = "in_review"
+    AUDIT = "audit"
     ESCALATED = "escalated"
     CONFIRMED_FRAUD = "confirmed_fraud"
     DISCARDED = "discarded"
@@ -85,6 +86,8 @@ class AuditAction(StrEnum):
     CASE_CREATED = "case.created"
     CASE_STATUS_CHANGED = "case.status_changed"
     CASE_REVIEW_STARTED = "case.review_started"
+    CASE_AUDIT_REQUESTED = "case.audit_requested"
+    CASE_REOPENED = "case.reopened"
     CASE_ESCALATED = "case.escalated"
     CASE_CONFIRMED = "case.confirmed_fraud"
     CASE_DISCARDED = "case.discarded"
@@ -116,6 +119,7 @@ _ROLE_LABELS = {
 _STATUS_LABELS = {
     CaseStatus.PENDING: "Pendiente",
     CaseStatus.IN_REVIEW: "En revisión",
+    CaseStatus.AUDIT: "En auditoría",
     CaseStatus.ESCALATED: "Escalado",
     CaseStatus.CONFIRMED_FRAUD: "Confirmado fraude",
     CaseStatus.DISCARDED: "Descartado",
@@ -141,6 +145,8 @@ _ACTION_LABELS = {
     AuditAction.CASE_CREATED: "Caso creado",
     AuditAction.CASE_STATUS_CHANGED: "Estado modificado",
     AuditAction.CASE_REVIEW_STARTED: "Caso revisado",
+    AuditAction.CASE_AUDIT_REQUESTED: "Caso enviado a auditoría",
+    AuditAction.CASE_REOPENED: "Caso reabierto",
     AuditAction.CASE_ESCALATED: "Caso escalado",
     AuditAction.CASE_CONFIRMED: "Caso confirmado como fraude",
     AuditAction.CASE_DISCARDED: "Caso descartado",

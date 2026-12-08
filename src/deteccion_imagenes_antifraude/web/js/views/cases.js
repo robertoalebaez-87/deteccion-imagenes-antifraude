@@ -28,14 +28,16 @@ import {
 
 const TRANSITIONS = {
   pending: ["in_review"],
-  in_review: ["escalated", "confirmed_fraud", "discarded"],
-  escalated: ["confirmed_fraud", "discarded", "in_review"],
-  confirmed_fraud: [],
-  discarded: [],
+  in_review: ["audit", "escalated", "confirmed_fraud", "discarded"],
+  audit: ["in_review", "escalated", "confirmed_fraud", "discarded"],
+  escalated: ["audit", "confirmed_fraud", "discarded", "in_review"],
+  confirmed_fraud: ["in_review"],
+  discarded: ["in_review"],
 };
 
 const ACTION_LABELS = {
   in_review: "Iniciar revisión",
+  audit: "Enviar a auditoría",
   escalated: "Escalar a supervisión",
   confirmed_fraud: "Confirmar fraude",
   discarded: "Descartar caso",
@@ -97,6 +99,7 @@ export async function renderCases(host, ctx) {
         ${Object.entries({
           pending: "Pendiente",
           in_review: "En revisión",
+          audit: "En auditoría",
           escalated: "Escalado",
           confirmed_fraud: "Fraude confirmado",
           discarded: "Descartado",
@@ -451,7 +454,6 @@ function renderSummary(data) {
               : data.image_url
                 ? `<div class="evidence__frame">
                      <img src="${esc(data.image_url)}" alt="Imagen original del caso" loading="lazy" />
-                     <span class="evidence__label">Original</span>
                    </div>`
                 : '<div class="chart-empty">Imagen original no disponible</div>'
           }
@@ -710,17 +712,31 @@ function wireActions(body, data, ctx, modal, onChanged) {
 
   const buttons = [];
 
-  if (can(PERMISSIONS.casesTransition) && !isClosed) {
-    transitions.forEach((status) => {
-      if (status === "in_review" && data.status === "escalated") return;
+  if (isClosed) {
+    if (can(PERMISSIONS.casesReopen)) {
       buttons.push(
-        `<button class="btn btn--${
-          status === "confirmed_fraud"
-            ? "danger"
-            : status === "discarded"
-              ? "warn"
-              : "primary"
-        }" data-status="${status}">${ACTION_LABELS[status]}</button>`,
+        '<button class="btn btn--ghost" data-status="in_review" data-reopen>Reabrir caso</button>',
+      );
+    }
+  } else if (can(PERMISSIONS.casesTransition)) {
+    transitions.forEach((status) => {
+      if (status === "confirmed_fraud" || status === "discarded") {
+        if (!can(PERMISSIONS.casesDecide)) return;
+      }
+      if (status === "escalated" && !can(PERMISSIONS.casesEscalate)) return;
+      if (status === "audit" && !can(PERMISSIONS.casesAudit)) return;
+      const returning = status === "in_review" && ["audit", "escalated"].includes(data.status);
+      const label = returning ? "Devolver a revisión" : ACTION_LABELS[status];
+      const tone =
+        status === "confirmed_fraud"
+          ? "danger"
+          : status === "discarded"
+            ? "warn"
+            : status === "audit"
+              ? "ghost"
+              : "primary";
+      buttons.push(
+        `<button class="btn btn--${tone}" data-status="${status}">${label}</button>`,
       );
     });
   }
@@ -763,21 +779,35 @@ function wireActions(body, data, ctx, modal, onChanged) {
 
 async function changeStatus(button, data, ctx, modal, onChanged) {
   const status = button.dataset.status;
+  const isClosedSource = ["confirmed_fraud", "discarded"].includes(data.status);
+  const isReopen = isClosedSource && status === "in_review";
   const isDecision = ["confirmed_fraud", "discarded"].includes(status);
-  const needsReason = isDecision || status === "escalated";
-  const label = ACTION_LABELS[status] || statusLabel(status);
+  const needsReason = isDecision || status === "escalated" || status === "audit" || isReopen;
+  const returning = status === "in_review" && ["audit", "escalated"].includes(data.status);
+  const label = isReopen
+    ? "Reabrir caso"
+    : returning
+      ? "Devolver a revisión"
+      : ACTION_LABELS[status] || statusLabel(status);
 
   if (needsReason) {
-    const reason = await promptDialog({
-      title: label,
-      description:
-        status === "confirmed_fraud"
+    const description = isReopen
+      ? "El caso cerrado vuelve a revisión. Registra el motivo de la reapertura."
+      : status === "audit"
+        ? "Describe la duda sobre la imagen para que el auditor la revise."
+        : status === "confirmed_fraud"
           ? "Esta acción cierra el caso. Registra el sustento de la decisión."
           : status === "discarded"
             ? "Explica por qué el caso no constituye fraude."
-            : "Describe el motivo de la escalación a supervisión.",
-      label: "Motivo de la decisión",
-      placeholder: "Ej.: peritaje confirmó alteración en el número de documento…",
+            : "Describe el motivo de la escalación a supervisión.";
+    const reason = await promptDialog({
+      title: label,
+      description,
+      label: status === "audit" ? "Motivo de la duda" : "Motivo de la decisión",
+      placeholder:
+        status === "audit"
+          ? "Ej.: la textura de la piel no es consistente con una foto real…"
+          : "Ej.: peritaje confirmó alteración en el número de documento…",
       confirmLabel: label,
       tone: status === "confirmed_fraud" ? "danger" : "warn",
       minLength: 8,
@@ -800,7 +830,12 @@ async function executeStatus(button, data, status, reason, ctx, modal, onChanged
   setBusy(button, true);
   try {
     await api.cases.status(data.id, status, reason);
-    toast(`Caso actualizado: ${statusLabel(status)}.`, "ok");
+    const reopened =
+      ["confirmed_fraud", "discarded"].includes(data.status) && status === "in_review";
+    toast(
+      reopened ? "Caso reabierto y en revisión." : `Caso actualizado: ${statusLabel(status)}.`,
+      "ok",
+    );
     modal.close();
     await ctx.refreshUser?.();
     onChanged?.();

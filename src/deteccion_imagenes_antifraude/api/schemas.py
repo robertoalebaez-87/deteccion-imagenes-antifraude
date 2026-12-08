@@ -19,7 +19,9 @@ from pydantic import (
 )
 
 RoleName = Literal["admin", "supervisor", "analyst", "auditor"]
-CaseStatusName = Literal["pending", "in_review", "escalated", "confirmed_fraud", "discarded"]
+CaseStatusName = Literal[
+    "pending", "in_review", "audit", "escalated", "confirmed_fraud", "discarded"
+]
 RiskName = Literal["low", "medium", "high", "critical"]
 ResultName = Literal["real", "fake"]
 

@@ -9,7 +9,7 @@ from ..domain.clock import to_iso, utc_now
 from ..repositories.case_repository import CaseQuery, CaseRepository
 
 _RISK_LEVELS = ("critical", "high", "medium", "low")
-_STATUSES = ("pending", "in_review", "escalated", "confirmed_fraud", "discarded")
+_STATUSES = ("pending", "in_review", "audit", "escalated", "confirmed_fraud", "discarded")
 
 
 class DashboardService:

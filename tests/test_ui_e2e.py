@@ -329,7 +329,7 @@ def test_mapa_de_calor_ajusta_intensidad_y_muestra_leyenda(
     expect(viewer).to_be_visible()
     expect(viewer.locator(".heatmap__legend")).to_be_visible()
     overlay = viewer.locator(".heatmap__overlay")
-    expect(overlay).to_have_css("opacity", "1")
+    expect(overlay).to_have_css("opacity", "0")
 
     slider = viewer.locator("[data-heat-opacity]")
     slider.evaluate(
@@ -467,6 +467,55 @@ def test_detalle_acciones_nota_prioridad_estado_y_pdf(
     assert download_info.value.suggested_filename == f"{case_id}.pdf"
 
     _close_modal(page)
+    assert browser_errors == [], "\n".join(browser_errors)
+
+
+def test_envia_a_auditoria_y_reabre_caso(
+    browser_errors: list[str], page: Any, base_url: str, sample_image: Path
+) -> None:
+    case_id = _create_case(page, base_url, sample_image)
+    _go(page, base_url, "cases")
+
+    # Iniciar revisión
+    _open_case(page, case_id)
+    detail = page.get_by_role("dialog", name="Detalle del caso")
+    detail.locator("[data-status='in_review']").click()
+    page.locator(".modal [data-confirm]").click()
+    expect(page.locator(".modal")).to_have_count(0)
+
+    # Enviar a auditoría con motivo
+    _open_case(page, case_id)
+    detail = page.get_by_role("dialog", name="Detalle del caso")
+    detail.locator("[data-status='audit']").click()
+    prompt = page.get_by_role("dialog", name="Enviar a auditoría")
+    prompt.locator("[data-input]").fill(
+        "La textura no es consistente; requiere criterio del auditor."
+    )
+    prompt.locator("[data-confirm]").click()
+    expect(page.locator(".toast--ok").filter(has_text="En auditoría")).to_be_visible()
+    expect(page.locator(".modal")).to_have_count(0)
+
+    # Cerrar como fraude y reabrir (administrador)
+    _open_case(page, case_id)
+    detail = page.get_by_role("dialog", name="Detalle del caso")
+    detail.locator("[data-status='confirmed_fraud']").click()
+    prompt = page.get_by_role("dialog", name="Confirmar fraude")
+    prompt.locator("[data-input]").fill("Peritaje confirmó la alteración del documento.")
+    prompt.locator("[data-confirm]").click()
+    expect(page.locator(".modal")).to_have_count(0)
+
+    _open_case(page, case_id)
+    detail = page.get_by_role("dialog", name="Detalle del caso")
+    detail.locator("[data-reopen]").click()
+    prompt = page.get_by_role("dialog", name="Reabrir caso")
+    prompt.locator("[data-input]").fill("El cliente aportó nueva evidencia del original.")
+    prompt.locator("[data-confirm]").click()
+    expect(page.locator(".toast--ok").filter(has_text="reabierto")).to_be_visible()
+
+    _open_case(page, case_id)
+    expect(page.get_by_role("dialog", name="Detalle del caso")).to_contain_text("En revisión")
+    _close_modal(page)
+
     assert browser_errors == [], "\n".join(browser_errors)
 
 

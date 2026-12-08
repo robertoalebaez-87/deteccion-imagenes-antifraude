@@ -268,11 +268,12 @@ class CaseRepository:
                     SUM(CASE WHEN risk_level = 'low' THEN 1 ELSE 0 END) AS low,
                     SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending,
                     SUM(CASE WHEN status = 'in_review' THEN 1 ELSE 0 END) AS in_review,
+                    SUM(CASE WHEN status = 'audit' THEN 1 ELSE 0 END) AS audit,
                     SUM(CASE WHEN status = 'escalated' THEN 1 ELSE 0 END) AS escalated,
                     SUM(CASE WHEN status = 'confirmed_fraud' THEN 1 ELSE 0 END)
                         AS confirmed_fraud,
                     SUM(CASE WHEN status = 'discarded' THEN 1 ELSE 0 END) AS discarded,
-                    SUM(CASE WHEN status IN ('pending', 'in_review', 'escalated')
+                    SUM(CASE WHEN status IN ('pending', 'in_review', 'audit', 'escalated')
                         THEN 1 ELSE 0 END) AS open_cases,
                     AVG(score) AS mean_score,
                     AVG(latency_ms) AS avg_latency_ms,

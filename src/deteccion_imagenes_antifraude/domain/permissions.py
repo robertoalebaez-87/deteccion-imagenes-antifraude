@@ -16,6 +16,8 @@ CASES_COMMENT = "cases:comment"
 CASES_TRANSITION = "cases:transition"
 CASES_ESCALATE = "cases:escalate"
 CASES_DECIDE = "cases:decide"
+CASES_AUDIT = "cases:audit"
+CASES_REOPEN = "cases:reopen"
 CASES_ASSIGN = "cases:assign"
 CASES_CHANGE_RISK = "cases:change_risk"
 REPORTS_GENERATE = "reports:generate"
@@ -33,6 +35,8 @@ ALL_PERMISSIONS: frozenset[str] = frozenset(
         CASES_TRANSITION,
         CASES_ESCALATE,
         CASES_DECIDE,
+        CASES_AUDIT,
+        CASES_REOPEN,
         CASES_ASSIGN,
         CASES_CHANGE_RISK,
         REPORTS_GENERATE,
@@ -56,6 +60,8 @@ ROLE_PERMISSIONS: dict[Role, frozenset[str]] = {
             CASES_TRANSITION,
             CASES_ESCALATE,
             CASES_DECIDE,
+            CASES_AUDIT,
+            CASES_REOPEN,
             CASES_ASSIGN,
             CASES_CHANGE_RISK,
             REPORTS_GENERATE,
@@ -71,6 +77,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[str]] = {
             CASES_READ,
             CASES_COMMENT,
             CASES_TRANSITION,
+            CASES_AUDIT,
             REPORTS_GENERATE,
             REPORTS_SEND,
             AUDIT_READ,
@@ -85,15 +92,18 @@ ROLE_PERMISSIONS: dict[Role, frozenset[str]] = {
 # valida ademas en `CaseService.transition`.
 ALLOWED_TRANSITIONS: dict[str, tuple[str, ...]] = {
     "pending": ("in_review",),
-    "in_review": ("escalated", "confirmed_fraud", "discarded"),
-    "escalated": ("confirmed_fraud", "discarded", "in_review"),
-    "confirmed_fraud": (),
-    "discarded": (),
+    "in_review": ("audit", "escalated", "confirmed_fraud", "discarded"),
+    "audit": ("in_review", "escalated", "confirmed_fraud", "discarded"),
+    "escalated": ("audit", "confirmed_fraud", "discarded", "in_review"),
+    # Reapertura: un caso cerrado vuelve a revision humana.
+    "confirmed_fraud": ("in_review",),
+    "discarded": ("in_review",),
 }
 
-# El analista puede iniciar la revision y devolver un caso escalado a revision;
-# escalar y decidir son actos de supervision.
-ANALYST_TRANSITIONS: frozenset[str] = frozenset({"in_review"})
+# El analista puede iniciar la revision, devolver un caso escalado a revision y
+# solicitar auditoria cuando duda de la imagen; escalar, decidir y reabrir son
+# actos de supervision.
+ANALYST_TRANSITIONS: frozenset[str] = frozenset({"in_review", "audit"})
 
 
 def permissions_for(role: Role | str) -> frozenset[str]:

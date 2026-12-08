@@ -8,6 +8,9 @@ conocia el limite real de carga del servidor. Aqui se fija ese comportamiento.
 from __future__ import annotations
 
 import io
+import os
+import struct
+import zlib
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -151,6 +154,60 @@ def test_upload_over_limit_is_rejected_with_server_message(client: TestClient) -
 
     assert response.status_code == 422
     assert "supera el limite" in response.json()["error"]
+
+
+def _png_header(width: int, height: int) -> bytes:
+    """PNG minimo con dimensiones declaradas y sin datos de pixeles."""
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data))
+            + tag
+            + data
+            + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        )
+
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+        + chunk(b"IEND", b"")
+    )
+
+
+def test_pixel_bomb_is_rejected_before_inference(client: TestClient) -> None:
+    _login(client)
+    payload = _png_header(10_000, 9_000)
+
+    response = client.post("/api/analyze", files={"image": ("bomba.png", payload, "image/png")})
+
+    assert response.status_code == 422
+    assert "megapixeles" in response.json()["error"]
+
+
+def test_settings_reject_wildcard_cors(tmp_path: Path) -> None:
+    with pytest.raises(ValueError):
+        _settings(tmp_path, cors_origins=("*",))
+
+    with pytest.raises(ValueError):
+        _settings(tmp_path, cors_origins=("antifraude.local",))
+
+
+@pytest.mark.skipif(os.name != "posix", reason="permisos POSIX")
+def test_generated_secret_is_owner_only(tmp_path: Path) -> None:
+    from deteccion_imagenes_antifraude.settings import load_settings
+
+    settings = load_settings(
+        tmp_path / "config.toml",
+        environ={
+            "DETECCION_DATABASE_PATH": str(tmp_path / "db.sqlite"),
+            "DETECCION_STORAGE_DIR": str(tmp_path / "cases"),
+            "DETECCION_SECRET_FILE": str(tmp_path / "jwt.secret"),
+        },
+    )
+
+    secret = Path(settings.secret_file)
+    assert secret.is_file()
+    assert (secret.stat().st_mode & 0o777) == 0o600
 
 
 # ------------------------------------------------------------------ sesion

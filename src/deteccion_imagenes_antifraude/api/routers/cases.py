@@ -85,7 +85,8 @@ def _query(
 )
 def list_cases(
     status: Annotated[
-        Literal["pending", "in_review", "escalated", "confirmed_fraud", "discarded"] | None,
+        Literal["pending", "in_review", "audit", "escalated", "confirmed_fraud", "discarded"]
+        | None,
         Query(description="Estado del caso"),
     ] = None,
     risk: Annotated[
@@ -249,7 +250,7 @@ def case_image(
     return Response(
         content=payload,
         media_type=media,
-        headers={"Cache-Control": "private, max-age=300"},
+        headers={"Cache-Control": "private, no-store"},
     )
 
 
@@ -270,7 +271,7 @@ def case_heatmap(
     return Response(
         content=payload,
         media_type="image/png",
-        headers={"Cache-Control": "private, max-age=300"},
+        headers={"Cache-Control": "private, no-store"},
     )
 
 
@@ -279,8 +280,10 @@ def case_heatmap(
     response_model=CaseDetail,
     summary="Cambiar el estado del caso",
     description=(
-        "Transiciones validas: pendiente -> en revision; en revision/escalado -> "
-        "escalado, confirmado fraude o descartado. Cerrar exige motivo."
+        "Transiciones validas: pendiente -> en revision; en revision, auditoria o "
+        "escalado -> auditoria, escalado, confirmado fraude o descartado; un caso "
+        "cerrado puede reabrirse a revision (solo supervision). Cerrar, escalar, "
+        "enviar a auditoria y reabrir exigen motivo."
     ),
 )
 def change_status(

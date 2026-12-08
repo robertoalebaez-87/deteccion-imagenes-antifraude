@@ -88,6 +88,7 @@ export function fmtDuration(seconds) {
 const STATUS_LABELS = {
   pending: "Pendiente",
   in_review: "En revisión",
+  audit: "En auditoría",
   escalated: "Escalado",
   confirmed_fraud: "Fraude confirmado",
   discarded: "Descartado",
@@ -420,6 +421,10 @@ export const PERMISSIONS = {
   casesRead: "cases:read",
   casesComment: "cases:comment",
   casesTransition: "cases:transition",
+  casesEscalate: "cases:escalate",
+  casesDecide: "cases:decide",
+  casesAudit: "cases:audit",
+  casesReopen: "cases:reopen",
   casesAssign: "cases:assign",
   casesChangeRisk: "cases:change_risk",
   reportsGenerate: "reports:generate",
@@ -432,9 +437,9 @@ export const PERMISSIONS = {
 
 /* ---------------------------------------------------------- mapa de calor */
 /**
- * Visor de evidencia: la imagen original sirve de base y el mapa de calor se
- * apila encima con opacidad ajustable, de modo que el analista puede bajar la
- * intensidad para leer los detalles de la foto sin perder las zonas calidas.
+ * Visor de evidencia: la imagen original se muestra limpia por defecto y el
+ * mapa de calor se apila encima con opacidad ajustable. Asi la foto no queda
+ * tapada por el coloreado y el analista revela las zonas calidas a demanda.
  */
 export function heatmapViewer({
   original = "",
@@ -456,13 +461,13 @@ export function heatmapViewer({
       </div>
       <figcaption class="heatmap__controls">
         <label class="heatmap__slider">
-          <span>Intensidad</span>
-          <input type="range" min="0" max="100" step="5" value="100"
+          <span>Intensidad del mapa</span>
+          <input type="range" min="0" max="100" step="5" value="0"
                  data-heat-opacity aria-label="Intensidad del mapa de calor" />
-          <output data-heat-value>100%</output>
+          <output data-heat-value>0%</output>
         </label>
         <a class="heatmap__link" href="${esc(heatmap)}" target="_blank" rel="noopener">
-          Ver completa
+          Ver mapa
         </a>
       </figcaption>
     </figure>
