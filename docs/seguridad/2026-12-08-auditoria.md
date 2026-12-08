@@ -12,8 +12,8 @@ sobre una base y un almacenamiento temporales. No se probó contra producción.
 |---|---|---|---|
 | Crítica | 0 | 0 | 0 |
 | Alta | 0 | 0 | 0 |
-| Media | 3 | 1 | 0 |
-| Baja | 2 | 3 | 4 |
+| Media | 2 | 1 | 1 |
+| Baja | 0 | 3 | 5 |
 
 No se encontraron vulnerabilidades críticas ni altas con el alcance actual
 (instancia única, red local, un solo inquilino). Los riesgos relevantes son de
