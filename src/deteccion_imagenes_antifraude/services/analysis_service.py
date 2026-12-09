@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import io
 import secrets
 import tempfile
 import time
+import warnings
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
+
+from PIL import Image, UnidentifiedImageError
 
 from ..cases import case_id, priority_for
 from ..config import load_config
@@ -29,6 +33,9 @@ from .metadata_service import analyze_metadata
 
 _ALLOWED_TYPES = frozenset({"image/jpeg", "image/png", "image/webp", "image/jpg"})
 _ALLOWED_SUFFIXES = frozenset({".jpg", ".jpeg", ".png", ".webp"})
+# Tope de pixeles: una imagen pequena comprimida puede expandirse a cientos de
+# MB en memoria (bomba de descompresion). El limite de bytes no basta.
+_MAX_PIXELS = 40_000_000
 
 Evaluator = Callable[[Path, Configuration], EvaluationOutcome]
 Saliency = Callable[[Path], str | None]
@@ -180,6 +187,7 @@ class AnalysisService:
         if len(payload) > self._settings.max_upload_bytes:
             limit_mb = self._settings.max_upload_bytes // (1024 * 1024)
             raise ValidationError(f"la imagen supera el limite de {limit_mb} MB")
+        _ensure_reasonable_pixels(payload)
         return ".jpg" if suffix == ".jpeg" else suffix
 
     def _unique_case_id(self, base: str) -> str:
@@ -190,6 +198,20 @@ class AnalysisService:
             if not self._case_repository.exists(candidate):
                 return candidate
         return f"{base}-{secrets.token_hex(2).upper()}"
+
+
+def _ensure_reasonable_pixels(payload: bytes) -> None:
+    """Rechaza imagenes cuya expansion en memoria seria desproporcionada."""
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", Image.DecompressionBombWarning)
+            with Image.open(io.BytesIO(payload)) as image:
+                width, height = image.size
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
+        raise ValidationError("la imagen no se pudo leer: formato invalido") from exc
+    if width * height > _MAX_PIXELS:
+        megapixels = _MAX_PIXELS // 1_000_000
+        raise ValidationError(f"la imagen supera el limite de {megapixels} megapixeles")
 
 
 def _display_name(filename: str) -> str:

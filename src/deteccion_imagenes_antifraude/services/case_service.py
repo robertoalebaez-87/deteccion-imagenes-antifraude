@@ -11,7 +11,12 @@ from ..domain.errors import (
     ValidationError,
 )
 from ..domain.models import AuditEvent, Case, CaseNote, User
-from ..domain.permissions import ALLOWED_TRANSITIONS, ANALYST_TRANSITIONS
+from ..domain.permissions import (
+    ALLOWED_TRANSITIONS,
+    ANALYST_TRANSITIONS,
+    CASES_REOPEN,
+    has_permission,
+)
 from ..repositories.case_repository import CaseQuery, CaseRepository
 from ..repositories.user_repository import UserRepository
 from .audit_service import AuditService
@@ -103,7 +108,7 @@ class CaseService:
             raise ConflictError(
                 f"transicion no permitida: {case.status.label} -> {new_status.label}"
             )
-        self._authorize_transition(actor, new_status)
+        self._authorize_transition(actor, case, new_status)
         clean_reason = " ".join(reason.split())
         if new_status.is_closed and len(clean_reason) < MIN_REASON_LENGTH:
             raise ValidationError(
@@ -112,15 +117,30 @@ class CaseService:
             )
         if new_status is CaseStatus.ESCALATED and len(clean_reason) < MIN_REASON_LENGTH:
             raise ValidationError("para escalar un caso debes registrar un motivo")
+        if new_status is CaseStatus.AUDIT and len(clean_reason) < MIN_REASON_LENGTH:
+            raise ValidationError("para enviar a auditoria debes registrar el motivo de la duda")
+        if case.status.is_closed and len(clean_reason) < MIN_REASON_LENGTH:
+            raise ValidationError(
+                "para reabrir un caso debes registrar un motivo de al menos "
+                f"{MIN_REASON_LENGTH} caracteres"
+            )
 
         now = utc_now()
         closed_at = now if new_status.is_closed else None
         closed_by = actor.email if new_status.is_closed else None
+        if new_status.is_closed:
+            resolution = clean_reason
+        elif case.status.is_closed:
+            # Al reabrir, la resolucion anterior deja de aplicar: el motivo de
+            # la reapertura queda en el historial auditable.
+            resolution = None
+        else:
+            resolution = clean_reason or case.resolution
         updated = self._repository.update_status(
             case_id,
             status=new_status,
             updated_at=now,
-            resolution=clean_reason or case.resolution,
+            resolution=resolution,
             closed_at=closed_at,
             closed_by=closed_by,
         )
@@ -136,13 +156,13 @@ class CaseService:
                 )
                 or updated
             )
-        action = _transition_action(new_status)
+        action = _transition_action(case.status, new_status)
         self._audit.record(
             action,
             actor=actor,
             case_id=case_id,
             result=new_status.value,
-            description=_transition_description(new_status),
+            description=_transition_description(case.status, new_status),
             detail={
                 "from": case.status.value,
                 "to": new_status.value,
@@ -276,31 +296,43 @@ class CaseService:
         return self._repository.iter_all(query)
 
     # ------------------------------------------------------------ internos
-    def _authorize_transition(self, actor: User, target: CaseStatus) -> None:
+    def _authorize_transition(self, actor: User, case: Case, target: CaseStatus) -> None:
+        if case.status.is_closed:
+            if not has_permission(actor.role, CASES_REOPEN):
+                raise PermissionDeniedError(
+                    "solo supervisores o administradores pueden reabrir un caso cerrado"
+                )
+            return
         if actor.role in (Role.ADMIN, Role.SUPERVISOR):
             return
         if actor.role is Role.ANALYST:
             if target.value in ANALYST_TRANSITIONS:
                 return
             raise PermissionDeniedError(
-                "el analista puede iniciar la revision, pero escalar o cerrar "
-                "requiere un supervisor"
+                "el analista puede iniciar la revision o solicitar auditoria, pero "
+                "escalar o cerrar requiere un supervisor"
             )
         raise PermissionDeniedError("el rol no puede modificar casos")
 
 
-def _transition_action(status: CaseStatus) -> AuditAction:
+def _transition_action(previous: CaseStatus, status: CaseStatus) -> AuditAction:
+    if previous.is_closed and status is CaseStatus.IN_REVIEW:
+        return AuditAction.CASE_REOPENED
     return {
         CaseStatus.IN_REVIEW: AuditAction.CASE_REVIEW_STARTED,
+        CaseStatus.AUDIT: AuditAction.CASE_AUDIT_REQUESTED,
         CaseStatus.ESCALATED: AuditAction.CASE_ESCALATED,
         CaseStatus.CONFIRMED_FRAUD: AuditAction.CASE_CONFIRMED,
         CaseStatus.DISCARDED: AuditAction.CASE_DISCARDED,
     }.get(status, AuditAction.CASE_STATUS_CHANGED)
 
 
-def _transition_description(status: CaseStatus) -> str:
+def _transition_description(previous: CaseStatus, status: CaseStatus) -> str:
+    if previous.is_closed and status is CaseStatus.IN_REVIEW:
+        return "Caso reabierto: vuelve a revision humana"
     return {
         CaseStatus.IN_REVIEW: "Caso revisado: revision humana iniciada",
+        CaseStatus.AUDIT: "Caso enviado a auditoria por duda del analista",
         CaseStatus.ESCALATED: "Caso escalado a supervision",
         CaseStatus.CONFIRMED_FRAUD: "Caso cerrado: fraude confirmado",
         CaseStatus.DISCARDED: "Caso cerrado: descartado",

@@ -76,6 +76,9 @@ def _apply_script(connection: sqlite3.Connection, version: str, script: str) -> 
             "INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)",
             (version, to_iso(utc_now())),
         )
+    # Una migracion puede desactivar las claves foraneas (reconstruccion de una
+    # tabla); al cerrar su transaccion se restauran para las siguientes.
+    connection.execute("PRAGMA foreign_keys = ON")
 
 
 def _split_statements(script: str) -> list[str]:

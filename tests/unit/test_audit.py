@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -95,6 +96,18 @@ def test_append_record_agrega_lineas_consecutivas(tmp_path: Path) -> None:
     lines = audit_path.read_text(encoding="utf-8").splitlines()
     assert json.loads(lines[0]) == first.as_record()
     assert json.loads(lines[1]) == second.as_record()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="permisos POSIX")
+def test_append_record_limita_permisos_del_archivo(tmp_path: Path) -> None:
+    # Arrange
+    audit_path = tmp_path / "audit.jsonl"
+
+    # Act
+    append_record(audit_path, _evaluation())
+
+    # Assert
+    assert (audit_path.stat().st_mode & 0o777) == 0o600
 
 
 def test_append_record_cierra_una_linea_truncada(tmp_path: Path) -> None:

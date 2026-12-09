@@ -51,15 +51,23 @@ Reglas de dependencia:
 Estados del caso:
 
 ```text
-pending → in_review → escalated → confirmed_fraud
-                    ↘ confirmed_fraud / discarded
+pending → in_review
+in_review → audit | escalated | confirmed_fraud | discarded
+audit → in_review | escalated | confirmed_fraud | discarded
+escalated → audit | confirmed_fraud | discarded | in_review
+confirmed_fraud | discarded → in_review   (reapertura)
 ```
 
 Reglas:
 
-- El analista solo puede **iniciar revisión** (`in_review`).
-- Escalar y decidir requieren supervisor o administrador.
+- El analista puede **iniciar revisión** (`in_review`), **devolver a revisión** un
+  caso escalado o en auditoría y **solicitar auditoría** (`audit`) cuando duda de
+  la imagen; esta última exige motivo.
+- Escalar, decidir y reabrir requieren supervisor o administrador.
 - Cerrar (`confirmed_fraud`, `discarded`) exige un motivo de al menos 8 caracteres.
+- Reabrir un caso cerrado exige el permiso `cases:reopen`, motivo de al menos 8
+  caracteres y limpia `closed_at`, `closed_by` y `resolution`; el motivo queda en
+  el historial (`case.reopened`).
 - Iniciar revisión asigna el caso al actor si no tenía responsable.
 
 ## 4. Roles y permisos
@@ -67,8 +75,8 @@ Reglas:
 | Rol | Alcance |
 |-----|---------|
 | Administrador | Todo: usuarios, configuración, casos, reportes, auditoría. |
-| Supervisor | Escala, decide, asigna, ajusta prioridad y envía reportes. |
-| Analista | Analiza, comenta, inicia revisión y genera reportes. |
+| Supervisor | Escala, decide, asigna, ajusta prioridad, reabre casos y envía reportes. |
+| Analista | Analiza, comenta, inicia o devuelve revisiones, solicita auditoría y genera reportes. |
 | Auditor | Solo lectura + generación de PDF; no comenta, no modifica, no envía correo. |
 
 La matriz vive en `domain/permissions.py`. La API aplica `require(permission)` y la UI
@@ -121,7 +129,7 @@ Rutas nuevas bajo `/api`:
 | GET | `/cases/{id}/heatmap` | Mapa de calor autenticado. |
 | GET | `/cases/{id}/notes` | Observaciones. |
 | POST | `/cases/{id}/notes` | Agregar observación. |
-| POST | `/cases/{id}/status` | Transición con motivo auditable. |
+| POST | `/cases/{id}/status` | Transición con motivo auditable (auditoría y reapertura incluidas). |
 | POST | `/cases/{id}/risk` | Ajustar prioridad. |
 | POST | `/cases/{id}/assign` | Asignar o liberar responsable. |
 | GET | `/cases/{id}/audit` | Historial del caso. |
@@ -150,6 +158,17 @@ Endpoints heredados conservados: `/predict`, `/predict/batch`, `/metrics`, `/cas
 
 La explicación **no** afirma texturas sintéticas, rostros alterados ni identidades si las
 señales no lo respaldan. Los detectores no disponibles se muestran como `not_available`.
+
+### Mapa de calor
+
+`heatmap.colorize_saliency` convierte el mapa de saliencia en RGBA: normaliza contra el
+percentil 99, realza las zonas tibias con gamma y aplica una paleta de paradas múltiples
+(burdeos → ámbar → marfil) que deja transparente el ruido de fondo. La SPA muestra
+la imagen original **limpia por defecto** y superpone el mapa con un control de
+intensidad que arranca en 0 %, de modo que la foto no queda tapada; la leyenda y el
+enlace al mapa completo quedan fuera de la imagen. El visor se usa tanto en el
+resultado del análisis como en el detalle del caso. El módulo solo depende de
+`numpy`, así que se prueba sin torch ni PIL.
 
 ## 8. Detectores
 
@@ -186,7 +205,13 @@ el esquema ni la UI.
 - Rate limiting en memoria por correo/IP.
 - Toda acción sensible exige permiso y registra actor, IP y user-agent.
 - La cuenta inicial `admin@antifraude.local` se crea con `must_change_password=true`.
+- Ingesta: límite de bytes, validación de formato real con Pillow y **tope de 40 MP**
+  antes de inferir para evitar bombas de descompresión.
+- Evidencia servida con `Cache-Control: private, no-store`; el secreto JWT y el
+  registro `audit.jsonl` se crean con permisos `0600` (POSIX).
+- CORS rechaza `*` y exige esquemas `http(s)://` cuando se configura.
 - En producción: `DETECCION_COOKIE_SECURE=true`, secreto explícito y HTTPS.
+- Informe completo y riesgos residuales: [`docs/seguridad/2026-12-08-auditoria.md`](./seguridad/2026-12-08-auditoria.md).
 
 Cabeceras HTTP añadidas por `api/security_headers.py`:
 

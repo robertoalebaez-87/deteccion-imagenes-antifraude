@@ -96,6 +96,7 @@ deteccion-imagenes-antifraude/
 │   ├── db/                  # conexión y migraciones SQL versionadas
 │   ├── web/                 # SPA vanilla (HTML, CSS, JS)
 │   ├── container.py         # raíz de composición (inyección manual)
+│   ├── heatmap.py           # colorización del mapa de saliencia
 │   ├── settings.py          # configuración de la plataforma
 │   ├── report.py            # constructor de PDF
 │   └── web.py               # entrada ASGI histórica (`app`)
@@ -147,6 +148,9 @@ externa importa `api`; el dominio no importa FastAPI ni SQLite. La raíz de comp
     sintéticas) que las señales no respalden.
   - **Autorización centralizada:** los permisos viven en `domain/permissions.py`; la API
     los aplica con `require(...)` y la UI los oculta con la misma matriz.
+  - **Seguridad verificable:** ingesta (bytes, formato real y tope de 40 MP), sesión,
+    evidencia (`private, no-store`), secretos (`0600`) y CORS tienen prueba; los
+    hallazgos y riesgos residuales viven en `docs/seguridad/`.
   - **Persistencia:** SQLite con migraciones SQL versionadas; prohibido crear tablas
     ad-hoc desde el código de aplicación. La evidencia vive en `.deteccion/cases/`
     (ignorada por Git).
@@ -227,6 +231,8 @@ git push
 | 2026-12-06 | Autenticación JWT HS256 en cookie HttpOnly + Bearer opcional | Protege la UI y permite integraciones sin exponer el token al JavaScript |
 | 2026-12-06 | Detectores conectables con contrato `Detector` y estados honestos (`not_available`) | Permite añadir face swap/deepfake sin cambiar API ni UI, sin inventar evidencia |
 | 2026-12-06 | SPA vanilla con módulos ES y gráficos SVG propios | Evita toolchain de frontend y mantiene el despliegue en un solo proceso |
+| 2026-12-08 | Estados `audit` y reapertura con permisos `cases:audit`/`cases:reopen`, motivo obligatorio y evento auditable | Permite escalar dudas al auditor y corregir cierres sin perder trazabilidad |
+| 2026-12-08 | Visor de evidencia con la foto limpia y mapa de calor a demanda (0 % inicial) | La imagen original no queda tapada; el calor se revela con el control de intensidad |
 
 ## 10. Notas y tareas pendientes
 
@@ -234,6 +240,8 @@ git push
 - [x] Implementar la CLI/API de scoring auditable.
 - [ ] Calibrar umbrales y métricas (ROC-AUC, precisión/recall) sobre el conjunto de referencia.
 - [x] Añadir *fixtures* sintéticos y pruebas de inferencia.
+- [x] Ejecutar la auditoría de seguridad y fijar los controles con pruebas
+  (`docs/seguridad/2026-12-08-auditoria.md`).
 - [ ] Generar el diagrama de arquitectura con Archify (`docs/arquitectura.*`).
 - [ ] Publicar en GitHub y proteger `main`.
 

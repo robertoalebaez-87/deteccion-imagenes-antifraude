@@ -88,6 +88,7 @@ export function fmtDuration(seconds) {
 const STATUS_LABELS = {
   pending: "Pendiente",
   in_review: "En revisión",
+  audit: "En auditoría",
   escalated: "Escalado",
   confirmed_fraud: "Fraude confirmado",
   discarded: "Descartado",
@@ -420,6 +421,10 @@ export const PERMISSIONS = {
   casesRead: "cases:read",
   casesComment: "cases:comment",
   casesTransition: "cases:transition",
+  casesEscalate: "cases:escalate",
+  casesDecide: "cases:decide",
+  casesAudit: "cases:audit",
+  casesReopen: "cases:reopen",
   casesAssign: "cases:assign",
   casesChangeRisk: "cases:change_risk",
   reportsGenerate: "reports:generate",
@@ -429,3 +434,58 @@ export const PERMISSIONS = {
   exportRun: "export:run",
   usersManage: "users:manage",
 };
+
+/* ---------------------------------------------------------- mapa de calor */
+/**
+ * Visor de evidencia: la imagen original se muestra limpia por defecto y el
+ * mapa de calor se apila encima con opacidad ajustable. Asi la foto no queda
+ * tapada por el coloreado y el analista revela las zonas calidas a demanda.
+ */
+export function heatmapViewer({
+  original = "",
+  heatmap,
+  alt = "Mapa de calor del análisis",
+  compact = false,
+}) {
+  const base = original || heatmap;
+  return `
+    <figure class="heatmap${compact ? " heatmap--compact" : ""}" data-heatmap>
+      <div class="heatmap__stage">
+        <img class="heatmap__base" src="${esc(base)}" alt="Imagen original del caso" loading="lazy" />
+        <img class="heatmap__overlay" src="${esc(heatmap)}" alt="${esc(alt)}" loading="lazy" />
+      </div>
+      <div class="heatmap__legend" aria-hidden="true">
+        <span>Menor peso</span>
+        <i></i>
+        <span>Mayor peso</span>
+      </div>
+      <figcaption class="heatmap__controls">
+        <label class="heatmap__slider">
+          <span>Intensidad del mapa</span>
+          <input type="range" min="0" max="100" step="5" value="0"
+                 data-heat-opacity aria-label="Intensidad del mapa de calor" />
+          <output data-heat-value>0%</output>
+        </label>
+        <a class="heatmap__link" href="${esc(heatmap)}" target="_blank" rel="noopener">
+          Ver mapa
+        </a>
+      </figcaption>
+    </figure>
+  `;
+}
+
+export function wireHeatmapViewer(scope) {
+  scope.querySelectorAll("[data-heatmap]").forEach((figure) => {
+    const input = figure.querySelector("[data-heat-opacity]");
+    const overlay = figure.querySelector(".heatmap__overlay");
+    const output = figure.querySelector("[data-heat-value]");
+    if (!input || !overlay) return;
+    const apply = () => {
+      const value = Number(input.value);
+      overlay.style.opacity = String(value / 100);
+      if (output) output.textContent = `${value}%`;
+    };
+    input.addEventListener("input", apply);
+    apply();
+  });
+}

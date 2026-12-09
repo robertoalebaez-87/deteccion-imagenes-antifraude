@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -82,11 +83,18 @@ def append_record(audit_path: Path, evaluation: Evaluation) -> int:
             handle.write(json.dumps(record, ensure_ascii=False) + "\n")
             handle.flush()
             os.fsync(handle.fileno())
+        _restrict_permissions(audit_path)
     except OSError as exc:
         raise ConfigurationError(
             f"no se pudo escribir el registro auditable: {audit_path}"
         ) from exc
     return line_number
+
+
+def _restrict_permissions(path: Path) -> None:
+    """Limita el acceso al registro auditable a su propietario."""
+    with contextlib.suppress(OSError):
+        path.chmod(0o600)
 
 
 def evaluation_from_record(record: Mapping[str, object]) -> Evaluation:
