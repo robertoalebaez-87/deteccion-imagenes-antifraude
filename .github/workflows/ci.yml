@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, front]
   pull_request:
 
 permissions:
@@ -18,10 +18,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Instalar uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: uv.lock
@@ -30,7 +30,46 @@ jobs:
         run: uv sync --all-groups
 
       - name: Pre-commit (higiene + uv-lock)
+        # GGA es una herramienta de sistema local (ver AGENTS.md); la revisión
+        # con IA no está disponible en los runners de GitHub Actions.
+        env:
+          SKIP: gga
         run: uv run pre-commit run --all-files --show-diff-on-failure
 
-      - name: "Verificación (make check: lint + formato + pruebas)"
-        run: make check
+      - name: Lint y formato (Ruff)
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+
+      - name: Pruebas sin E2E
+        run: uv run pytest -m "not e2e"
+
+  e2e:
+    name: E2E (Chromium)
+    runs-on: ubuntu-latest
+    needs: quality
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Instalar uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Sincronizar entorno
+        run: uv sync --all-groups
+
+      - name: Cachear navegadores de Playwright
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+          restore-keys: playwright-${{ runner.os }}-
+
+      - name: Instalar Chromium
+        run: uv run playwright install --with-deps chromium
+
+      - name: Pruebas E2E de la SPA
+        run: uv run pytest -m e2e

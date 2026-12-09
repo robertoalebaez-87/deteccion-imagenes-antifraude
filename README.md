@@ -187,6 +187,9 @@ Guía completa: [`docs/uso-cli.md`](./docs/uso-cli.md).
 | `make serve-dev` | Igual que `serve`, con recarga automática. |
 | `make build` | Construye el paquete (sdist + wheel). |
 
+> La CI de GitHub Actions valida pre-commit, Ruff y la suite de pruebas, y ejecuta
+> la suite E2E en un job dedicado con Chromium instalado y cacheado.
+
 ## 🗺️ Arquitectura del proyecto
 
 Mapa de arquitectura interactivo (autocontenido, generado con [Archify](https://github.com/tt-a1i/archify)).

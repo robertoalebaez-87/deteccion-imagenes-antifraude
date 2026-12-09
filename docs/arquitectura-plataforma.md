@@ -257,3 +257,6 @@ quedan en `.deteccion/`, ignorado por Git.
 - `make check` ejecuta Ruff + formato + pytest.
 - `make test-e2e` ejecuta solo la suite de navegador. Requiere
   `uv run playwright install chromium`; si no hay navegador, las pruebas se omiten.
+- La CI (`.github/workflows/ci.yml`) separa la verificación en dos jobs: `quality`
+  (pre-commit, Ruff y pytest sin E2E) y `e2e` (instala Chromium con caché y ejecuta
+  `uv run pytest -m e2e`). Ambos deben pasar antes de fusionar a `main`.

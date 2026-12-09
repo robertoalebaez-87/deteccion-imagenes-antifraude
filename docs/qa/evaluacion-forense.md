@@ -82,8 +82,10 @@ antifraude, servida por FastAPI/uvicorn y ejercitada en un navegador Chromium.
    de producción.
 5. **Contraste y lectores de pantalla:** se validó semántica y foco, no una
    auditoría WCAG AA completa con axe-core ni prueba con lector de pantalla.
-6. **CI:** Playwright y su navegador no se instalan en GitHub Actions; `make check`
-   no ejecuta la suite E2E. Añadir un job con `uv run playwright install --with-deps chromium`.
+6. **CI:** resuelto. El job `e2e` de `.github/workflows/ci.yml` instala Chromium
+   (`uv run playwright install --with-deps chromium`, con caché de navegadores) y
+   ejecuta `uv run pytest -m e2e`; el job `quality` corre lint, formato y el resto
+   de la suite. Ambos deben estar en verde antes de fusionar a `main`.
 
 ## 5. Cómo reproducir
 
@@ -101,4 +103,6 @@ QA_SCREENSHOTS_DIR=salida make test-e2e   # capturas por vista
   cabeceras, accesibilidad y ausencia de errores de consola/red).
 - `tests/test_http_hardening.py`: 10 pruebas de contrato HTTP (cabeceras, HSTS,
   caché, cookie, límites de ingesta, rate limit y evidencia privada).
+- CI (`.github/workflows/ci.yml`): el job `quality` valida pre-commit, Ruff y la
+  suite sin E2E; el job `e2e` instala Chromium y ejecuta las 17 pruebas de navegador.
 - Resultado de la última ejecución: **88 pruebas aprobadas** (17 E2E incluidas).
