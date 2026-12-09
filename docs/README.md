@@ -20,6 +20,8 @@ Documentos de referencia:
   Chromium/Playwright, hallazgos corregidos y pruebas que los fijan.
 - [`uso-cli.md`](./uso-cli.md): uso del comando `deteccion-imagenes-antifraude`.
 - [`dataset-referencia.md`](./dataset-referencia.md): procedencia del dataset.
+- [`inventario_licencias.md`](./inventario_licencias.md): licencias del modelo base y del
+  dataset, y cumplimiento de privacidad (Ley 1581 de 2012).
 
 Reglas:
 
