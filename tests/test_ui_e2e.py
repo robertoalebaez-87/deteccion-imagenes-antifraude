@@ -267,7 +267,14 @@ def _go(page: Any, base_url: str, route: str) -> None:
     if directory := os.environ.get("QA_SCREENSHOTS_DIR"):
         target = Path(directory)
         target.mkdir(parents=True, exist_ok=True)
-        page.screenshot(path=str(target / f"{route}.png"), full_page=True)
+        width = page.viewport_size["width"]
+        # Retira avisos efímeros y congela transiciones para una captura limpia.
+        page.evaluate("() => document.querySelectorAll('.toast').forEach((node) => node.remove())")
+        page.screenshot(
+            path=str(target / f"{route}-{width}.png"),
+            full_page=True,
+            animations="disabled",
+        )
 
 
 def _open_case(page: Any, case_id: str) -> None:

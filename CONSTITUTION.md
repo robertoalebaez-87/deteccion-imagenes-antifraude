@@ -174,6 +174,7 @@ Comandos disponibles (`make`):
 | `make dev` | Sincroniza el entorno e instala hooks de pre-commit. |
 | `make check` | Lint + formato + pruebas. |
 | `make test-e2e` | Pruebas E2E de la SPA con Chromium/Playwright. |
+| `make shots` | Capturas E2E de todas las vistas (escritorio y móvil) en `.deteccion/qa/`. |
 | `make serve` | Levanta la plataforma en `http://127.0.0.1:8000`. |
 | `make serve PORT=8080` | Levanta la plataforma en otro puerto. |
 | `make run IMAGEN=...` | Evalúa una imagen por CLI. |
