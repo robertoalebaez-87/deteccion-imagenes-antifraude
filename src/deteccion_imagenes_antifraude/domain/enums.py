@@ -17,6 +17,11 @@ class Role(StrEnum):
     def label(self) -> str:
         return _ROLE_LABELS[self]
 
+    @property
+    def level(self) -> int:
+        """Nivel en la cadena de revision: 1 analista, 2 supervisor, 3 auditor."""
+        return _ROLE_LEVELS[self]
+
 
 class CaseStatus(StrEnum):
     """Ciclo de vida de un caso antifraude."""
@@ -35,6 +40,15 @@ class CaseStatus(StrEnum):
     @property
     def is_closed(self) -> bool:
         return self in (CaseStatus.CONFIRMED_FRAUD, CaseStatus.DISCARDED)
+
+    @property
+    def review_level(self) -> int:
+        """Nivel de revision responsable del estado (0 si el caso esta cerrado)."""
+        return _STATUS_LEVELS[self]
+
+    @property
+    def review_level_label(self) -> str:
+        return _STATUS_LEVEL_LABELS[self]
 
 
 class RiskLevel(StrEnum):
@@ -116,13 +130,38 @@ _ROLE_LABELS = {
     Role.AUDITOR: "Auditor",
 }
 
+_ROLE_LEVELS = {
+    Role.ADMIN: 0,
+    Role.ANALYST: 1,
+    Role.SUPERVISOR: 2,
+    Role.AUDITOR: 3,
+}
+
 _STATUS_LABELS = {
-    CaseStatus.PENDING: "Pendiente",
-    CaseStatus.IN_REVIEW: "En revisión",
+    CaseStatus.PENDING: "Pendiente de asignación",
+    CaseStatus.IN_REVIEW: "En revisión · analista",
     CaseStatus.AUDIT: "En auditoría",
-    CaseStatus.ESCALATED: "Escalado",
+    CaseStatus.ESCALATED: "En supervisión",
     CaseStatus.CONFIRMED_FRAUD: "Confirmado fraude",
     CaseStatus.DISCARDED: "Descartado",
+}
+
+_STATUS_LEVELS = {
+    CaseStatus.PENDING: 1,
+    CaseStatus.IN_REVIEW: 1,
+    CaseStatus.ESCALATED: 2,
+    CaseStatus.AUDIT: 3,
+    CaseStatus.CONFIRMED_FRAUD: 0,
+    CaseStatus.DISCARDED: 0,
+}
+
+_STATUS_LEVEL_LABELS = {
+    CaseStatus.PENDING: "Nivel 1 · Analista",
+    CaseStatus.IN_REVIEW: "Nivel 1 · Analista",
+    CaseStatus.ESCALATED: "Nivel 2 · Supervisor",
+    CaseStatus.AUDIT: "Nivel 3 · Auditor",
+    CaseStatus.CONFIRMED_FRAUD: "Cerrado por auditoría",
+    CaseStatus.DISCARDED: "Cerrado por auditoría",
 }
 
 _RISK_LABELS = {
@@ -145,11 +184,11 @@ _ACTION_LABELS = {
     AuditAction.CASE_CREATED: "Caso creado",
     AuditAction.CASE_STATUS_CHANGED: "Estado modificado",
     AuditAction.CASE_REVIEW_STARTED: "Caso revisado",
-    AuditAction.CASE_AUDIT_REQUESTED: "Caso enviado a auditoría",
+    AuditAction.CASE_AUDIT_REQUESTED: "Caso escalado a auditoría",
     AuditAction.CASE_REOPENED: "Caso reabierto",
-    AuditAction.CASE_ESCALATED: "Caso escalado",
-    AuditAction.CASE_CONFIRMED: "Caso confirmado como fraude",
-    AuditAction.CASE_DISCARDED: "Caso descartado",
+    AuditAction.CASE_ESCALATED: "Caso escalado a supervisión",
+    AuditAction.CASE_CONFIRMED: "Fraude confirmado por auditoría",
+    AuditAction.CASE_DISCARDED: "Caso descartado por auditoría",
     AuditAction.CASE_RISK_CHANGED: "Prioridad modificada",
     AuditAction.CASE_ASSIGNED: "Caso asignado",
     AuditAction.CASE_NOTE_ADDED: "Observación agregada",

@@ -46,6 +46,7 @@ class LegacyNoteRequest(BaseModel):
 async def predict(
     image: Annotated[UploadFile, File(...)],
     request: Request,
+    assigned_to: Annotated[str | None, Form()] = None,
     tau: Annotated[float | None, Form()] = None,
     user: User = Depends(require(ANALYSIS_RUN)),
     container: Container = Depends(get_container),
@@ -58,6 +59,8 @@ async def predict(
         filename=image.filename or "imagen",
         content_type=image.content_type or "",
         actor=user,
+        # La compatibilidad heredada no pide responsable: se asigna al actor.
+        assigned_to=assigned_to or user.email,
         tau=tau,
         ip_address=ip,
         user_agent=agent,
@@ -69,6 +72,7 @@ async def predict(
 async def predict_batch(
     images: Annotated[list[UploadFile], File(...)],
     request: Request,
+    assigned_to: Annotated[str | None, Form()] = None,
     tau: Annotated[float | None, Form()] = None,
     user: User = Depends(require(ANALYSIS_RUN)),
     container: Container = Depends(get_container),
@@ -90,6 +94,7 @@ async def predict_batch(
                 filename=upload.filename or "imagen",
                 content_type=upload.content_type or "",
                 actor=user,
+                assigned_to=assigned_to or user.email,
                 tau=tau,
                 ip_address=ip,
                 user_agent=agent,

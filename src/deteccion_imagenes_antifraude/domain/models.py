@@ -168,6 +168,8 @@ class Case:
             "low_confidence": self.low_confidence,
             "assigned_to": self.assigned_to,
             "assigned_to_name": self.assigned_to_name,
+            "review_level": self.status.review_level,
+            "review_level_label": self.status.review_level_label,
             "created_by": self.created_by,
             "created_by_name": self.created_by_name,
             "is_open": self.is_open,

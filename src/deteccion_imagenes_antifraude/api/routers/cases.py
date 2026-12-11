@@ -280,10 +280,10 @@ def case_heatmap(
     response_model=CaseDetail,
     summary="Cambiar el estado del caso",
     description=(
-        "Transiciones validas: pendiente -> en revision; en revision, auditoria o "
-        "escalado -> auditoria, escalado, confirmado fraude o descartado; un caso "
-        "cerrado puede reabrirse a revision (solo supervision). Cerrar, escalar, "
-        "enviar a auditoria y reabrir exigen motivo."
+        "Cadena de revision: analista (revision) -> supervisor (supervision) -> "
+        "auditor (auditoria y cierre). Cada escalacion exige una nota; el cierre "
+        "solo ocurre desde auditoria y lo realiza auditoria. Un caso cerrado "
+        "puede reabrirse a revision (solo administracion)."
     ),
 )
 def change_status(
@@ -332,7 +332,7 @@ def change_risk(
 @router.post(
     "/{case_id}/assign",
     response_model=CaseDetail,
-    summary="Asignar o liberar el responsable",
+    summary="Asignar el responsable obligatorio",
 )
 def assign_case(
     case_id: str,
@@ -344,7 +344,7 @@ def assign_case(
     ip, agent = client_meta(request)
     case = container.cases.assign(
         case_id,
-        str(payload.email) if payload.email else None,
+        str(payload.email),
         user,
         ip_address=ip,
         user_agent=agent,

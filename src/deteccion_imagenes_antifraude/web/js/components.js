@@ -86,10 +86,10 @@ export function fmtDuration(seconds) {
 
 /* --------------------------------------------------------------- badges */
 const STATUS_LABELS = {
-  pending: "Pendiente",
-  in_review: "En revisión",
+  pending: "Pendiente de asignación",
+  in_review: "En revisión · analista",
   audit: "En auditoría",
-  escalated: "Escalado",
+  escalated: "En supervisión",
   confirmed_fraud: "Fraude confirmado",
   discarded: "Descartado",
 };

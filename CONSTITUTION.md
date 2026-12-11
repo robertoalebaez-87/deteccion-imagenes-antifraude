@@ -234,6 +234,7 @@ git push
 | 2026-12-06 | SPA vanilla con módulos ES y gráficos SVG propios | Evita toolchain de frontend y mantiene el despliegue en un solo proceso |
 | 2026-12-08 | Estados `audit` y reapertura con permisos `cases:audit`/`cases:reopen`, motivo obligatorio y evento auditable | Permite escalar dudas al auditor y corregir cierres sin perder trazabilidad |
 | 2026-12-08 | Visor de evidencia con la foto limpia y mapa de calor a demanda (0 % inicial) | La imagen original no queda tapada; el calor se revela con el control de intensidad |
+| 2026-12-11 | Cadena de revisión de tres niveles (analista → supervisor → auditor), asignación obligatoria y nota obligatoria en cada escalación | El caso nace asignado y solo avanza en orden; el auditor cierra y solo administración reabre |
 
 ## 10. Notas y tareas pendientes
 

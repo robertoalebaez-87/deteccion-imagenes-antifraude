@@ -17,7 +17,7 @@ from PIL import Image, UnidentifiedImageError
 from ..cases import case_id, priority_for
 from ..config import load_config
 from ..domain.clock import utc_now
-from ..domain.enums import CaseResult, CaseStatus, RiskLevel
+from ..domain.enums import CaseResult, CaseStatus, RiskLevel, Role
 from ..domain.errors import ValidationError
 from ..domain.models import Case, User
 from ..entities import Configuration, EvaluationOutcome
@@ -25,6 +25,7 @@ from ..explain import build_case_explanation
 from ..inference import evaluate_and_audit, saliency_overlay
 from ..infrastructure.storage import CaseStorage
 from ..repositories.case_repository import CaseRepository
+from ..repositories.user_repository import UserRepository
 from ..settings import Settings
 from .case_service import CaseService
 from .detection_service import DetectionService
@@ -50,6 +51,7 @@ class AnalysisService:
         settings: Settings,
         cases: CaseService,
         case_repository: CaseRepository,
+        users: UserRepository,
         storage: CaseStorage,
         detection: DetectionService | None = None,
         evaluator: Evaluator | None = None,
@@ -61,6 +63,7 @@ class AnalysisService:
         self._settings = settings
         self._cases = cases
         self._case_repository = case_repository
+        self._users = users
         self._storage = storage
         self._detection = detection or DetectionService()
         self._evaluator = evaluator or evaluate_and_audit
@@ -76,12 +79,14 @@ class AnalysisService:
         filename: str,
         content_type: str,
         actor: User,
+        assigned_to: str | None = None,
         tau: float | None = None,
         ip_address: str | None = None,
         user_agent: str | None = None,
     ) -> dict[str, Any]:
-        """Valida, evalua, persiste evidencia y crea el caso."""
+        """Valida, evalua, persiste evidencia y crea el caso asignado."""
         suffix = self._validate(filename, content_type, payload)
+        responsible = self._resolve_responsible(assigned_to)
         config = self._config_loader()
         if tau is not None:
             if not 0.0 <= tau <= 1.0:
@@ -130,7 +135,7 @@ class AnalysisService:
                 id=resolved_id,
                 created_at=evaluation.created_at,
                 updated_at=utc_now(),
-                status=CaseStatus.PENDING,
+                status=CaseStatus.IN_REVIEW,
                 risk_level=risk,
                 result=CaseResult(evaluation.label),
                 score=evaluation.score,
@@ -149,6 +154,8 @@ class AnalysisService:
                 retention_days=evaluation.retention_days,
                 created_by=actor.email,
                 created_by_name=actor.full_name,
+                assigned_to=responsible.email,
+                assigned_to_name=responsible.full_name,
                 latency_ms=latency_ms,
                 metadata=metadata,
                 detections=detections,
@@ -189,6 +196,18 @@ class AnalysisService:
             raise ValidationError(f"la imagen supera el limite de {limit_mb} MB")
         _ensure_reasonable_pixels(payload)
         return ".jpg" if suffix == ".jpeg" else suffix
+
+    def _resolve_responsible(self, assigned_to: str | None) -> User:
+        """Resuelve el responsable obligatorio del caso recien analizado."""
+        email = (assigned_to or "").strip().lower()
+        if not email:
+            raise ValidationError("debes asignar un responsable antes de crear el caso")
+        target = self._users.get_by_email(email)
+        if target is None or not target.is_active:
+            raise ValidationError("el responsable asignado no existe o esta inactivo")
+        if target.role is Role.AUDITOR:
+            raise ValidationError("un auditor no puede ser responsable de un caso")
+        return target
 
     def _unique_case_id(self, base: str) -> str:
         if not self._case_repository.exists(base):

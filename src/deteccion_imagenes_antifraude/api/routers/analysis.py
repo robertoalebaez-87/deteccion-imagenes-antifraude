@@ -25,12 +25,16 @@ router = APIRouter(prefix="/analyze", tags=["Análisis"])
     summary="Analizar una imagen y crear un caso",
     description=(
         "Ejecuta el modelo Real/Fake, calcula metadatos y forense, genera el heatmap, "
-        "persiste la evidencia y crea un caso pendiente de revision."
+        "persiste la evidencia y crea el caso con un responsable obligatorio en "
+        "revision del analista."
     ),
 )
 async def analyze(
     image: Annotated[UploadFile, File(description="JPEG, PNG o WebP (maximo 10 MB)")],
     request: Request,
+    assigned_to: Annotated[
+        str | None, Form(description="Correo del responsable obligatorio del caso")
+    ] = None,
     tau: Annotated[float | None, Form(description="Umbral tau en [0, 1]")] = None,
     user: User = Depends(require(ANALYSIS_RUN)),
     container: Container = Depends(get_container),
@@ -43,6 +47,7 @@ async def analyze(
         filename=image.filename or "imagen",
         content_type=image.content_type or "",
         actor=user,
+        assigned_to=assigned_to,
         tau=tau,
         ip_address=ip,
         user_agent=agent,
@@ -59,6 +64,9 @@ async def analyze(
 async def analyze_batch(
     images: Annotated[list[UploadFile], File(description="Imagenes del lote")],
     request: Request,
+    assigned_to: Annotated[
+        str | None, Form(description="Correo del responsable obligatorio del lote")
+    ] = None,
     tau: Annotated[float | None, Form()] = None,
     user: User = Depends(require(ANALYSIS_RUN)),
     container: Container = Depends(get_container),
@@ -80,6 +88,7 @@ async def analyze_batch(
                 filename=upload.filename or "imagen",
                 content_type=upload.content_type or "",
                 actor=user,
+                assigned_to=assigned_to,
                 tau=tau,
                 ip_address=ip,
                 user_agent=agent,

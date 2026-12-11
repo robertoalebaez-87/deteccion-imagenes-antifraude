@@ -39,45 +39,50 @@ Reglas de dependencia:
 
 ## 3. Flujo de un análisis
 
-1. El cliente autenticado sube una imagen a `POST /api/analyze` (JPEG/PNG/WebP).
+1. El cliente autenticado sube una imagen a `POST /api/analyze` (JPEG/PNG/WebP) e
+   indica el **responsable obligatorio** en el campo `assigned_to`.
 2. `AnalysisService` valida tipo, tamaño y extensión; rechaza contenido incoherente.
 3. Se evalúa con el modelo (`evaluate_and_audit`) o con un evaluador inyectado.
 4. Se analizan metadatos EXIF/PNG, forense digital (ELA + ruido) y detectores.
 5. Se construye la explicación con las señales disponibles.
 6. Se guarda la evidencia en `.deteccion/cases/{case_id}/` (original, mapa de calor).
-7. Se crea el caso con ID determinista `C-YYYYMMDD-HASH-AUDIT` y se audita `case.created`.
+7. Se crea el caso con ID determinista `C-YYYYMMDD-HASH-AUDIT`, ya asignado y en
+   `in_review`; se auditan `case.created` y `case.assigned`.
 8. La respuesta incluye caso, registro, prioridad, explicación, metadatos y detecciones.
 
-Estados del caso:
+Estados del caso (cadena de revisión de tres niveles):
 
 ```text
-pending → in_review
-in_review → audit | escalated | confirmed_fraud | discarded
-audit → in_review | escalated | confirmed_fraud | discarded
-escalated → audit | confirmed_fraud | discarded | in_review
-confirmed_fraud | discarded → in_review   (reapertura)
+pending → in_review                        (asignación obligatoria del responsable)
+in_review → escalated                      (nivel 1 · analista, nota obligatoria)
+escalated → audit                          (nivel 2 · supervisor, nota obligatoria)
+audit → confirmed_fraud | discarded        (nivel 3 · auditor, motivo obligatorio)
+confirmed_fraud | discarded → in_review    (reapertura, solo administración)
 ```
 
 Reglas:
 
-- El analista puede **iniciar revisión** (`in_review`), **devolver a revisión** un
-  caso escalado o en auditoría y **solicitar auditoría** (`audit`) cuando duda de
-  la imagen; esta última exige motivo.
-- Escalar, decidir y reabrir requieren supervisor o administrador.
-- Cerrar (`confirmed_fraud`, `discarded`) exige un motivo de al menos 8 caracteres.
-- Reabrir un caso cerrado exige el permiso `cases:reopen`, motivo de al menos 8
-  caracteres y limpia `closed_at`, `closed_by` y `resolution`; el motivo queda en
-  el historial (`case.reopened`).
-- Iniciar revisión asigna el caso al actor si no tenía responsable.
+- La **asignación de responsable es obligatoria** al crear el caso; un caso sin
+  responsable no puede operarse. El auditor no puede ser responsable.
+- Cada nivel escala **solo al siguiente** y con una **nota visible** en el caso
+  (`case_notes`), además del evento auditable.
+- El analista (nivel 1) escala a supervisión (`escalated`); el supervisor
+  (nivel 2) escala a auditoría (`audit`); el auditor (nivel 3) cierra
+  (`confirmed_fraud`, `discarded`). Administración puede actuar en cualquier nivel.
+- El cierre exige un motivo de al menos 8 caracteres y solo ocurre desde
+  `audit`. No se puede cerrar desde `in_review` ni `escalated`.
+- Reabrir un caso cerrado exige el permiso `cases:reopen` (solo administración),
+  motivo de al menos 8 caracteres y limpia `closed_at`, `closed_by` y
+  `resolution`; el motivo queda en el historial (`case.reopened`).
 
 ## 4. Roles y permisos
 
-| Rol | Alcance |
-|-----|---------|
-| Administrador | Todo: usuarios, configuración, casos, reportes, auditoría. |
-| Supervisor | Escala, decide, asigna, ajusta prioridad, reabre casos y envía reportes. |
-| Analista | Analiza, comenta, inicia o devuelve revisiones, solicita auditoría y genera reportes. |
-| Auditor | Solo lectura + generación de PDF; no comenta, no modifica, no envía correo. |
+| Rol | Nivel | Alcance |
+|-----|-------|---------|
+| Administrador | — | Todo: usuarios, configuración, casos, reportes, auditoría y reapertura. |
+| Analista | 1 | Analiza, asigna el responsable inicial, comenta y escala a supervisión. |
+| Supervisor | 2 | Recibe la escalación, comenta, ajusta prioridad, reasigna y escala a auditoría. |
+| Auditor | 3 | Revisa, comenta, cierra el caso y genera reportes; no reasigna ni reabre. |
 
 La matriz vive en `domain/permissions.py`. La API aplica `require(permission)` y la UI
 oculta acciones con la misma lista de permisos.
@@ -120,8 +125,8 @@ Rutas nuevas bajo `/api`:
 | POST | `/auth/logout` | Cerrar sesión. |
 | GET | `/auth/me` | Usuario y permisos efectivos. |
 | POST | `/auth/password` | Cambiar contraseña propia. |
-| POST | `/analyze` | Analizar una imagen y crear caso. |
-| POST | `/analyze/batch` | Analizar un lote con errores por archivo. |
+| POST | `/analyze` | Analizar una imagen y crear el caso con responsable obligatorio. |
+| POST | `/analyze/batch` | Analizar un lote con responsable obligatorio y errores por archivo. |
 | GET | `/cases` | Listar/filtrar/paginar casos. |
 | GET | `/cases/export` | Exportar CSV. |
 | GET | `/cases/{id}` | Detalle con evidencia e historial. |
@@ -129,9 +134,9 @@ Rutas nuevas bajo `/api`:
 | GET | `/cases/{id}/heatmap` | Mapa de calor autenticado. |
 | GET | `/cases/{id}/notes` | Observaciones. |
 | POST | `/cases/{id}/notes` | Agregar observación. |
-| POST | `/cases/{id}/status` | Transición con motivo auditable (auditoría y reapertura incluidas). |
+| POST | `/cases/{id}/status` | Transición de la cadena de revisión con nota/motivo auditable. |
 | POST | `/cases/{id}/risk` | Ajustar prioridad. |
-| POST | `/cases/{id}/assign` | Asignar o liberar responsable. |
+| POST | `/cases/{id}/assign` | Asignar el responsable obligatorio (no se libera). |
 | GET | `/cases/{id}/audit` | Historial del caso. |
 | GET | `/cases/{id}/report` | PDF del caso. |
 | POST | `/send-report` | Enviar PDF + evidencia por correo. |
@@ -268,10 +273,11 @@ quedan en `.deteccion/`, ignorado por Git.
 - `tests/test_platform.py`: login, permisos por rol, transiciones, cierre con motivo,
   auditoría, tablero, reporte PDF, exportación y compatibilidad heredada.
 - `tests/test_ui_e2e.py`: QA de la SPA con Chromium/Playwright. Recorre todas las
-  vistas, analiza una imagen, abre el detalle, agrega observaciones, cambia la
-  prioridad, inicia la revisión, descarga el PDF, filtra casos, exporta el CSV, crea
-  un usuario, valida el rol auditor de solo lectura y el menú responsive. Cada prueba
-  falla si el navegador registra errores de JavaScript, consola o respuestas 4xx/5xx.
+  vistas, analiza una imagen con responsable obligatorio, abre el detalle, agrega
+  observaciones, cambia la prioridad, escala por los tres niveles, descarga el PDF,
+  filtra casos, exporta el CSV, crea un usuario, valida el cierre por el auditor y el
+  menú responsive. Cada prueba falla si el navegador registra errores de JavaScript,
+  consola o respuestas 4xx/5xx.
 - `tests/test_http_hardening.py`: cabeceras de seguridad, HSTS condicional, caché
   `no-store` de la API, banderas de la cookie de sesión, límites de ingesta,
   rate limit de acceso y cabeceras de la evidencia.

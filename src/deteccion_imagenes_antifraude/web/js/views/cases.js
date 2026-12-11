@@ -27,20 +27,20 @@ import {
 } from "../components.js";
 
 const TRANSITIONS = {
-  pending: ["in_review"],
-  in_review: ["audit", "escalated", "confirmed_fraud", "discarded"],
-  audit: ["in_review", "escalated", "confirmed_fraud", "discarded"],
-  escalated: ["audit", "confirmed_fraud", "discarded", "in_review"],
+  pending: [],
+  in_review: ["escalated"],
+  escalated: ["audit"],
+  audit: ["confirmed_fraud", "discarded"],
   confirmed_fraud: ["in_review"],
   discarded: ["in_review"],
 };
 
 const ACTION_LABELS = {
   in_review: "Iniciar revisión",
-  audit: "Enviar a auditoría",
   escalated: "Escalar a supervisión",
-  confirmed_fraud: "Confirmar fraude",
-  discarded: "Descartar caso",
+  audit: "Escalar a auditoría",
+  confirmed_fraud: "Confirmar fraude y cerrar",
+  discarded: "Descartar y cerrar",
 };
 
 const filters = {
@@ -97,10 +97,10 @@ export async function renderCases(host, ctx) {
       <select class="select" data-filter="status" aria-label="Estado">
         <option value="">Todos los estados</option>
         ${Object.entries({
-          pending: "Pendiente",
-          in_review: "En revisión",
+          pending: "Pendiente de asignación",
+          in_review: "En revisión · analista",
+          escalated: "En supervisión",
           audit: "En auditoría",
-          escalated: "Escalado",
           confirmed_fraud: "Fraude confirmado",
           discarded: "Descartado",
         })
@@ -463,6 +463,9 @@ function renderSummary(data) {
             <div><dt>Resultado (tau)</dt><dd><b>${esc(data.result_label)}</b></dd></div>
             <div><dt>Prioridad</dt><dd>${badgeRisk(data.risk_level)}</dd></div>
             <div><dt>Estado</dt><dd>${badgeStatus(data.status)}</dd></div>
+            <div><dt>Nivel de revisión</dt><dd>${esc(
+              data.review_level_label || "Nivel 1 · Analista",
+            )}</dd></div>
             <div><dt>Baja confianza</dt><dd>${data.low_confidence ? "Sí" : "No"}</dd></div>
             <div><dt>Modelo</dt><dd>${esc(data.model_version)}</dd></div>
             <div><dt>Fuente</dt><dd>${esc(data.source)}</dd></div>
@@ -707,8 +710,21 @@ function renderHistory(history) {
 function wireActions(body, data, ctx, modal, onChanged) {
   const host = body.querySelector("[data-actions]");
   const can = (permission) => hasPermission(ctx.state.user, permission);
+  const role = ctx.state.user?.role;
+  const isAdmin = role === "admin";
   const transitions = TRANSITIONS[data.status] || [];
   const isClosed = ["confirmed_fraud", "discarded"].includes(data.status);
+
+  // Cada nivel solo ejecuta su propia escalación: analista -> supervisor,
+  // supervisor -> auditoría y auditor -> cierre. Administración puede todo.
+  const canTransitionTo = (status) => {
+    if (status === "escalated") return isAdmin || role === "analyst";
+    if (status === "audit") return isAdmin || role === "supervisor";
+    if (status === "confirmed_fraud" || status === "discarded") {
+      return isAdmin || role === "auditor";
+    }
+    return false;
+  };
 
   const buttons = [];
 
@@ -720,13 +736,8 @@ function wireActions(body, data, ctx, modal, onChanged) {
     }
   } else if (can(PERMISSIONS.casesTransition)) {
     transitions.forEach((status) => {
-      if (status === "confirmed_fraud" || status === "discarded") {
-        if (!can(PERMISSIONS.casesDecide)) return;
-      }
-      if (status === "escalated" && !can(PERMISSIONS.casesEscalate)) return;
-      if (status === "audit" && !can(PERMISSIONS.casesAudit)) return;
-      const returning = status === "in_review" && ["audit", "escalated"].includes(data.status);
-      const label = returning ? "Devolver a revisión" : ACTION_LABELS[status];
+      if (!canTransitionTo(status)) return;
+      const label = ACTION_LABELS[status] || statusLabel(status);
       const tone =
         status === "confirmed_fraud"
           ? "danger"
@@ -750,7 +761,9 @@ function wireActions(body, data, ctx, modal, onChanged) {
   if (can(PERMISSIONS.casesChangeRisk) && !isClosed) {
     buttons.push('<button class="btn btn--ghost" data-risk>Cambiar prioridad</button>');
   }
-  if (can(PERMISSIONS.casesAssign) && !isClosed) {
+  const canAssign =
+    isAdmin || role === "supervisor" || (role === "analyst" && data.status === "pending");
+  if (can(PERMISSIONS.casesAssign) && canAssign && !isClosed) {
     buttons.push('<button class="btn btn--ghost" data-assign>Asignar responsable</button>');
   }
 
@@ -783,30 +796,25 @@ async function changeStatus(button, data, ctx, modal, onChanged) {
   const isReopen = isClosedSource && status === "in_review";
   const isDecision = ["confirmed_fraud", "discarded"].includes(status);
   const needsReason = isDecision || status === "escalated" || status === "audit" || isReopen;
-  const returning = status === "in_review" && ["audit", "escalated"].includes(data.status);
-  const label = isReopen
-    ? "Reabrir caso"
-    : returning
-      ? "Devolver a revisión"
-      : ACTION_LABELS[status] || statusLabel(status);
+  const label = isReopen ? "Reabrir caso" : ACTION_LABELS[status] || statusLabel(status);
 
   if (needsReason) {
     const description = isReopen
       ? "El caso cerrado vuelve a revisión. Registra el motivo de la reapertura."
-      : status === "audit"
-        ? "Describe la duda sobre la imagen para que el auditor la revise."
-        : status === "confirmed_fraud"
-          ? "Esta acción cierra el caso. Registra el sustento de la decisión."
-          : status === "discarded"
-            ? "Explica por qué el caso no constituye fraude."
-            : "Describe el motivo de la escalación a supervisión.";
+      : status === "escalated"
+        ? "Describe la duda para que supervisión la revise. La nota quedará visible en el caso."
+        : status === "audit"
+          ? "Describe la duda para que auditoría la revise. La nota quedará visible en el caso."
+          : status === "confirmed_fraud"
+            ? "Esta acción cierra el caso como fraude. Registra el sustento de la decisión."
+            : "Esta acción cierra el caso como descartado. Explica por qué no constituye fraude.";
     const reason = await promptDialog({
       title: label,
       description,
-      label: status === "audit" ? "Motivo de la duda" : "Motivo de la decisión",
+      label: isDecision ? "Motivo del cierre" : "Motivo de la escalación",
       placeholder:
-        status === "audit"
-          ? "Ej.: la textura de la piel no es consistente con una foto real…"
+        status === "escalated" || status === "audit"
+          ? "Ej.: el patrón de luz y la textura no son consistentes con una foto real…"
           : "Ej.: peritaje confirmó alteración en el número de documento…",
       confirmLabel: label,
       tone: status === "confirmed_fraud" ? "danger" : "warn",
@@ -907,9 +915,9 @@ async function assignCase(data, ctx, modal, onChanged) {
   const body = document.createElement("form");
   body.innerHTML = `
     <label class="field">
-      <span class="field__label">Responsable</span>
-      <select class="select" name="email">
-        <option value="">Sin asignar</option>
+      <span class="field__label">Responsable obligatorio</span>
+      <select class="select" name="email" required>
+        <option value="">Selecciona un responsable…</option>
         ${users
           .map(
             (user) =>
@@ -919,7 +927,9 @@ async function assignCase(data, ctx, modal, onChanged) {
           )
           .join("")}
       </select>
+      <small class="muted">El auditor no puede ser responsable. Un caso sin responsable no puede operarse.</small>
     </label>
+    <p class="form-error" data-error hidden></p>
   `;
   const dialog = openModal({
     title: "Asignar responsable",
@@ -933,15 +943,23 @@ async function assignCase(data, ctx, modal, onChanged) {
   dialog.element.querySelector("[data-cancel]").addEventListener("click", dialog.close);
   dialog.element.querySelector("[data-save]").addEventListener("click", async () => {
     const button = dialog.element.querySelector("[data-save]");
+    const email = body.querySelector("[name='email']").value;
+    const errorBox = body.querySelector("[data-error]");
+    if (!email) {
+      errorBox.textContent = "Selecciona un responsable para el caso.";
+      errorBox.hidden = false;
+      return;
+    }
     setBusy(button, true);
     try {
-      await api.cases.assign(data.id, body.querySelector("[name='email']").value);
+      await api.cases.assign(data.id, email);
       toast("Asignación actualizada.", "ok");
       dialog.close();
       modal.close();
       onChanged?.();
     } catch (error) {
-      toast(error.message, "error");
+      errorBox.textContent = error.message;
+      errorBox.hidden = false;
       setBusy(button, false);
     }
   });

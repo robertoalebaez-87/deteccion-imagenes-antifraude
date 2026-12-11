@@ -48,8 +48,6 @@ ALL_PERMISSIONS: frozenset[str] = frozenset(
     }
 )
 
-READ_ONLY: frozenset[str] = frozenset({CASES_READ, AUDIT_READ, DASHBOARD_READ})
-
 ROLE_PERMISSIONS: dict[Role, frozenset[str]] = {
     Role.ADMIN: ALL_PERMISSIONS,
     Role.SUPERVISOR: frozenset(
@@ -59,9 +57,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[str]] = {
             CASES_COMMENT,
             CASES_TRANSITION,
             CASES_ESCALATE,
-            CASES_DECIDE,
             CASES_AUDIT,
-            CASES_REOPEN,
             CASES_ASSIGN,
             CASES_CHANGE_RISK,
             REPORTS_GENERATE,
@@ -77,7 +73,8 @@ ROLE_PERMISSIONS: dict[Role, frozenset[str]] = {
             CASES_READ,
             CASES_COMMENT,
             CASES_TRANSITION,
-            CASES_AUDIT,
+            CASES_ESCALATE,
+            CASES_ASSIGN,
             REPORTS_GENERATE,
             REPORTS_SEND,
             AUDIT_READ,
@@ -85,25 +82,33 @@ ROLE_PERMISSIONS: dict[Role, frozenset[str]] = {
             EXPORT_RUN,
         }
     ),
-    Role.AUDITOR: READ_ONLY | {REPORTS_GENERATE},
+    Role.AUDITOR: frozenset(
+        {
+            CASES_READ,
+            CASES_COMMENT,
+            CASES_TRANSITION,
+            CASES_DECIDE,
+            REPORTS_GENERATE,
+            AUDIT_READ,
+            DASHBOARD_READ,
+            EXPORT_RUN,
+        }
+    ),
 }
 
-# Transiciones permitidas por estado destino. La autorizacion fina por rol se
-# valida ademas en `CaseService.transition`.
+# Cadena de revision: analista (nivel 1) -> supervisor (nivel 2) -> auditor
+# (nivel 3). El auditor es la ultima instancia y quien cierra el caso.
 ALLOWED_TRANSITIONS: dict[str, tuple[str, ...]] = {
-    "pending": ("in_review",),
-    "in_review": ("audit", "escalated", "confirmed_fraud", "discarded"),
-    "audit": ("in_review", "escalated", "confirmed_fraud", "discarded"),
-    "escalated": ("audit", "confirmed_fraud", "discarded", "in_review"),
-    # Reapertura: un caso cerrado vuelve a revision humana.
+    # La asignacion obligatoria es la que inicia la revision (pending -> in_review).
+    "pending": (),
+    # El analista solo escala al supervisor; el supervisor solo escala a auditoria.
+    "in_review": ("escalated",),
+    "escalated": ("audit",),
+    "audit": ("confirmed_fraud", "discarded"),
+    # Reapertura: solo administracion devuelve un caso cerrado a revision.
     "confirmed_fraud": ("in_review",),
     "discarded": ("in_review",),
 }
-
-# El analista puede iniciar la revision, devolver un caso escalado a revision y
-# solicitar auditoria cuando duda de la imagen; escalar, decidir y reabrir son
-# actos de supervision.
-ANALYST_TRANSITIONS: frozenset[str] = frozenset({"in_review", "audit"})
 
 
 def permissions_for(role: Role | str) -> frozenset[str]:

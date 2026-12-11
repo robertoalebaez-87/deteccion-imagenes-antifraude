@@ -41,10 +41,10 @@ RISK_COLORS = {
     "low": (47, 107, 79),
 }
 STATUS_LABELS = {
-    "pending": "Pendiente",
-    "in_review": "En revision",
-    "audit": "En auditoria",
-    "escalated": "Escalado",
+    "pending": "Pendiente de asignacion",
+    "in_review": "En revision (analista)",
+    "audit": "En auditoria (auditor)",
+    "escalated": "En supervision (supervisor)",
     "confirmed_fraud": "Confirmado fraude",
     "discarded": "Descartado",
 }

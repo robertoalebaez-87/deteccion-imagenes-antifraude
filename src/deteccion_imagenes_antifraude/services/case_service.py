@@ -11,12 +11,7 @@ from ..domain.errors import (
     ValidationError,
 )
 from ..domain.models import AuditEvent, Case, CaseNote, User
-from ..domain.permissions import (
-    ALLOWED_TRANSITIONS,
-    ANALYST_TRANSITIONS,
-    CASES_REOPEN,
-    has_permission,
-)
+from ..domain.permissions import ALLOWED_TRANSITIONS, CASES_REOPEN, has_permission
 from ..repositories.case_repository import CaseQuery, CaseRepository
 from ..repositories.user_repository import UserRepository
 from .audit_service import AuditService
@@ -62,6 +57,25 @@ class CaseService:
                 "audit_line": case.audit_line,
             },
         )
+        if case.assigned_to:
+            # La asignacion es obligatoria: el caso nace con responsable y
+            # revision iniciada, y ese hecho queda auditado.
+            self._audit.record(
+                AuditAction.CASE_ASSIGNED,
+                actor_email=case.created_by,
+                actor_name=case.created_by_name,
+                case_id=case.id,
+                result="ok",
+                description=(
+                    f"Caso asignado a {case.assigned_to_name or case.assigned_to}; "
+                    "revision iniciada"
+                ),
+                detail={
+                    "from": None,
+                    "to": case.assigned_to,
+                    "review_started": True,
+                },
+            )
         return case
 
     def get(self, case_id: str) -> Case:
@@ -146,15 +160,16 @@ class CaseService:
         )
         if updated is None:  # pragma: no cover - defensa
             raise NotFoundError(f"caso no encontrado: {case_id}")
-        if new_status is CaseStatus.IN_REVIEW and not updated.assigned_to:
-            updated = (
-                self._repository.assign(
-                    case_id,
-                    email=actor.email,
-                    full_name=actor.full_name,
-                    updated_at=now,
-                )
-                or updated
+        note = None
+        if new_status in (CaseStatus.ESCALATED, CaseStatus.AUDIT):
+            # Cada escalacion exige una nota visible en el caso, no solo el
+            # motivo del evento auditable.
+            note = self._repository.add_note(
+                case_id=case_id,
+                author=actor.email,
+                author_name=actor.full_name,
+                note=clean_reason,
+                created_at=now,
             )
         action = _transition_action(case.status, new_status)
         self._audit.record(
@@ -167,6 +182,7 @@ class CaseService:
                 "from": case.status.value,
                 "to": new_status.value,
                 "reason": clean_reason,
+                "note_id": note.id if note else None,
             },
             ip_address=ip_address,
             user_agent=user_agent,
@@ -220,37 +236,64 @@ class CaseService:
         ip_address: str | None = None,
         user_agent: str | None = None,
     ) -> Case:
-        """Asigna o libera el responsable del caso."""
-        if actor.role not in (Role.ADMIN, Role.SUPERVISOR):
-            raise PermissionDeniedError("solo supervisores o administradores asignan casos")
+        """Asigna el responsable obligatorio; en un caso pendiente inicia la revision."""
         case = self.get(case_id)
-        target_email: str | None = None
-        target_name: str | None = None
-        if email:
-            user = self._users.get_by_email(email)
-            if user is None or not user.is_active:
-                raise NotFoundError("el usuario asignado no existe o esta inactivo")
-            if user.role is Role.AUDITOR:
-                raise ValidationError("un auditor no puede ser responsable de un caso")
-            target_email = user.email
-            target_name = user.full_name
+        if case.status.is_closed:
+            raise ConflictError("no se puede asignar un caso cerrado")
+        clean_email = (email or "").strip().lower()
+        if not clean_email:
+            raise ValidationError("el caso debe tener un responsable asignado")
+        target = self._users.get_by_email(clean_email)
+        if target is None or not target.is_active:
+            raise NotFoundError("el usuario asignado no existe o esta inactivo")
+        if target.role is Role.AUDITOR:
+            raise ValidationError("un auditor no puede ser responsable de un caso")
+        if actor.role not in (Role.ADMIN, Role.SUPERVISOR):
+            if actor.role is not Role.ANALYST:
+                raise PermissionDeniedError("el rol no puede asignar responsables")
+            if case.status is not CaseStatus.PENDING or case.assigned_to:
+                raise PermissionDeniedError(
+                    "el analista solo asigna el responsable inicial; "
+                    "las reasignaciones corresponden a supervision"
+                )
+        now = utc_now()
         updated = self._repository.assign(
             case_id,
-            email=target_email,
-            full_name=target_name,
-            updated_at=utc_now(),
+            email=target.email,
+            full_name=target.full_name,
+            updated_at=now,
         )
         if updated is None:  # pragma: no cover - defensa
             raise NotFoundError(f"caso no encontrado: {case_id}")
+        started_review = case.status is CaseStatus.PENDING
+        if started_review:
+            updated = (
+                self._repository.update_status(
+                    case_id,
+                    status=CaseStatus.IN_REVIEW,
+                    updated_at=now,
+                    resolution=case.resolution,
+                    closed_at=None,
+                    closed_by=None,
+                )
+                or updated
+            )
+        description = (
+            f"Caso asignado a {target.full_name} ({target.role.label.lower()}); revision iniciada"
+            if started_review
+            else f"Caso reasignado a {target.full_name} ({target.role.label.lower()})"
+        )
         self._audit.record(
             AuditAction.CASE_ASSIGNED,
             actor=actor,
             case_id=case_id,
             result="ok",
-            description=(f"Caso asignado a {target_name}" if target_name else "Caso liberado"),
+            description=description,
             detail={
                 "from": case.assigned_to,
-                "to": target_email,
+                "to": target.email,
+                "assignee_role": target.role.value,
+                "review_started": started_review,
             },
             ip_address=ip_address,
             user_agent=user_agent,
@@ -267,7 +310,9 @@ class CaseService:
         user_agent: str | None = None,
     ) -> CaseNote:
         """Agrega una observacion sin alterar el registro del modelo."""
-        self.get(case_id)
+        case = self.get(case_id)
+        if case.is_open and not case.assigned_to:
+            raise ConflictError("asigna un responsable antes de dejar observaciones")
         clean = " ".join(note.split())
         if len(clean) < 3:
             raise ValidationError("la observacion esta vacia o es demasiado corta")
@@ -298,20 +343,25 @@ class CaseService:
     # ------------------------------------------------------------ internos
     def _authorize_transition(self, actor: User, case: Case, target: CaseStatus) -> None:
         if case.status.is_closed:
-            if not has_permission(actor.role, CASES_REOPEN):
-                raise PermissionDeniedError(
-                    "solo supervisores o administradores pueden reabrir un caso cerrado"
-                )
+            if actor.role is not Role.ADMIN or not has_permission(actor.role, CASES_REOPEN):
+                raise PermissionDeniedError("solo administracion puede reabrir un caso cerrado")
             return
-        if actor.role in (Role.ADMIN, Role.SUPERVISOR):
+        if not case.assigned_to:
+            raise ConflictError("asigna un responsable antes de operar el caso")
+        if target is CaseStatus.ESCALATED:
+            if actor.role not in (Role.ANALYST, Role.ADMIN):
+                raise PermissionDeniedError("solo el analista escala el caso a supervision")
             return
-        if actor.role is Role.ANALYST:
-            if target.value in ANALYST_TRANSITIONS:
-                return
-            raise PermissionDeniedError(
-                "el analista puede iniciar la revision o solicitar auditoria, pero "
-                "escalar o cerrar requiere un supervisor"
-            )
+        if target is CaseStatus.AUDIT:
+            if actor.role not in (Role.SUPERVISOR, Role.ADMIN):
+                raise PermissionDeniedError("solo el supervisor escala el caso a auditoria")
+            return
+        if target.is_closed:
+            if actor.role not in (Role.AUDITOR, Role.ADMIN):
+                raise PermissionDeniedError("solo auditoria cierra el caso")
+            if case.status is not CaseStatus.AUDIT:
+                raise ConflictError("el caso debe estar en auditoria antes de cerrarse")
+            return
         raise PermissionDeniedError("el rol no puede modificar casos")
 
 
@@ -332,8 +382,8 @@ def _transition_description(previous: CaseStatus, status: CaseStatus) -> str:
         return "Caso reabierto: vuelve a revision humana"
     return {
         CaseStatus.IN_REVIEW: "Caso revisado: revision humana iniciada",
-        CaseStatus.AUDIT: "Caso enviado a auditoria por duda del analista",
-        CaseStatus.ESCALATED: "Caso escalado a supervision",
-        CaseStatus.CONFIRMED_FRAUD: "Caso cerrado: fraude confirmado",
-        CaseStatus.DISCARDED: "Caso cerrado: descartado",
+        CaseStatus.AUDIT: "Caso escalado a auditoria por duda de supervision",
+        CaseStatus.ESCALATED: "Caso escalado a supervision por duda del analista",
+        CaseStatus.CONFIRMED_FRAUD: "Caso cerrado por auditoria: fraude confirmado",
+        CaseStatus.DISCARDED: "Caso cerrado por auditoria: descartado",
     }.get(status, f"Estado cambiado a {status.label}")

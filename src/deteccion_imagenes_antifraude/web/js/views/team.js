@@ -21,10 +21,12 @@ const ROLE_LABELS = {
 };
 
 const ROLE_HELP = {
-  admin: "Control total: usuarios, configuración y decisiones.",
-  supervisor: "Escala casos, decide, reasigna y ajusta prioridad.",
-  analyst: "Analiza imágenes, comenta y solicita revisión.",
-  auditor: "Solo lectura y generación de reportes. No modifica casos.",
+  admin: "Control total: usuarios, configuración y supervisión de la cadena de revisión.",
+  supervisor:
+    "Nivel 2: recibe las dudas del analista, escala a auditoría, ajusta prioridad y reasigna.",
+  analyst:
+    "Nivel 1: analiza imágenes, registra notas y escala a supervisión cuando tiene dudas.",
+  auditor: "Nivel 3: revisa la escalación y cierra el caso. Es la última instancia.",
 };
 
 export async function renderTeam(host, ctx) {

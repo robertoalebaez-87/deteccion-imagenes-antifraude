@@ -122,17 +122,23 @@ export const api = {
   },
 
   // ----------------------------------------------------------- análisis
-  analyze(file, { tau } = {}) {
+  analyze(file, { tau, assignedTo } = {}) {
     const form = new FormData();
     form.append("image", file, file.name);
+    if (assignedTo) {
+      form.append("assigned_to", String(assignedTo));
+    }
     if (tau !== undefined && tau !== null && tau !== "") {
       form.append("tau", String(tau));
     }
     return request("/api/analyze", { method: "POST", body: form });
   },
-  analyzeBatch(files, { tau } = {}) {
+  analyzeBatch(files, { tau, assignedTo } = {}) {
     const form = new FormData();
     files.forEach((file) => form.append("images", file, file.name));
+    if (assignedTo) {
+      form.append("assigned_to", String(assignedTo));
+    }
     if (tau !== undefined && tau !== null && tau !== "") {
       form.append("tau", String(tau));
     }
@@ -162,7 +168,7 @@ export const api = {
     assign(caseId, email) {
       return request(`/api/cases/${encodeURIComponent(caseId)}/assign`, {
         method: "POST",
-        body: { email: email || null },
+        body: { email },
       });
     },
     notes(caseId) {

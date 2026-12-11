@@ -23,6 +23,13 @@ let lastResult = null;
 export async function renderAnalyze(host, ctx) {
   const capabilities = ctx.state.capabilities || {};
   const maxBytes = Number(capabilities.max_upload_bytes) || DEFAULT_MAX_BYTES;
+  let assignable = [];
+  try {
+    assignable = await api.users.assignable();
+  } catch {
+    assignable = [];
+  }
+  const currentEmail = ctx.state.user?.email || "";
 
   host.innerHTML = pageHeader({
     eyebrow: "Análisis",
@@ -51,6 +58,22 @@ export async function renderAnalyze(host, ctx) {
           <input type="file" accept="image/jpeg,image/png,image/webp" hidden data-file />
         </div>
         <p class="form-error" data-error hidden></p>
+
+        <label class="field" style="margin-top:16px">
+          <span class="field__label">Responsable obligatorio</span>
+          <select class="select" data-assignee required>
+            <option value="">Selecciona un responsable…</option>
+            ${assignable
+              .map(
+                (user) =>
+                  `<option value="${esc(user.email)}" ${
+                    user.email === currentEmail ? "selected" : ""
+                  }>${esc(user.full_name)} — ${esc(user.role_label)}</option>`,
+              )
+              .join("")}
+          </select>
+          <small class="muted">El caso nace asignado a esta persona y en revisión del analista. Sin responsable no se puede crear.</small>
+        </label>
 
         <div class="preview" data-preview hidden>
           <img class="preview__img" data-preview-img alt="Vista previa de la imagen" />
@@ -202,13 +225,18 @@ export async function renderAnalyze(host, ctx) {
   const runButton = layout.querySelector("[data-run]");
   runButton.addEventListener("click", async () => {
     if (!file) return;
+    const assignedTo = layout.querySelector("[data-assignee]").value;
+    if (!assignedTo) {
+      showError("Selecciona un responsable antes de analizar la imagen.");
+      return;
+    }
     setBusy(runButton, true);
     showError("");
     try {
-      const data = await api.analyze(file, { tau: tauInput.value });
+      const data = await api.analyze(file, { tau: tauInput.value, assignedTo });
       lastResult = data;
       renderResult(resultHost, data, ctx);
-      toast("Análisis completado y caso registrado.", "ok");
+      toast("Análisis completado y caso asignado.", "ok");
     } catch (error) {
       showError(error.message);
       toast(error.message, "error");
@@ -266,6 +294,8 @@ export async function renderAnalyze(host, ctx) {
 
         <dl class="kv" style="margin-top:16px">
           <div><dt>Prioridad</dt><dd>${esc(analysis.risk_label)}</dd></div>
+          <div><dt>Responsable</dt><dd>${esc(analysis.assigned_to_name || "—")}</dd></div>
+          <div><dt>Nivel</dt><dd>${esc(analysis.review_level_label || "Nivel 1 · Analista")}</dd></div>
           <div><dt>Modelo</dt><dd>${esc(analysis.model_version)}</dd></div>
           <div><dt>Formato</dt><dd>${esc(analysis.image_format.toUpperCase())} · ${analysis.image_width}×${analysis.image_height}</dd></div>
           <div><dt>Fuente</dt><dd>${esc(analysis.source)}</dd></div>

@@ -116,6 +116,8 @@ class CaseSummary(BaseModel):
     low_confidence: bool
     assigned_to: str | None = None
     assigned_to_name: str | None = None
+    review_level: int = 1
+    review_level_label: str = "Nivel 1 · Analista"
     created_by: str
     created_by_name: str
     is_open: bool
@@ -229,9 +231,9 @@ class RiskChangeRequest(BaseModel):
 
 
 class AssignRequest(BaseModel):
-    """Asignacion de responsable; `email` vacio libera el caso."""
+    """Asignacion obligatoria del responsable del caso."""
 
-    email: Email | None = None
+    email: Email
 
 
 class SendReportRequest(BaseModel):

@@ -15,6 +15,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import json
 import os
 import re
 import socket
@@ -363,8 +364,8 @@ def test_casos_filtra_detalle_y_exporta(
     _go(page, base_url, "cases")
     expect(page.locator("[data-case]").first).to_be_visible()
 
-    with page.expect_response(lambda r: "/api/cases?" in r.url and "status=pending" in r.url):
-        page.select_option("[data-filter='status']", "pending")
+    with page.expect_response(lambda r: "/api/cases?" in r.url and "status=in_review" in r.url):
+        page.select_option("[data-filter='status']", "in_review")
     page.wait_for_function("() => !document.querySelector('#view .skeleton')")
     expect(page.locator("[data-case]").first).to_be_visible()
 
@@ -460,13 +461,15 @@ def test_detalle_acciones_nota_prioridad_estado_y_pdf(
     _open_case(page, case_id)
     expect(page.get_by_role("dialog", name="Detalle del caso")).to_contain_text("Alto")
 
-    # Transición a revisión
+    # Escalar a supervisión con nota
     detail = page.get_by_role("dialog", name="Detalle del caso")
-    detail.locator("[data-status='in_review']").click()
-    page.locator(".modal [data-confirm]").click()
+    detail.locator("[data-status='escalated']").click()
+    prompt = page.get_by_role("dialog", name="Escalar a supervisión")
+    prompt.locator("[data-input]").fill("La textura no es consistente; requiere supervisión.")
+    prompt.locator("[data-confirm]").click()
     expect(page.locator(".modal")).to_have_count(0)
     _open_case(page, case_id)
-    expect(page.get_by_role("dialog", name="Detalle del caso")).to_contain_text("En revisión")
+    expect(page.get_by_role("dialog", name="Detalle del caso")).to_contain_text("En supervisión")
 
     # PDF
     with page.expect_download() as download_info:
@@ -477,40 +480,45 @@ def test_detalle_acciones_nota_prioridad_estado_y_pdf(
     assert browser_errors == [], "\n".join(browser_errors)
 
 
-def test_envia_a_auditoria_y_reabre_caso(
+def test_escala_por_niveles_cierra_y_reabre(
     browser_errors: list[str], page: Any, base_url: str, sample_image: Path
 ) -> None:
     case_id = _create_case(page, base_url, sample_image)
     _go(page, base_url, "cases")
 
-    # Iniciar revisión
+    # Nivel 1: analista -> supervisión, con nota obligatoria.
     _open_case(page, case_id)
     detail = page.get_by_role("dialog", name="Detalle del caso")
-    detail.locator("[data-status='in_review']").click()
-    page.locator(".modal [data-confirm]").click()
+    expect(detail).to_contain_text("Nivel 1 · Analista")
+    detail.locator("[data-status='escalated']").click()
+    prompt = page.get_by_role("dialog", name="Escalar a supervisión")
+    prompt.locator("[data-input]").fill("La textura no es consistente; requiere supervisión.")
+    prompt.locator("[data-confirm]").click()
+    expect(page.locator(".toast--ok").filter(has_text="En supervisión")).to_be_visible()
     expect(page.locator(".modal")).to_have_count(0)
 
-    # Enviar a auditoría con motivo
+    # Nivel 2: supervisor -> auditoría, con nota obligatoria.
     _open_case(page, case_id)
     detail = page.get_by_role("dialog", name="Detalle del caso")
+    expect(detail).to_contain_text("Nivel 2 · Supervisor")
     detail.locator("[data-status='audit']").click()
-    prompt = page.get_by_role("dialog", name="Enviar a auditoría")
-    prompt.locator("[data-input]").fill(
-        "La textura no es consistente; requiere criterio del auditor."
-    )
+    prompt = page.get_by_role("dialog", name="Escalar a auditoría")
+    prompt.locator("[data-input]").fill("La evidencia exige criterio de auditoría.")
     prompt.locator("[data-confirm]").click()
     expect(page.locator(".toast--ok").filter(has_text="En auditoría")).to_be_visible()
     expect(page.locator(".modal")).to_have_count(0)
 
-    # Cerrar como fraude y reabrir (administrador)
+    # Nivel 3: auditoría cierra el caso.
     _open_case(page, case_id)
     detail = page.get_by_role("dialog", name="Detalle del caso")
+    expect(detail).to_contain_text("Nivel 3 · Auditor")
     detail.locator("[data-status='confirmed_fraud']").click()
-    prompt = page.get_by_role("dialog", name="Confirmar fraude")
+    prompt = page.get_by_role("dialog", name="Confirmar fraude y cerrar")
     prompt.locator("[data-input]").fill("Peritaje confirmó la alteración del documento.")
     prompt.locator("[data-confirm]").click()
     expect(page.locator(".modal")).to_have_count(0)
 
+    # Reapertura: solo administración.
     _open_case(page, case_id)
     detail = page.get_by_role("dialog", name="Detalle del caso")
     detail.locator("[data-reopen]").click()
@@ -540,10 +548,23 @@ def test_envio_sin_smtp_avisa(page: Any, base_url: str, sample_image: Path) -> N
     expect(page.locator(".modal")).to_have_count(0)
 
 
-def test_auditor_es_solo_lectura(
+def test_auditor_comenta_y_cierra(
     browser: Any, page: Any, base_url: str, sample_image: Path
 ) -> None:
     case_id = _create_case(page, base_url, sample_image)
+
+    # El administrador lleva el caso hasta auditoría por la API.
+    for status, reason in (
+        ("escalated", "La textura no es consistente; requiere supervisión."),
+        ("audit", "La evidencia exige criterio de auditoría."),
+    ):
+        moved = page.request.post(
+            f"{base_url}/api/cases/{case_id}/status",
+            data=json.dumps({"status": status, "reason": reason}),
+            headers={"Content-Type": "application/json"},
+        )
+        assert moved.ok, moved.text()
+
     email = f"auditor.{int(time.time())}@empresa.com"
     created = page.request.post(
         f"{base_url}/api/users",
@@ -564,12 +585,30 @@ def test_auditor_es_solo_lectura(
         auditor.goto(f"{base_url}/#/cases")
         expect(auditor.locator("#view h1")).to_have_text("Bandeja de revisión")
         _open_case(auditor, case_id)
-        expect(auditor.locator(".modal [data-report]")).to_be_visible()
-        expect(auditor.locator(".modal [data-status]")).to_have_count(0)
-        expect(auditor.locator(".modal [data-note-form]")).to_have_count(0)
-        expect(auditor.locator(".modal [data-risk]")).to_have_count(0)
-        expect(auditor.locator(".modal [data-assign]")).to_have_count(0)
-        expect(auditor.locator(".modal [data-email]")).to_have_count(0)
+        modal = auditor.locator(".modal")
+        expect(modal.locator("[data-report]")).to_be_visible()
+        expect(modal.locator("[data-status='confirmed_fraud']")).to_be_visible()
+        expect(modal.locator("[data-status='discarded']")).to_be_visible()
+        expect(modal.locator("[data-note-form]")).to_have_count(1)
+        expect(modal.locator("[data-risk]")).to_have_count(0)
+        expect(modal.locator("[data-assign]")).to_have_count(0)
+        expect(modal.locator("[data-email]")).to_have_count(0)
+
+        # El auditor puede registrar una observación antes de cerrar.
+        auditor.click("[data-tab='5']")
+        auditor.fill("[data-note-form] textarea", "Revisión del auditor: evidencia consistente.")
+        auditor.click("[data-note-form] button[type='submit']")
+        expect(
+            auditor.locator(".toast--ok").filter(has_text="Observación agregada")
+        ).to_be_visible()
+
+        # El auditor cierra como fraude confirmado.
+        modal.locator("[data-status='confirmed_fraud']").click()
+        prompt = auditor.get_by_role("dialog", name="Confirmar fraude y cerrar")
+        prompt.locator("[data-input]").fill("Peritaje confirmó la alteración del documento.")
+        prompt.locator("[data-confirm]").click()
+        expect(auditor.locator(".toast--ok").filter(has_text="Fraude confirmado")).to_be_visible()
+        expect(auditor.locator(".modal")).to_have_count(0)
     finally:
         context.close()
 

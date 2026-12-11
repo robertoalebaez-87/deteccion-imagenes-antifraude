@@ -72,6 +72,7 @@ class Container:
             settings=resolved,
             cases=cases,
             case_repository=cases_repository,
+            users=users,
             storage=storage,
             detection=detection,
             evaluator=evaluator,
