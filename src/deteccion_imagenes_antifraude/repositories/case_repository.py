@@ -6,12 +6,35 @@ import json
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
+from enum import StrEnum
 from typing import Any
 
 from ..db.database import Database
 from ..domain.clock import parse_iso, to_iso
-from ..domain.enums import CaseResult, CaseStatus, RiskLevel
+from ..domain.enums import AuditValidation, CaseResult, CaseStatus, RiskLevel
 from ..domain.models import Case, CaseNote
+
+# Columnas que el flujo de revision puede modificar. El repositorio las escribe
+# con SQL explicito y rechaza cualquier nombre fuera de esta lista.
+_WORKFLOW_COLUMNS = frozenset(
+    {
+        "status",
+        "updated_at",
+        "resolution",
+        "closed_at",
+        "closed_by",
+        "closed_by_role",
+        "decision",
+        "decision_by",
+        "decision_by_name",
+        "decision_at",
+        "audit_validation",
+        "audit_validated_by",
+        "audit_validated_by_name",
+        "audit_validated_at",
+        "audit_validation_note",
+    }
+)
 
 _SORT_CLAUSES = {
     "newest": "created_at DESC",
@@ -71,11 +94,15 @@ class CaseRepository:
                     source, low_confidence, recommendation, audit_line,
                     retention_days, created_by, created_by_name, assigned_to,
                     assigned_to_name, latency_ms, resolution, closed_at, closed_by,
-                    metadata_json, detections_json, explanation_json,
-                    original_path, heatmap_path
+                    closed_by_role, decision, decision_by, decision_by_name,
+                    decision_at, audit_validation, audit_validated_by,
+                    audit_validated_by_name, audit_validated_at,
+                    audit_validation_note, metadata_json, detections_json,
+                    explanation_json, original_path, heatmap_path
                 ) VALUES (
                     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?
                 )
                 """,
                 (
@@ -107,6 +134,16 @@ class CaseRepository:
                     case.resolution,
                     to_iso(case.closed_at),
                     case.closed_by,
+                    case.closed_by_role,
+                    case.decision.value if case.decision else None,
+                    case.decision_by,
+                    case.decision_by_name,
+                    to_iso(case.decision_at),
+                    case.audit_validation.value if case.audit_validation else None,
+                    case.audit_validated_by,
+                    case.audit_validated_by_name,
+                    to_iso(case.audit_validated_at),
+                    case.audit_validation_note,
                     _dump(case.metadata),
                     _dump(case.detections),
                     _dump(case.explanation),
@@ -143,32 +180,19 @@ class CaseRepository:
             ).fetchall()
         return [_case_from_row(row) for row in rows]
 
-    def update_status(
-        self,
-        case_id: str,
-        *,
-        status: CaseStatus,
-        updated_at: datetime,
-        resolution: str | None,
-        closed_at: datetime | None,
-        closed_by: str | None,
-    ) -> Case | None:
+    def update_workflow(self, case_id: str, **fields: Any) -> Case | None:
+        """Actualiza columnas del flujo de revision (lista blanca explicita)."""
+        unknown = set(fields) - _WORKFLOW_COLUMNS
+        if unknown:
+            raise ValueError(f"columnas de flujo no soportadas: {sorted(unknown)}")
+        if not fields:
+            return self.get(case_id)
+        payload = {name: _serialize(value) for name, value in fields.items()}
+        assignments = ", ".join(f"{name} = ?" for name in payload)
         with self._database.connect() as connection:
             connection.execute(
-                """
-                UPDATE cases
-                   SET status = ?, updated_at = ?, resolution = ?,
-                       closed_at = ?, closed_by = ?
-                 WHERE id = ?
-                """,
-                (
-                    status.value,
-                    to_iso(updated_at),
-                    resolution,
-                    to_iso(closed_at),
-                    closed_by,
-                    case_id,
-                ),
+                f"UPDATE cases SET {assignments} WHERE id = ?",
+                [*payload.values(), case_id],
             )
             connection.commit()
         return self.get(case_id)
@@ -268,12 +292,15 @@ class CaseRepository:
                     SUM(CASE WHEN risk_level = 'low' THEN 1 ELSE 0 END) AS low,
                     SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending,
                     SUM(CASE WHEN status = 'in_review' THEN 1 ELSE 0 END) AS in_review,
-                    SUM(CASE WHEN status = 'audit' THEN 1 ELSE 0 END) AS audit,
                     SUM(CASE WHEN status = 'escalated' THEN 1 ELSE 0 END) AS escalated,
-                    SUM(CASE WHEN status = 'confirmed_fraud' THEN 1 ELSE 0 END)
-                        AS confirmed_fraud,
-                    SUM(CASE WHEN status = 'discarded' THEN 1 ELSE 0 END) AS discarded,
-                    SUM(CASE WHEN status IN ('pending', 'in_review', 'audit', 'escalated')
+                    SUM(CASE WHEN status = 'closed' THEN 1 ELSE 0 END) AS closed,
+                    SUM(CASE WHEN status = 'definitive' THEN 1 ELSE 0 END) AS definitive,
+                    SUM(CASE WHEN status = 'returned' THEN 1 ELSE 0 END) AS returned,
+                    SUM(CASE WHEN audit_validation = 'pending' THEN 1 ELSE 0 END)
+                        AS pending_validation,
+                    SUM(CASE WHEN audit_validation = 'rejected' THEN 1 ELSE 0 END)
+                        AS rejected,
+                    SUM(CASE WHEN status IN ('pending', 'in_review', 'escalated', 'returned')
                         THEN 1 ELSE 0 END) AS open_cases,
                     AVG(score) AS mean_score,
                     AVG(latency_ms) AS avg_latency_ms,
@@ -376,6 +403,15 @@ def _dump(value: dict[str, Any] | None) -> str:
     return json.dumps(value or {}, ensure_ascii=False, sort_keys=True)
 
 
+def _serialize(value: Any) -> Any:
+    """Traduce valores del dominio a tipos aceptados por SQLite."""
+    if isinstance(value, datetime):
+        return to_iso(value)
+    if isinstance(value, StrEnum):
+        return value.value
+    return value
+
+
 def _loads(value: object) -> dict[str, Any]:
     if not value:
         return {}
@@ -416,6 +452,22 @@ def _case_from_row(row: sqlite3.Row) -> Case:
         resolution=str(row["resolution"]) if row["resolution"] else None,
         closed_at=parse_iso(row["closed_at"]),
         closed_by=str(row["closed_by"]) if row["closed_by"] else None,
+        closed_by_role=str(row["closed_by_role"]) if row["closed_by_role"] else None,
+        decision=CaseResult(str(row["decision"])) if row["decision"] else None,
+        decision_by=str(row["decision_by"]) if row["decision_by"] else None,
+        decision_by_name=(str(row["decision_by_name"]) if row["decision_by_name"] else None),
+        decision_at=parse_iso(row["decision_at"]),
+        audit_validation=(
+            AuditValidation(str(row["audit_validation"])) if row["audit_validation"] else None
+        ),
+        audit_validated_by=(str(row["audit_validated_by"]) if row["audit_validated_by"] else None),
+        audit_validated_by_name=(
+            str(row["audit_validated_by_name"]) if row["audit_validated_by_name"] else None
+        ),
+        audit_validated_at=parse_iso(row["audit_validated_at"]),
+        audit_validation_note=(
+            str(row["audit_validation_note"]) if row["audit_validation_note"] else None
+        ),
         metadata=_loads(row["metadata_json"]),
         detections=_loads(row["detections_json"]),
         explanation=_loads(row["explanation_json"]),

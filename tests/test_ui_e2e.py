@@ -25,6 +25,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import pytest
 import uvicorn
@@ -385,6 +386,63 @@ def test_casos_filtra_detalle_y_exporta(
     assert case_id
 
 
+def test_casos_filtra_por_responsable(
+    browser_errors: list[str], page: Any, base_url: str, sample_image: Path
+) -> None:
+    case_id = _create_case(page, base_url, sample_image)
+
+    # Analista activo sin casos: alimenta el estado vacío del filtro.
+    email = f"sin.casos.{int(time.time())}@empresa.com"
+    created = page.request.post(
+        f"{base_url}/api/users",
+        data={
+            "email": email,
+            "full_name": "Analista Sin Casos",
+            "role": "analyst",
+            "password": "Analista2026!",
+        },
+    )
+    assert created.ok, created.text()
+
+    _go(page, base_url, "cases")
+    responsible = page.locator("[data-filter='assigned_to']")
+    expect(responsible).to_be_visible()
+    expect(responsible.locator("option").first).to_have_text("Todos los responsables")
+
+    # Filtra por el responsable del caso creado.
+    with page.expect_response(
+        lambda response: (
+            "/api/cases?" in response.url
+            and f"assigned_to={quote(ADMIN_EMAIL, safe='')}" in response.url
+        )
+    ):
+        responsible.select_option(ADMIN_EMAIL)
+    page.wait_for_function("() => !document.querySelector('#view .skeleton')")
+    expect(page.locator(f"[data-case='{case_id}']")).to_be_visible()
+
+    # Un responsable sin casos muestra el mensaje informativo.
+    with page.expect_response(
+        lambda response: (
+            "/api/cases?" in response.url and f"assigned_to={quote(email, safe='')}" in response.url
+        )
+    ):
+        responsible.select_option(email)
+    page.wait_for_function("() => !document.querySelector('#view .skeleton')")
+    expect(page.locator("#view")).to_contain_text(
+        "No hay casos asignados al responsable seleccionado"
+    )
+
+    # "Todos los responsables" elimina el filtro.
+    with page.expect_response(
+        lambda response: "/api/cases?" in response.url and "assigned_to=" not in response.url
+    ):
+        responsible.select_option("")
+    page.wait_for_function("() => !document.querySelector('#view .skeleton')")
+    expect(page.locator(f"[data-case='{case_id}']")).to_be_visible()
+
+    assert browser_errors == [], "\n".join(browser_errors)
+
+
 def test_equipo_crea_usuario(browser_errors: list[str], page: Any, base_url: str) -> None:
     _go(page, base_url, "team")
     page.click("[data-action='new']")
@@ -461,15 +519,17 @@ def test_detalle_acciones_nota_prioridad_estado_y_pdf(
     _open_case(page, case_id)
     expect(page.get_by_role("dialog", name="Detalle del caso")).to_contain_text("Alto")
 
-    # Escalar a supervisión con nota
+    # Escalar a supervisor con nota obligatoria
     detail = page.get_by_role("dialog", name="Detalle del caso")
     detail.locator("[data-status='escalated']").click()
-    prompt = page.get_by_role("dialog", name="Escalar a supervisión")
-    prompt.locator("[data-input]").fill("La textura no es consistente; requiere supervisión.")
-    prompt.locator("[data-confirm]").click()
+    prompt = page.get_by_role("dialog", name="Escalar a supervisor")
+    prompt.locator("[name='reason']").fill("La textura no es consistente; requiere supervisión.")
+    prompt.locator("[data-save]").click()
     expect(page.locator(".modal")).to_have_count(0)
     _open_case(page, case_id)
-    expect(page.get_by_role("dialog", name="Detalle del caso")).to_contain_text("En supervisión")
+    expect(page.get_by_role("dialog", name="Detalle del caso")).to_contain_text(
+        "Escalado a supervisor"
+    )
 
     # PDF
     with page.expect_download() as download_info:
@@ -480,55 +540,58 @@ def test_detalle_acciones_nota_prioridad_estado_y_pdf(
     assert browser_errors == [], "\n".join(browser_errors)
 
 
-def test_escala_por_niveles_cierra_y_reabre(
+def test_flujo_clasifica_valida_y_reabre(
     browser_errors: list[str], page: Any, base_url: str, sample_image: Path
 ) -> None:
     case_id = _create_case(page, base_url, sample_image)
     _go(page, base_url, "cases")
 
-    # Nivel 1: analista -> supervisión, con nota obligatoria.
+    # Nivel 1 -> 2: escalar a supervisor con nota obligatoria.
     _open_case(page, case_id)
     detail = page.get_by_role("dialog", name="Detalle del caso")
     expect(detail).to_contain_text("Nivel 1 · Analista")
     detail.locator("[data-status='escalated']").click()
-    prompt = page.get_by_role("dialog", name="Escalar a supervisión")
-    prompt.locator("[data-input]").fill("La textura no es consistente; requiere supervisión.")
-    prompt.locator("[data-confirm]").click()
-    expect(page.locator(".toast--ok").filter(has_text="En supervisión")).to_be_visible()
+    prompt = page.get_by_role("dialog", name="Escalar a supervisor")
+    prompt.locator("[name='reason']").fill("La textura no es consistente; requiere supervisión.")
+    prompt.locator("[data-save]").click()
+    expect(page.locator(".toast--ok").filter(has_text="escalado")).to_be_visible()
     expect(page.locator(".modal")).to_have_count(0)
 
-    # Nivel 2: supervisor -> auditoría, con nota obligatoria.
+    # Nivel 2: clasificar (Real/Fake) y cerrar.
     _open_case(page, case_id)
     detail = page.get_by_role("dialog", name="Detalle del caso")
     expect(detail).to_contain_text("Nivel 2 · Supervisor")
-    detail.locator("[data-status='audit']").click()
-    prompt = page.get_by_role("dialog", name="Escalar a auditoría")
-    prompt.locator("[data-input]").fill("La evidencia exige criterio de auditoría.")
-    prompt.locator("[data-confirm]").click()
-    expect(page.locator(".toast--ok").filter(has_text="En auditoría")).to_be_visible()
+    detail.locator("[data-status='closed']").click()
+    prompt = page.get_by_role("dialog", name="Clasificar y cerrar")
+    prompt.locator("[name='decision']").select_option("fake")
+    prompt.locator("[name='reason']").fill("La manipulación es evidente en el borde del documento.")
+    prompt.locator("[data-save]").click()
+    expect(page.locator(".toast--ok").filter(has_text="clasificado")).to_be_visible()
     expect(page.locator(".modal")).to_have_count(0)
 
-    # Nivel 3: auditoría cierra el caso.
+    # Nivel 3: el auditor confirma el cierre.
     _open_case(page, case_id)
     detail = page.get_by_role("dialog", name="Detalle del caso")
-    expect(detail).to_contain_text("Nivel 3 · Auditor")
-    detail.locator("[data-status='confirmed_fraud']").click()
-    prompt = page.get_by_role("dialog", name="Confirmar fraude y cerrar")
-    prompt.locator("[data-input]").fill("Peritaje confirmó la alteración del documento.")
+    expect(detail).to_contain_text("Validación final · Auditor")
+    detail.locator("[data-validate='confirm']").click()
+    prompt = page.get_by_role("dialog", name="Confirmar decisión")
+    prompt.locator("[data-input]").fill("La decisión coincide con la evidencia revisada.")
     prompt.locator("[data-confirm]").click()
+    expect(page.locator(".toast--ok").filter(has_text="Cierre definitivo")).to_be_visible()
     expect(page.locator(".modal")).to_have_count(0)
 
     # Reapertura: solo administración.
     _open_case(page, case_id)
     detail = page.get_by_role("dialog", name="Detalle del caso")
-    detail.locator("[data-reopen]").click()
+    expect(detail).to_contain_text("Cierre definitivo")
+    detail.locator("[data-status='in_review']").click()
     prompt = page.get_by_role("dialog", name="Reabrir caso")
     prompt.locator("[data-input]").fill("El cliente aportó nueva evidencia del original.")
     prompt.locator("[data-confirm]").click()
     expect(page.locator(".toast--ok").filter(has_text="reabierto")).to_be_visible()
 
     _open_case(page, case_id)
-    expect(page.get_by_role("dialog", name="Detalle del caso")).to_contain_text("En revisión")
+    expect(page.get_by_role("dialog", name="Detalle del caso")).to_contain_text("En análisis")
     _close_modal(page)
 
     assert browser_errors == [], "\n".join(browser_errors)
@@ -548,22 +611,24 @@ def test_envio_sin_smtp_avisa(page: Any, base_url: str, sample_image: Path) -> N
     expect(page.locator(".modal")).to_have_count(0)
 
 
-def test_auditor_comenta_y_cierra(
+def test_auditor_comenta_y_valida(
     browser: Any, page: Any, base_url: str, sample_image: Path
 ) -> None:
     case_id = _create_case(page, base_url, sample_image)
 
-    # El administrador lleva el caso hasta auditoría por la API.
-    for status, reason in (
-        ("escalated", "La textura no es consistente; requiere supervisión."),
-        ("audit", "La evidencia exige criterio de auditoría."),
-    ):
-        moved = page.request.post(
-            f"{base_url}/api/cases/{case_id}/status",
-            data=json.dumps({"status": status, "reason": reason}),
-            headers={"Content-Type": "application/json"},
-        )
-        assert moved.ok, moved.text()
+    # El administrador clasifica y cierra el caso por la API.
+    closed = page.request.post(
+        f"{base_url}/api/cases/{case_id}/status",
+        data=json.dumps(
+            {
+                "status": "closed",
+                "reason": "La manipulación es evidente en el documento.",
+                "decision": "fake",
+            }
+        ),
+        headers={"Content-Type": "application/json"},
+    )
+    assert closed.ok, closed.text()
 
     email = f"auditor.{int(time.time())}@empresa.com"
     created = page.request.post(
@@ -587,14 +652,14 @@ def test_auditor_comenta_y_cierra(
         _open_case(auditor, case_id)
         modal = auditor.locator(".modal")
         expect(modal.locator("[data-report]")).to_be_visible()
-        expect(modal.locator("[data-status='confirmed_fraud']")).to_be_visible()
-        expect(modal.locator("[data-status='discarded']")).to_be_visible()
+        expect(modal.locator("[data-validate='confirm']")).to_be_visible()
+        expect(modal.locator("[data-validate='reject']")).to_be_visible()
         expect(modal.locator("[data-note-form]")).to_have_count(1)
         expect(modal.locator("[data-risk]")).to_have_count(0)
         expect(modal.locator("[data-assign]")).to_have_count(0)
         expect(modal.locator("[data-email]")).to_have_count(0)
 
-        # El auditor puede registrar una observación antes de cerrar.
+        # El auditor puede registrar una observación antes de validar.
         auditor.click("[data-tab='5']")
         auditor.fill("[data-note-form] textarea", "Revisión del auditor: evidencia consistente.")
         auditor.click("[data-note-form] button[type='submit']")
@@ -602,12 +667,12 @@ def test_auditor_comenta_y_cierra(
             auditor.locator(".toast--ok").filter(has_text="Observación agregada")
         ).to_be_visible()
 
-        # El auditor cierra como fraude confirmado.
-        modal.locator("[data-status='confirmed_fraud']").click()
-        prompt = auditor.get_by_role("dialog", name="Confirmar fraude y cerrar")
-        prompt.locator("[data-input]").fill("Peritaje confirmó la alteración del documento.")
+        # El auditor confirma la decisión: cierre definitivo.
+        modal.locator("[data-validate='confirm']").click()
+        prompt = auditor.get_by_role("dialog", name="Confirmar decisión")
+        prompt.locator("[data-input]").fill("La decisión coincide con la evidencia revisada.")
         prompt.locator("[data-confirm]").click()
-        expect(auditor.locator(".toast--ok").filter(has_text="Fraude confirmado")).to_be_visible()
+        expect(auditor.locator(".toast--ok").filter(has_text="Cierre definitivo")).to_be_visible()
         expect(auditor.locator(".modal")).to_have_count(0)
     finally:
         context.close()

@@ -9,7 +9,7 @@ from ..domain.clock import to_iso, utc_now
 from ..repositories.case_repository import CaseQuery, CaseRepository
 
 _RISK_LEVELS = ("critical", "high", "medium", "low")
-_STATUSES = ("pending", "in_review", "audit", "escalated", "confirmed_fraud", "discarded")
+_STATUSES = ("pending", "in_review", "escalated", "closed", "definitive", "returned")
 
 
 class DashboardService:
@@ -41,7 +41,7 @@ class DashboardService:
         fake = int(totals.get("fake") or 0)
         real = int(totals.get("real") or 0)
         critical = int(totals.get("critical") or 0)
-        resolved = int(totals.get("confirmed_fraud") or 0) + int(totals.get("discarded") or 0)
+        resolved = int(totals.get("definitive") or 0)
 
         daily = _fill_days(aggregates["by_day"], start, end, today)
         monthly = _monthly_series(aggregates["by_month"])
@@ -62,8 +62,9 @@ class DashboardService:
                 "external": int(totals.get("external") or 0),
                 "open_cases": int(totals.get("open_cases") or 0),
                 "resolved": resolved,
-                "confirmed_fraud": int(totals.get("confirmed_fraud") or 0),
-                "discarded": int(totals.get("discarded") or 0),
+                "definitive": int(totals.get("definitive") or 0),
+                "pending_validation": int(totals.get("pending_validation") or 0),
+                "returned": int(totals.get("returned") or 0),
                 "avg_score": _round(totals.get("mean_score")),
                 "avg_latency_ms": _round(totals.get("avg_latency_ms")),
                 "avg_close_seconds": _round(totals.get("avg_close_seconds")),

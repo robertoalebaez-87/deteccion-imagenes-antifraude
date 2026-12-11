@@ -5,7 +5,7 @@ import {
   badgeResult,
   badgeRisk,
   badgeStatus,
-  confirmDialog,
+  badgeValidation,
   emptyState,
   esc,
   fmtBytes,
@@ -28,19 +28,17 @@ import {
 
 const TRANSITIONS = {
   pending: [],
-  in_review: ["escalated"],
-  escalated: ["audit"],
-  audit: ["confirmed_fraud", "discarded"],
-  confirmed_fraud: ["in_review"],
-  discarded: ["in_review"],
+  in_review: ["escalated", "closed"],
+  escalated: ["closed"],
+  returned: ["escalated", "closed"],
+  closed: [],
+  definitive: ["in_review"],
 };
 
 const ACTION_LABELS = {
-  in_review: "Iniciar revisión",
-  escalated: "Escalar a supervisión",
-  audit: "Escalar a auditoría",
-  confirmed_fraud: "Confirmar fraude y cerrar",
-  discarded: "Descartar y cerrar",
+  in_review: "Reabrir caso",
+  escalated: "Escalar a supervisor",
+  closed: "Clasificar y cerrar",
 };
 
 const filters = {
@@ -48,12 +46,86 @@ const filters = {
   status: "",
   risk: "",
   result: "",
+  assigned_to: "",
   date_from: "",
   date_to: "",
   sort: "newest",
   page: 1,
   page_size: 25,
 };
+
+function hasActiveFilters() {
+  return Boolean(
+    filters.q ||
+      filters.status ||
+      filters.risk ||
+      filters.result ||
+      filters.assigned_to ||
+      filters.date_from ||
+      filters.date_to,
+  );
+}
+
+async function loadResponsibles() {
+  try {
+    return await api.cases.responsibles();
+  } catch {
+    // El filtro es una ayuda: si falla, la bandeja sigue operando.
+    return [];
+  }
+}
+
+function responsibleFilter(users) {
+  if (!users.length) return "";
+  const options = users
+    .map(
+      (user) =>
+        `<option value="${esc(user.email)}" ${
+          filters.assigned_to === user.email ? "selected" : ""
+        }>${esc(user.full_name)} · ${esc(user.role_label)}</option>`,
+    )
+    .join("");
+  return `
+    ${
+      users.length > 8
+        ? '<input class="input" type="search" data-responsible-search placeholder="Buscar responsable…" aria-label="Buscar responsable" style="max-width:190px" />'
+        : ""
+    }
+    <select class="select" data-filter="assigned_to" aria-label="Responsable">
+      <option value="">Todos los responsables</option>
+      ${options}
+    </select>
+  `;
+}
+
+function wireResponsibleSearch(wrapper, users) {
+  const search = wrapper.querySelector("[data-responsible-search]");
+  const select = wrapper.querySelector("[data-filter='assigned_to']");
+  if (!search || !select || !users.length) return;
+  const option = (user) =>
+    `<option value="${esc(user.email)}">${esc(user.full_name)} · ${esc(
+      user.role_label,
+    )}</option>`;
+  search.addEventListener("input", () => {
+    const needle = search.value.trim().toLowerCase();
+    const matches = users.filter(
+      (user) =>
+        !needle ||
+        user.full_name.toLowerCase().includes(needle) ||
+        user.email.toLowerCase().includes(needle),
+    );
+    const current = filters.assigned_to;
+    const selected = users.find((user) => user.email === current);
+    // La selección aplicada nunca se pierde al escribir en el buscador.
+    if (selected && !matches.some((user) => user.email === current)) {
+      matches.unshift(selected);
+    }
+    select.innerHTML = `<option value="">Todos los responsables</option>${matches
+      .map(option)
+      .join("")}`;
+    select.value = current;
+  });
+}
 
 let lastTotal = 0;
 
@@ -68,6 +140,7 @@ function consumeSearch() {
 
 export async function renderCases(host, ctx) {
   consumeSearch();
+  const responsibles = await loadResponsibles();
   host.innerHTML = pageHeader({
     eyebrow: "Gestión de casos",
     title: "Bandeja de revisión",
@@ -98,11 +171,11 @@ export async function renderCases(host, ctx) {
         <option value="">Todos los estados</option>
         ${Object.entries({
           pending: "Pendiente de asignación",
-          in_review: "En revisión · analista",
-          escalated: "En supervisión",
-          audit: "En auditoría",
-          confirmed_fraud: "Fraude confirmado",
-          discarded: "Descartado",
+          in_review: "En análisis · analista",
+          escalated: "Escalado a supervisor",
+          closed: "Cerrado · pendiente de auditoría",
+          definitive: "Cierre definitivo",
+          returned: "Devuelto para revisión",
         })
           .map(
             ([value, label]) =>
@@ -128,6 +201,7 @@ export async function renderCases(host, ctx) {
         <option value="fake" ${filters.result === "fake" ? "selected" : ""}>Fake</option>
         <option value="real" ${filters.result === "real" ? "selected" : ""}>Real</option>
       </select>
+      ${responsibleFilter(responsibles)}
       <input class="input" type="date" data-filter="date_from" value="${esc(
         filters.date_from,
       )}" aria-label="Desde" />
@@ -164,6 +238,7 @@ export async function renderCases(host, ctx) {
         status: filters.status,
         risk: filters.risk,
         result: filters.result,
+        assigned_to: filters.assigned_to,
         date_from: filters.date_from,
         date_to: filters.date_to,
         q: filters.q,
@@ -196,6 +271,7 @@ export async function renderCases(host, ctx) {
       });
     }
   });
+  wireResponsibleSearch(wrapper, responsibles);
 
   const tableHost = wrapper.querySelector("[data-table]");
   const pagination = wrapper.querySelector("[data-pagination]");
@@ -207,16 +283,18 @@ export async function renderCases(host, ctx) {
       const data = await api.cases.list(filters);
       lastTotal = data.total;
       if (!data.items.length) {
+        const canAnalyze =
+          hasPermission(ctx.state.user, PERMISSIONS.analysisRun) && !hasActiveFilters();
         tableHost.innerHTML = emptyState({
           title: "No hay casos con estos filtros",
-          message:
-            lastTotal === 0 && !filters.q
+          message: filters.assigned_to
+            ? "No hay casos asignados al responsable seleccionado con los filtros actuales."
+            : lastTotal === 0 && !filters.q
               ? "Analiza una imagen para crear el primer caso auditable."
               : "Ajusta los filtros o limpia la búsqueda para ver más resultados.",
-          action:
-            hasPermission(ctx.state.user, PERMISSIONS.analysisRun) && lastTotal === 0
-              ? '<button class="btn btn--primary" data-empty-action>Analizar imagen</button>'
-              : '<button class="btn" data-empty-clear>Limpiar filtros</button>',
+          action: canAnalyze
+            ? '<button class="btn btn--primary" data-empty-action>Analizar imagen</button>'
+            : '<button class="btn" data-empty-clear>Limpiar filtros</button>',
         });
         tableHost.querySelector("[data-empty-action]")?.addEventListener("click", () => {
           ctx.navigate("#/analyze");
@@ -227,6 +305,7 @@ export async function renderCases(host, ctx) {
             status: "",
             risk: "",
             result: "",
+            assigned_to: "",
             date_from: "",
             date_to: "",
             page: 1,
@@ -344,10 +423,19 @@ export async function openCaseDetail(caseId, ctx, onChanged) {
       <div>
         <p class="eyebrow">Caso</p>
         <p class="case-hero__id">${esc(data.id)}</p>
+        <p class="muted" style="font-size:12px;margin-top:2px">${esc(
+          data.status_detail_label,
+        )}</p>
         <div class="case-hero__meta">
           <span>${badgeResult(data.result)}</span>
           <span>${badgeRisk(data.risk_level)}</span>
           <span>${badgeStatus(data.status)}</span>
+          ${
+            data.decision
+              ? `<span><b>Clasificación</b> ${badgeResult(data.decision)}</span>`
+              : ""
+          }
+          ${data.audit_validation ? `<span>${badgeValidation(data.audit_validation)}</span>` : ""}
           <span><b>Score</b> ${Number(data.score).toFixed(4)}</span>
           <span><b>Umbral</b> ${Number(data.threshold).toFixed(2)}</span>
         </div>
@@ -463,9 +551,28 @@ function renderSummary(data) {
             <div><dt>Resultado (tau)</dt><dd><b>${esc(data.result_label)}</b></dd></div>
             <div><dt>Prioridad</dt><dd>${badgeRisk(data.risk_level)}</dd></div>
             <div><dt>Estado</dt><dd>${badgeStatus(data.status)}</dd></div>
+            <div><dt>Detalle del estado</dt><dd>${esc(data.status_detail_label)}</dd></div>
             <div><dt>Nivel de revisión</dt><dd>${esc(
               data.review_level_label || "Nivel 1 · Analista",
             )}</dd></div>
+            <div><dt>Clasificación humana</dt><dd>${
+              data.decision ? badgeResult(data.decision) : "Pendiente"
+            }</dd></div>
+            <div><dt>Decidido por</dt><dd>${esc(data.decision_by_name || "—")}</dd></div>
+            <div><dt>Fecha de decisión</dt><dd>${esc(
+              fmtDateTime(data.decision_at),
+            )}</dd></div>
+            <div><dt>Validación del auditor</dt><dd>${
+              data.audit_validation ? badgeValidation(data.audit_validation) : "No aplica"
+            }</dd></div>
+            <div><dt>Validado por</dt><dd>${esc(data.audit_validated_by_name || "—")}</dd></div>
+            ${
+              data.audit_validation_note
+                ? `<div><dt>Nota de validación</dt><dd>${esc(
+                    data.audit_validation_note,
+                  )}</dd></div>`
+                : ""
+            }
             <div><dt>Baja confianza</dt><dd>${data.low_confidence ? "Sí" : "No"}</dd></div>
             <div><dt>Modelo</dt><dd>${esc(data.model_version)}</dd></div>
             <div><dt>Fuente</dt><dd>${esc(data.source)}</dd></div>
@@ -477,7 +584,9 @@ function renderSummary(data) {
             <div><dt>Creado</dt><dd>${esc(fmtDateTime(data.created_at))}</dd></div>
             ${
               data.closed_at
-                ? `<div><dt>Cerrado</dt><dd>${esc(fmtDateTime(data.closed_at))}</dd></div>`
+                ? `<div><dt>Cerrado</dt><dd>${esc(fmtDateTime(data.closed_at))}${
+                    data.closed_by ? ` · ${esc(data.closed_by)}` : ""
+                  }</dd></div>`
                 : ""
             }
             ${
@@ -713,25 +822,38 @@ function wireActions(body, data, ctx, modal, onChanged) {
   const role = ctx.state.user?.role;
   const isAdmin = role === "admin";
   const transitions = TRANSITIONS[data.status] || [];
-  const isClosed = ["confirmed_fraud", "discarded"].includes(data.status);
+  const isDefinitive = data.status === "definitive";
+  const isClosed = ["closed", "definitive"].includes(data.status);
+  const isAssignee = data.assigned_to === ctx.state.user?.email;
 
-  // Cada nivel solo ejecuta su propia escalación: analista -> supervisor,
-  // supervisor -> auditoría y auditor -> cierre. Administración puede todo.
+  // Cada nivel solo ejecuta lo que le corresponde; administración puede todo.
   const canTransitionTo = (status) => {
+    if (role === "analyst" && !isAssignee) return false;
     if (status === "escalated") return isAdmin || role === "analyst";
-    if (status === "audit") return isAdmin || role === "supervisor";
-    if (status === "confirmed_fraud" || status === "discarded") {
-      return isAdmin || role === "auditor";
+    if (status === "closed") {
+      if (isAdmin) return true;
+      if (role === "analyst") return ["in_review", "returned"].includes(data.status);
+      if (role === "supervisor") return data.status === "escalated";
+      return false;
     }
+    if (status === "in_review") return can(PERMISSIONS.casesReopen);
     return false;
   };
 
   const buttons = [];
 
   if (isClosed) {
-    if (can(PERMISSIONS.casesReopen)) {
+    if (data.status === "closed" && can(PERMISSIONS.casesAudit)) {
       buttons.push(
-        '<button class="btn btn--ghost" data-status="in_review" data-reopen>Reabrir caso</button>',
+        '<button class="btn btn--primary" data-validate="confirm">Confirmar decisión</button>',
+      );
+      buttons.push(
+        '<button class="btn btn--warn" data-validate="reject">No confirmar · devolver</button>',
+      );
+    }
+    if (isDefinitive && can(PERMISSIONS.casesReopen)) {
+      buttons.push(
+        '<button class="btn btn--ghost" data-status="in_review">Reabrir caso</button>',
       );
     }
   } else if (can(PERMISSIONS.casesTransition)) {
@@ -739,13 +861,7 @@ function wireActions(body, data, ctx, modal, onChanged) {
       if (!canTransitionTo(status)) return;
       const label = ACTION_LABELS[status] || statusLabel(status);
       const tone =
-        status === "confirmed_fraud"
-          ? "danger"
-          : status === "discarded"
-            ? "warn"
-            : status === "audit"
-              ? "ghost"
-              : "primary";
+        status === "closed" ? "primary" : status === "escalated" ? "warn" : "ghost";
       buttons.push(
         `<button class="btn btn--${tone}" data-status="${status}">${label}</button>`,
       );
@@ -762,8 +878,8 @@ function wireActions(body, data, ctx, modal, onChanged) {
     buttons.push('<button class="btn btn--ghost" data-risk>Cambiar prioridad</button>');
   }
   const canAssign =
-    isAdmin || role === "supervisor" || (role === "analyst" && data.status === "pending");
-  if (can(PERMISSIONS.casesAssign) && canAssign && !isClosed) {
+    !isClosed && (isAdmin || role === "supervisor" || role === "support");
+  if (can(PERMISSIONS.casesAssign) && canAssign) {
     buttons.push('<button class="btn btn--ghost" data-assign>Asignar responsable</button>');
   }
 
@@ -771,6 +887,11 @@ function wireActions(body, data, ctx, modal, onChanged) {
 
   host.querySelectorAll("[data-status]").forEach((button) => {
     button.addEventListener("click", () => changeStatus(button, data, ctx, modal, onChanged));
+  });
+  host.querySelectorAll("[data-validate]").forEach((button) => {
+    button.addEventListener("click", () =>
+      validateCase(button.dataset.validate, button, data, ctx, modal, onChanged),
+    );
   });
   host.querySelector("[data-report]")?.addEventListener("click", async (event) => {
     const button = event.currentTarget;
@@ -792,32 +913,14 @@ function wireActions(body, data, ctx, modal, onChanged) {
 
 async function changeStatus(button, data, ctx, modal, onChanged) {
   const status = button.dataset.status;
-  const isClosedSource = ["confirmed_fraud", "discarded"].includes(data.status);
-  const isReopen = isClosedSource && status === "in_review";
-  const isDecision = ["confirmed_fraud", "discarded"].includes(status);
-  const needsReason = isDecision || status === "escalated" || status === "audit" || isReopen;
-  const label = isReopen ? "Reabrir caso" : ACTION_LABELS[status] || statusLabel(status);
-
-  if (needsReason) {
-    const description = isReopen
-      ? "El caso cerrado vuelve a revisión. Registra el motivo de la reapertura."
-      : status === "escalated"
-        ? "Describe la duda para que supervisión la revise. La nota quedará visible en el caso."
-        : status === "audit"
-          ? "Describe la duda para que auditoría la revise. La nota quedará visible en el caso."
-          : status === "confirmed_fraud"
-            ? "Esta acción cierra el caso como fraude. Registra el sustento de la decisión."
-            : "Esta acción cierra el caso como descartado. Explica por qué no constituye fraude.";
+  if (status === "in_review") {
     const reason = await promptDialog({
-      title: label,
-      description,
-      label: isDecision ? "Motivo del cierre" : "Motivo de la escalación",
-      placeholder:
-        status === "escalated" || status === "audit"
-          ? "Ej.: el patrón de luz y la textura no son consistentes con una foto real…"
-          : "Ej.: peritaje confirmó alteración en el número de documento…",
-      confirmLabel: label,
-      tone: status === "confirmed_fraud" ? "danger" : "warn",
+      title: "Reabrir caso",
+      description: "El caso vuelve a revisión humana. Registra el motivo de la reapertura.",
+      label: "Motivo de la reapertura",
+      placeholder: "Ej.: nueva evidencia aportada por el cliente…",
+      confirmLabel: "Reabrir caso",
+      tone: "warn",
       minLength: 8,
     });
     if (reason === null) return;
@@ -825,31 +928,131 @@ async function changeStatus(button, data, ctx, modal, onChanged) {
     return;
   }
 
-  const ok = await confirmDialog({
-    title: label,
-    message: `El caso ${data.id} pasará a "${statusLabel(status)}".`,
-    confirmLabel: label,
+  const closing = status === "closed";
+  const body = document.createElement("form");
+  body.innerHTML = `
+    <p class="muted" style="font-size:12.5px;margin-bottom:14px">
+      ${
+        closing
+          ? "Registra la clasificación final (Real o Fake) y las observaciones que sustentan el cierre. El caso quedará pendiente de validación del auditor."
+          : "Explica el motivo del escalamiento, las dudas encontradas y por qué solicitas revisión del supervisor."
+      }
+    </p>
+    <label class="field">
+      <span class="field__label">Clasificación de la imagen${
+        closing ? " (obligatoria)" : " (opcional)"
+      }</span>
+      <select class="select" name="decision" ${closing ? "required" : ""}>
+        ${
+          closing
+            ? '<option value="">Selecciona Real o Fake…</option>'
+            : '<option value="">Sin clasificación preliminar</option>'
+        }
+        <option value="real">Real</option>
+        <option value="fake">Fake</option>
+      </select>
+    </label>
+    <label class="field" style="margin-top:12px">
+      <span class="field__label">${
+        closing ? "Observaciones (obligatorias)" : "Nota de escalamiento (obligatoria)"
+      }</span>
+      <textarea class="textarea" name="reason" maxlength="2000" required
+        placeholder="${
+          closing
+            ? "Ej.: el borde del documento y la textura de la piel no son consistentes…"
+            : "Ej.: la textura no es consistente; dudo entre Real y Fake porque…"
+        }"></textarea>
+    </label>
+    <p class="form-error" data-error hidden></p>
+  `;
+  const dialog = openModal({
+    title: closing ? "Clasificar y cerrar" : "Escalar a supervisor",
+    subtitle: `Caso ${data.id}`,
+    body,
+    footer: `
+      <button class="btn" data-cancel type="button">Cancelar</button>
+      <button class="btn btn--${closing ? "primary" : "warn"}" data-save type="button">${
+        closing ? "Cerrar caso" : "Escalar caso"
+      }</button>
+    `,
   });
-  if (!ok) return;
-  await executeStatus(button, data, status, "", ctx, modal, onChanged);
+  const errorBox = body.querySelector("[data-error]");
+  dialog.element.querySelector("[data-cancel]").addEventListener("click", dialog.close);
+  dialog.element.querySelector("[data-save]").addEventListener("click", async () => {
+    const decision = body.querySelector("[name='decision']").value;
+    const reason = body.querySelector("[name='reason']").value.trim();
+    if (closing && !decision) {
+      errorBox.textContent = "Selecciona la clasificación: Real o Fake.";
+      errorBox.hidden = false;
+      return;
+    }
+    if (reason.length < 8) {
+      errorBox.textContent = "Escribe al menos 8 caracteres justificando la acción.";
+      errorBox.hidden = false;
+      return;
+    }
+    const saveButton = dialog.element.querySelector("[data-save]");
+    setBusy(saveButton, true);
+    try {
+      await api.cases.status(data.id, status, reason, decision || undefined);
+      toast(
+        closing ? "Caso clasificado y cerrado." : "Caso escalado a supervisor.",
+        "ok",
+      );
+      dialog.close();
+      modal.close();
+      onChanged?.();
+    } catch (error) {
+      errorBox.textContent = error.message;
+      errorBox.hidden = false;
+      setBusy(saveButton, false);
+    }
+  });
 }
 
 async function executeStatus(button, data, status, reason, ctx, modal, onChanged) {
   setBusy(button, true);
   try {
     await api.cases.status(data.id, status, reason);
-    const reopened =
-      ["confirmed_fraud", "discarded"].includes(data.status) && status === "in_review";
-    toast(
-      reopened ? "Caso reabierto y en revisión." : `Caso actualizado: ${statusLabel(status)}.`,
-      "ok",
-    );
+    toast("Caso reabierto y en revisión.", "ok");
     modal.close();
     await ctx.refreshUser?.();
     onChanged?.();
   } catch (error) {
     toast(error.message, "error");
   } finally {
+    setBusy(button, false);
+  }
+}
+
+async function validateCase(mode, button, data, ctx, modal, onChanged) {
+  const confirmed = mode === "confirm";
+  const reason = await promptDialog({
+    title: confirmed ? "Confirmar decisión" : "No confirmar · devolver",
+    description: confirmed
+      ? "El caso queda con cierre definitivo. La nota es opcional."
+      : "El caso vuelve a revisión. Registra el motivo del rechazo (obligatorio).",
+    label: confirmed ? "Nota de validación (opcional)" : "Motivo del rechazo",
+    placeholder: confirmed
+      ? "Ej.: la decisión coincide con la evidencia revisada…"
+      : "Ej.: la clasificación no coincide con el metadato ni con la imagen…",
+    required: !confirmed,
+    minLength: confirmed ? 0 : 8,
+    confirmLabel: confirmed ? "Confirmar cierre" : "Devolver a revisión",
+    tone: confirmed ? "primary" : "warn",
+  });
+  if (reason === null) return;
+  setBusy(button, true);
+  try {
+    await api.cases.validate(data.id, confirmed, reason);
+    toast(
+      confirmed ? "Cierre definitivo confirmado." : "Caso devuelto para revisión.",
+      "ok",
+    );
+    modal.close();
+    onChanged?.();
+  } catch (error) {
+    toast(error.message, "error");
     setBusy(button, false);
   }
 }

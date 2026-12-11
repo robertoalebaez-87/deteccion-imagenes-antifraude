@@ -205,9 +205,10 @@ function renderSnapshot(data) {
         </div>
         <div class="card__body">
           <dl class="kv">
-            <div><dt>Tasa de resolución</dt><dd>${fmtPct(k.resolution_rate)}</dd></div>
-            <div><dt>Fraude confirmado</dt><dd>${fmtNumber(k.confirmed_fraud)}</dd></div>
-            <div><dt>Descartados</dt><dd>${fmtNumber(k.discarded)}</dd></div>
+            <div><dt>Tasa de cierre definitivo</dt><dd>${fmtPct(k.resolution_rate)}</dd></div>
+            <div><dt>Cierre definitivo</dt><dd>${fmtNumber(k.definitive)}</dd></div>
+            <div><dt>Pendientes de auditoría</dt><dd>${fmtNumber(k.pending_validation)}</dd></div>
+            <div><dt>Devueltos a revisión</dt><dd>${fmtNumber(k.returned)}</dd></div>
             <div><dt>Baja confianza</dt><dd>${fmtNumber(k.low_confidence)}</dd></div>
             <div><dt>Fuente externa</dt><dd>${fmtNumber(k.external)}</dd></div>
             <div><dt>Cierre promedio</dt><dd>${

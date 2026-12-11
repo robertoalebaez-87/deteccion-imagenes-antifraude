@@ -87,11 +87,17 @@ export function fmtDuration(seconds) {
 /* --------------------------------------------------------------- badges */
 const STATUS_LABELS = {
   pending: "Pendiente de asignación",
-  in_review: "En revisión · analista",
-  audit: "En auditoría",
-  escalated: "En supervisión",
-  confirmed_fraud: "Fraude confirmado",
-  discarded: "Descartado",
+  in_review: "En análisis · analista",
+  escalated: "Escalado a supervisor",
+  closed: "Cerrado · pendiente de auditoría",
+  definitive: "Cierre definitivo",
+  returned: "Devuelto para revisión",
+};
+
+const VALIDATION_LABELS = {
+  pending: "Pendiente de validación",
+  confirmed: "Confirmada por auditoría",
+  rejected: "Rechazada por auditoría",
 };
 
 const RISK_LABELS = {
@@ -133,6 +139,13 @@ export function badgeDetection(status) {
 
 export function statusLabel(status) {
   return STATUS_LABELS[status] || status;
+}
+
+export function badgeValidation(validation) {
+  if (!validation) return "";
+  return `<span class="badge badge--validation-${esc(validation)}">${
+    VALIDATION_LABELS[validation] || esc(validation)
+  }</span>`;
 }
 
 export function riskLabel(risk) {

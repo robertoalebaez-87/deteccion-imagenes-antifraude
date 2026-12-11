@@ -49,15 +49,24 @@ ALL_PERMISSIONS: frozenset[str] = frozenset(
 )
 
 ROLE_PERMISSIONS: dict[Role, frozenset[str]] = {
+    # Administracion: gestion completa, incluida la clasificacion y el cierre.
     Role.ADMIN: ALL_PERMISSIONS,
-    Role.SUPERVISOR: frozenset(
+    # Soporte TI: ingesta, creacion y asignacion (solo a analistas), consulta.
+    # No cierra casos ni valida decisiones.
+    Role.SUPPORT: frozenset(
         {
             ANALYSIS_RUN,
             CASES_READ,
+            CASES_ASSIGN,
+        }
+    ),
+    # Supervisión: recibe la escalación, clasifica, cierra y reasigna.
+    Role.SUPERVISOR: frozenset(
+        {
+            CASES_READ,
             CASES_COMMENT,
             CASES_TRANSITION,
-            CASES_ESCALATE,
-            CASES_AUDIT,
+            CASES_DECIDE,
             CASES_ASSIGN,
             CASES_CHANGE_RISK,
             REPORTS_GENERATE,
@@ -67,14 +76,14 @@ ROLE_PERMISSIONS: dict[Role, frozenset[str]] = {
             EXPORT_RUN,
         }
     ),
+    # Analista: revisa, clasifica, cierra o escala con nota obligatoria.
     Role.ANALYST: frozenset(
         {
-            ANALYSIS_RUN,
             CASES_READ,
             CASES_COMMENT,
             CASES_TRANSITION,
             CASES_ESCALATE,
-            CASES_ASSIGN,
+            CASES_DECIDE,
             REPORTS_GENERATE,
             REPORTS_SEND,
             AUDIT_READ,
@@ -82,12 +91,12 @@ ROLE_PERMISSIONS: dict[Role, frozenset[str]] = {
             EXPORT_RUN,
         }
     ),
+    # Auditor: autoridad final; valida (confirma o rechaza) los cierres.
     Role.AUDITOR: frozenset(
         {
             CASES_READ,
             CASES_COMMENT,
-            CASES_TRANSITION,
-            CASES_DECIDE,
+            CASES_AUDIT,
             REPORTS_GENERATE,
             AUDIT_READ,
             DASHBOARD_READ,
@@ -96,18 +105,21 @@ ROLE_PERMISSIONS: dict[Role, frozenset[str]] = {
     ),
 }
 
-# Cadena de revision: analista (nivel 1) -> supervisor (nivel 2) -> auditor
-# (nivel 3). El auditor es la ultima instancia y quien cierra el caso.
+# Flujo vigente: el caso nace asignado a un analista (in_review).
+#   in_review -> escalated | closed      (analista decide o escala)
+#   escalated -> closed                 (supervisor decide y cierra)
+#   returned  -> escalated | closed     (nueva revisión tras rechazo del auditor)
+#   definitive -> in_review             (reapertura, solo administración)
 ALLOWED_TRANSITIONS: dict[str, tuple[str, ...]] = {
-    # La asignacion obligatoria es la que inicia la revision (pending -> in_review).
+    # La asignación obligatoria es la que inicia la revisión (pending -> in_review).
     "pending": (),
-    # El analista solo escala al supervisor; el supervisor solo escala a auditoria.
-    "in_review": ("escalated",),
-    "escalated": ("audit",),
-    "audit": ("confirmed_fraud", "discarded"),
-    # Reapertura: solo administracion devuelve un caso cerrado a revision.
-    "confirmed_fraud": ("in_review",),
-    "discarded": ("in_review",),
+    "in_review": ("escalated", "closed"),
+    "escalated": ("closed",),
+    "returned": ("escalated", "closed"),
+    # Un cierre espera la validación del auditor (endpoint /validate).
+    "closed": (),
+    # La reapertura se valida por permiso `cases:reopen` (solo administración).
+    "definitive": ("in_review",),
 }
 
 
@@ -119,3 +131,12 @@ def permissions_for(role: Role | str) -> frozenset[str]:
 def has_permission(role: Role | str, permission: str) -> bool:
     """Indica si un rol posee un permiso concreto."""
     return permission in permissions_for(role)
+
+
+def can_be_responsible(actor_role: Role, target_role: Role) -> bool:
+    """Regla unica de responsables: Soporte TI solo asigna a analistas."""
+    if target_role in (Role.AUDITOR, Role.SUPPORT):
+        return False
+    if actor_role is Role.SUPPORT:
+        return target_role is Role.ANALYST
+    return True

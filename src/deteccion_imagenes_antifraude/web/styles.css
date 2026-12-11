@@ -1223,6 +1223,41 @@ code {
   border-color: #edd0b2;
 }
 
+.badge--closed {
+  color: #5b3f9e;
+  background: #efe9fb;
+  border-color: #ddd1f5;
+}
+
+.badge--definitive {
+  color: #fff;
+  background: #245c43;
+}
+
+.badge--returned {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: #e7c3c7;
+}
+
+.badge--validation-pending {
+  color: #6d5a37;
+  background: #f3ecdd;
+  border-color: #e4d8c2;
+}
+
+.badge--validation-confirmed {
+  color: #255b43;
+  background: var(--ok-soft);
+  border-color: #c4ddcf;
+}
+
+.badge--validation-rejected {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: #e7c3c7;
+}
+
 .badge--confirmed_fraud {
   color: #fff;
   background: var(--danger);

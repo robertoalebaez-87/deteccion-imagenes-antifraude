@@ -150,13 +150,22 @@ export const api = {
     list(params) {
       return request(`/api/cases${query(params)}`);
     },
+    responsibles() {
+      return request("/api/cases/responsibles");
+    },
     get(caseId) {
       return request(`/api/cases/${encodeURIComponent(caseId)}`);
     },
-    status(caseId, status, reason = "") {
+    status(caseId, status, reason = "", decision) {
       return request(`/api/cases/${encodeURIComponent(caseId)}/status`, {
         method: "POST",
-        body: { status, reason },
+        body: { status, reason, decision: decision || null },
+      });
+    },
+    validate(caseId, confirmed, reason = "") {
+      return request(`/api/cases/${encodeURIComponent(caseId)}/validate`, {
+        method: "POST",
+        body: { confirmed, reason },
       });
     },
     risk(caseId, riskLevel, reason = "") {

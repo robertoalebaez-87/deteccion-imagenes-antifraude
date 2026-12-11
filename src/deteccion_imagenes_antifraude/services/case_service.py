@@ -1,9 +1,21 @@
-"""Reglas de negocio de los casos antifraude."""
+"""Reglas de negocio de los casos antifraude.
+
+Flujo vigente de revision:
+
+    in_review  (analista)  -> escalated (supervisor) | closed
+    escalated  (supervisor) -> closed
+    returned   (auditor rechaza) -> escalated | closed
+    closed     (pendiente de validacion del auditor) -> definitive | returned
+    definitive -> in_review (reapertura, solo administracion)
+
+Cada decision humana (Real/Fake) y cada validacion del auditor quedan en el
+historial auditable con actor, fecha y motivo.
+"""
 
 from __future__ import annotations
 
 from ..domain.clock import utc_now
-from ..domain.enums import AuditAction, CaseStatus, RiskLevel, Role
+from ..domain.enums import AuditAction, AuditValidation, CaseResult, CaseStatus, RiskLevel, Role
 from ..domain.errors import (
     ConflictError,
     NotFoundError,
@@ -11,7 +23,13 @@ from ..domain.errors import (
     ValidationError,
 )
 from ..domain.models import AuditEvent, Case, CaseNote, User
-from ..domain.permissions import ALLOWED_TRANSITIONS, CASES_REOPEN, has_permission
+from ..domain.permissions import (
+    ALLOWED_TRANSITIONS,
+    CASES_AUDIT,
+    CASES_REOPEN,
+    can_be_responsible,
+    has_permission,
+)
 from ..repositories.case_repository import CaseQuery, CaseRepository
 from ..repositories.user_repository import UserRepository
 from .audit_service import AuditService
@@ -21,7 +39,7 @@ MAX_NOTE_LENGTH = 2000
 
 
 class CaseService:
-    """Ciclo de vida, asignacion y observaciones de casos."""
+    """Ciclo de vida, clasificacion, validacion y observaciones de casos."""
 
     def __init__(
         self,
@@ -106,10 +124,11 @@ class CaseService:
         actor: User,
         *,
         reason: str = "",
+        decision: str | None = None,
         ip_address: str | None = None,
         user_agent: str | None = None,
     ) -> Case:
-        """Cambia el estado aplicando permisos por rol y transiciones validas."""
+        """Aplica una transicion valida del flujo con permisos por rol."""
         case = self.get(case_id)
         try:
             new_status = CaseStatus(target)
@@ -122,67 +141,119 @@ class CaseService:
             raise ConflictError(
                 f"transicion no permitida: {case.status.label} -> {new_status.label}"
             )
-        self._authorize_transition(actor, case, new_status)
         clean_reason = " ".join(reason.split())
-        if new_status.is_closed and len(clean_reason) < MIN_REASON_LENGTH:
+        if len(clean_reason) > MAX_NOTE_LENGTH:
+            raise ValidationError(f"la observacion supera {MAX_NOTE_LENGTH} caracteres")
+
+        if new_status is CaseStatus.IN_REVIEW:
+            return self._reopen(case, actor, clean_reason, ip_address, user_agent)
+        if new_status is CaseStatus.ESCALATED:
+            return self._escalate(case, actor, clean_reason, decision, ip_address, user_agent)
+        if new_status is CaseStatus.CLOSED:
+            return self._close(case, actor, clean_reason, decision, ip_address, user_agent)
+        raise PermissionDeniedError("el rol no puede modificar casos")  # pragma: no cover
+
+    def validate(
+        self,
+        case_id: str,
+        actor: User,
+        *,
+        confirmed: bool,
+        reason: str = "",
+        ip_address: str | None = None,
+        user_agent: str | None = None,
+    ) -> Case:
+        """Validacion final del auditor: confirma el cierre o lo devuelve."""
+        if not has_permission(actor.role, CASES_AUDIT):
+            raise PermissionDeniedError("solo auditoria valida el cierre de un caso")
+        case = self.get(case_id)
+        if case.status is not CaseStatus.CLOSED:
+            raise ConflictError("solo se valida un caso cerrado y pendiente de auditoria")
+        clean_reason = " ".join(reason.split())
+        if len(clean_reason) > MAX_NOTE_LENGTH:
+            raise ValidationError(f"la observacion supera {MAX_NOTE_LENGTH} caracteres")
+        if not confirmed and len(clean_reason) < MIN_REASON_LENGTH:
             raise ValidationError(
-                "para cerrar un caso debes registrar un motivo de al menos "
-                f"{MIN_REASON_LENGTH} caracteres"
-            )
-        if new_status is CaseStatus.ESCALATED and len(clean_reason) < MIN_REASON_LENGTH:
-            raise ValidationError("para escalar un caso debes registrar un motivo")
-        if new_status is CaseStatus.AUDIT and len(clean_reason) < MIN_REASON_LENGTH:
-            raise ValidationError("para enviar a auditoria debes registrar el motivo de la duda")
-        if case.status.is_closed and len(clean_reason) < MIN_REASON_LENGTH:
-            raise ValidationError(
-                "para reabrir un caso debes registrar un motivo de al menos "
-                f"{MIN_REASON_LENGTH} caracteres"
+                "para no confirmar la decision debes registrar el motivo del rechazo "
+                f"(minimo {MIN_REASON_LENGTH} caracteres)"
             )
 
         now = utc_now()
-        closed_at = now if new_status.is_closed else None
-        closed_by = actor.email if new_status.is_closed else None
-        if new_status.is_closed:
-            resolution = clean_reason
-        elif case.status.is_closed:
-            # Al reabrir, la resolucion anterior deja de aplicar: el motivo de
-            # la reapertura queda en el historial auditable.
-            resolution = None
-        else:
-            resolution = clean_reason or case.resolution
-        updated = self._repository.update_status(
+        if confirmed:
+            updated = self._repository.update_workflow(
+                case_id,
+                status=CaseStatus.DEFINITIVE,
+                updated_at=now,
+                audit_validation=AuditValidation.CONFIRMED,
+                audit_validated_by=actor.email,
+                audit_validated_by_name=actor.full_name,
+                audit_validated_at=now,
+                audit_validation_note=clean_reason or None,
+            )
+            if updated is None:  # pragma: no cover - defensa
+                raise NotFoundError(f"caso no encontrado: {case_id}")
+            if clean_reason:
+                self._repository.add_note(
+                    case_id=case_id,
+                    author=actor.email,
+                    author_name=actor.full_name,
+                    note=f"Validacion del auditor: decision confirmada. {clean_reason}",
+                    created_at=now,
+                )
+            self._audit.record(
+                AuditAction.CASE_VALIDATED,
+                actor=actor,
+                case_id=case_id,
+                result="confirmed",
+                description=("Decision confirmada por auditoria: cierre definitivo del caso"),
+                detail={
+                    "decision": case.decision.value if case.decision else None,
+                    "closed_by": case.closed_by,
+                    "reason": clean_reason,
+                },
+                ip_address=ip_address,
+                user_agent=user_agent,
+            )
+            return updated
+
+        updated = self._repository.update_workflow(
             case_id,
-            status=new_status,
+            status=CaseStatus.RETURNED,
             updated_at=now,
-            resolution=resolution,
-            closed_at=closed_at,
-            closed_by=closed_by,
+            resolution=None,
+            closed_at=None,
+            closed_by=None,
+            closed_by_role=None,
+            decision=None,
+            decision_by=None,
+            decision_by_name=None,
+            decision_at=None,
+            audit_validation=AuditValidation.REJECTED,
+            audit_validated_by=actor.email,
+            audit_validated_by_name=actor.full_name,
+            audit_validated_at=now,
+            audit_validation_note=clean_reason,
         )
         if updated is None:  # pragma: no cover - defensa
             raise NotFoundError(f"caso no encontrado: {case_id}")
-        note = None
-        if new_status in (CaseStatus.ESCALATED, CaseStatus.AUDIT):
-            # Cada escalacion exige una nota visible en el caso, no solo el
-            # motivo del evento auditable.
-            note = self._repository.add_note(
-                case_id=case_id,
-                author=actor.email,
-                author_name=actor.full_name,
-                note=clean_reason,
-                created_at=now,
-            )
-        action = _transition_action(case.status, new_status)
+        note = self._repository.add_note(
+            case_id=case_id,
+            author=actor.email,
+            author_name=actor.full_name,
+            note=f"Devuelto por auditoria: {clean_reason}",
+            created_at=now,
+        )
         self._audit.record(
-            action,
+            AuditAction.CASE_RETURNED,
             actor=actor,
             case_id=case_id,
-            result=new_status.value,
-            description=_transition_description(case.status, new_status),
+            result="rejected",
+            description="Caso devuelto para revision por auditoria",
             detail={
-                "from": case.status.value,
-                "to": new_status.value,
+                "rejected_decision": case.decision.value if case.decision else None,
+                "previously_closed_by": case.closed_by,
                 "reason": clean_reason,
-                "note_id": note.id if note else None,
+                "note_id": note.id,
             },
             ip_address=ip_address,
             user_agent=user_agent,
@@ -240,22 +311,20 @@ class CaseService:
         case = self.get(case_id)
         if case.status.is_closed:
             raise ConflictError("no se puede asignar un caso cerrado")
+        if actor.role not in (Role.ADMIN, Role.SUPERVISOR, Role.SUPPORT):
+            raise PermissionDeniedError("el rol no puede asignar responsables")
         clean_email = (email or "").strip().lower()
         if not clean_email:
             raise ValidationError("el caso debe tener un responsable asignado")
         target = self._users.get_by_email(clean_email)
         if target is None or not target.is_active:
             raise NotFoundError("el usuario asignado no existe o esta inactivo")
-        if target.role is Role.AUDITOR:
-            raise ValidationError("un auditor no puede ser responsable de un caso")
-        if actor.role not in (Role.ADMIN, Role.SUPERVISOR):
-            if actor.role is not Role.ANALYST:
-                raise PermissionDeniedError("el rol no puede asignar responsables")
-            if case.status is not CaseStatus.PENDING or case.assigned_to:
-                raise PermissionDeniedError(
-                    "el analista solo asigna el responsable inicial; "
-                    "las reasignaciones corresponden a supervision"
-                )
+        if not can_be_responsible(actor.role, target.role):
+            if actor.role is Role.SUPPORT:
+                raise ValidationError("soporte TI solo puede asignar casos a analistas")
+            raise ValidationError(
+                f"el rol {target.role.label.lower()} no puede ser responsable de un caso"
+            )
         now = utc_now()
         updated = self._repository.assign(
             case_id,
@@ -268,13 +337,14 @@ class CaseService:
         started_review = case.status is CaseStatus.PENDING
         if started_review:
             updated = (
-                self._repository.update_status(
+                self._repository.update_workflow(
                     case_id,
                     status=CaseStatus.IN_REVIEW,
                     updated_at=now,
-                    resolution=case.resolution,
+                    resolution=None,
                     closed_at=None,
                     closed_by=None,
+                    closed_by_role=None,
                 )
                 or updated
             )
@@ -341,49 +411,215 @@ class CaseService:
         return self._repository.iter_all(query)
 
     # ------------------------------------------------------------ internos
-    def _authorize_transition(self, actor: User, case: Case, target: CaseStatus) -> None:
-        if case.status.is_closed:
-            if actor.role is not Role.ADMIN or not has_permission(actor.role, CASES_REOPEN):
-                raise PermissionDeniedError("solo administracion puede reabrir un caso cerrado")
-            return
+    def _reopen(
+        self,
+        case: Case,
+        actor: User,
+        reason: str,
+        ip_address: str | None,
+        user_agent: str | None,
+    ) -> Case:
+        if actor.role is not Role.ADMIN or not has_permission(actor.role, CASES_REOPEN):
+            raise PermissionDeniedError("solo administracion puede reabrir un caso")
+        if len(reason) < MIN_REASON_LENGTH:
+            raise ValidationError(
+                "para reabrir un caso debes registrar un motivo de al menos "
+                f"{MIN_REASON_LENGTH} caracteres"
+            )
+        now = utc_now()
+        updated = self._repository.update_workflow(
+            case.id,
+            status=CaseStatus.IN_REVIEW,
+            updated_at=now,
+            resolution=None,
+            closed_at=None,
+            closed_by=None,
+            closed_by_role=None,
+            decision=None,
+            decision_by=None,
+            decision_by_name=None,
+            decision_at=None,
+            audit_validation=None,
+            audit_validated_by=None,
+            audit_validated_by_name=None,
+            audit_validated_at=None,
+            audit_validation_note=None,
+        )
+        if updated is None:  # pragma: no cover - defensa
+            raise NotFoundError(f"caso no encontrado: {case.id}")
+        self._audit.record(
+            AuditAction.CASE_REOPENED,
+            actor=actor,
+            case_id=case.id,
+            result="reopened",
+            description="Caso reabierto: vuelve a revision humana",
+            detail={
+                "from": case.status.value,
+                "to": CaseStatus.IN_REVIEW.value,
+                "reason": reason,
+                "previous_decision": case.decision.value if case.decision else None,
+            },
+            ip_address=ip_address,
+            user_agent=user_agent,
+        )
+        return updated
+
+    def _escalate(
+        self,
+        case: Case,
+        actor: User,
+        reason: str,
+        decision: str | None,
+        ip_address: str | None,
+        user_agent: str | None,
+    ) -> Case:
+        self._authorize_escalation(actor, case)
+        if len(reason) < MIN_REASON_LENGTH:
+            raise ValidationError(
+                "para escalar un caso debes registrar el motivo, las dudas y la "
+                "justificacion de la revision"
+            )
+        preliminary = self._parse_decision(decision, required=False)
+        now = utc_now()
+        note = self._repository.add_note(
+            case_id=case.id,
+            author=actor.email,
+            author_name=actor.full_name,
+            note=reason,
+            created_at=now,
+        )
+        updated = self._repository.update_workflow(
+            case.id,
+            status=CaseStatus.ESCALATED,
+            updated_at=now,
+            resolution=None,
+        )
+        if updated is None:  # pragma: no cover - defensa
+            raise NotFoundError(f"caso no encontrado: {case.id}")
+        self._audit.record(
+            AuditAction.CASE_ESCALATED,
+            actor=actor,
+            case_id=case.id,
+            result="escalated",
+            description="Caso escalado a supervisor por duda del analista",
+            detail={
+                "from": case.status.value,
+                "to": CaseStatus.ESCALATED.value,
+                "reason": reason,
+                "note_id": note.id,
+                "preliminary_decision": preliminary.value if preliminary else None,
+            },
+            ip_address=ip_address,
+            user_agent=user_agent,
+        )
+        return updated
+
+    def _close(
+        self,
+        case: Case,
+        actor: User,
+        reason: str,
+        decision: str | None,
+        ip_address: str | None,
+        user_agent: str | None,
+    ) -> Case:
+        self._authorize_closure(actor, case)
+        if len(reason) < MIN_REASON_LENGTH:
+            raise ValidationError(
+                "para cerrar el caso debes registrar tus observaciones "
+                f"(minimo {MIN_REASON_LENGTH} caracteres)"
+            )
+        resolved = self._parse_decision(decision, required=True)
+        now = utc_now()
+        updated = self._repository.update_workflow(
+            case.id,
+            status=CaseStatus.CLOSED,
+            updated_at=now,
+            resolution=reason,
+            closed_at=now,
+            closed_by=actor.email,
+            closed_by_role=actor.role.value,
+            decision=resolved,
+            decision_by=actor.email,
+            decision_by_name=actor.full_name,
+            decision_at=now,
+            audit_validation=AuditValidation.PENDING,
+            audit_validated_by=None,
+            audit_validated_by_name=None,
+            audit_validated_at=None,
+            audit_validation_note=None,
+        )
+        if updated is None:  # pragma: no cover - defensa
+            raise NotFoundError(f"caso no encontrado: {case.id}")
+        note = self._repository.add_note(
+            case_id=case.id,
+            author=actor.email,
+            author_name=actor.full_name,
+            note=f"Clasificacion {resolved.label}: {reason}",
+            created_at=now,
+        )
+        self._audit.record(
+            AuditAction.CASE_CLOSED,
+            actor=actor,
+            case_id=case.id,
+            result=resolved.value,
+            description=(
+                f"Caso cerrado por {actor.role.label.lower()} con clasificacion {resolved.label}"
+            ),
+            detail={
+                "from": case.status.value,
+                "to": CaseStatus.CLOSED.value,
+                "decision": resolved.value,
+                "reason": reason,
+                "note_id": note.id,
+            },
+            ip_address=ip_address,
+            user_agent=user_agent,
+        )
+        return updated
+
+    def _authorize_escalation(self, actor: User, case: Case) -> None:
+        if case.status not in (CaseStatus.IN_REVIEW, CaseStatus.RETURNED):
+            raise ConflictError("el caso no esta en un nivel que permita escalar")
         if not case.assigned_to:
             raise ConflictError("asigna un responsable antes de operar el caso")
-        if target is CaseStatus.ESCALATED:
-            if actor.role not in (Role.ANALYST, Role.ADMIN):
-                raise PermissionDeniedError("solo el analista escala el caso a supervision")
+        if actor.role is Role.ADMIN:
             return
-        if target is CaseStatus.AUDIT:
-            if actor.role not in (Role.SUPERVISOR, Role.ADMIN):
-                raise PermissionDeniedError("solo el supervisor escala el caso a auditoria")
+        if actor.role is not Role.ANALYST:
+            raise PermissionDeniedError("solo el analista escala el caso a supervisor")
+        if case.assigned_to != actor.email:
+            raise PermissionDeniedError("solo el analista asignado puede escalar el caso")
+
+    def _authorize_closure(self, actor: User, case: Case) -> None:
+        if case.status not in (
+            CaseStatus.IN_REVIEW,
+            CaseStatus.ESCALATED,
+            CaseStatus.RETURNED,
+        ):
+            raise ConflictError("el caso no admite cierre en su estado actual")
+        if not case.assigned_to:
+            raise ConflictError("asigna un responsable antes de operar el caso")
+        if actor.role is Role.ADMIN:
             return
-        if target.is_closed:
-            if actor.role not in (Role.AUDITOR, Role.ADMIN):
-                raise PermissionDeniedError("solo auditoria cierra el caso")
-            if case.status is not CaseStatus.AUDIT:
-                raise ConflictError("el caso debe estar en auditoria antes de cerrarse")
+        if actor.role is Role.SUPERVISOR:
+            if case.status is not CaseStatus.ESCALATED:
+                raise ConflictError("el supervisor solo cierra casos escalados")
             return
-        raise PermissionDeniedError("el rol no puede modificar casos")
+        if actor.role is Role.ANALYST:
+            if case.status not in (CaseStatus.IN_REVIEW, CaseStatus.RETURNED):
+                raise ConflictError("el analista solo cierra casos de su nivel")
+            if case.assigned_to != actor.email:
+                raise PermissionDeniedError("solo el analista asignado puede cerrar el caso")
+            return
+        raise PermissionDeniedError("el rol no puede cerrar casos")
 
-
-def _transition_action(previous: CaseStatus, status: CaseStatus) -> AuditAction:
-    if previous.is_closed and status is CaseStatus.IN_REVIEW:
-        return AuditAction.CASE_REOPENED
-    return {
-        CaseStatus.IN_REVIEW: AuditAction.CASE_REVIEW_STARTED,
-        CaseStatus.AUDIT: AuditAction.CASE_AUDIT_REQUESTED,
-        CaseStatus.ESCALATED: AuditAction.CASE_ESCALATED,
-        CaseStatus.CONFIRMED_FRAUD: AuditAction.CASE_CONFIRMED,
-        CaseStatus.DISCARDED: AuditAction.CASE_DISCARDED,
-    }.get(status, AuditAction.CASE_STATUS_CHANGED)
-
-
-def _transition_description(previous: CaseStatus, status: CaseStatus) -> str:
-    if previous.is_closed and status is CaseStatus.IN_REVIEW:
-        return "Caso reabierto: vuelve a revision humana"
-    return {
-        CaseStatus.IN_REVIEW: "Caso revisado: revision humana iniciada",
-        CaseStatus.AUDIT: "Caso escalado a auditoria por duda de supervision",
-        CaseStatus.ESCALATED: "Caso escalado a supervision por duda del analista",
-        CaseStatus.CONFIRMED_FRAUD: "Caso cerrado por auditoria: fraude confirmado",
-        CaseStatus.DISCARDED: "Caso cerrado por auditoria: descartado",
-    }.get(status, f"Estado cambiado a {status.label}")
+    @staticmethod
+    def _parse_decision(value: str | None, *, required: bool) -> CaseResult | None:
+        if value in (None, ""):
+            if required:
+                raise ValidationError("debes seleccionar la clasificacion: Real o Fake")
+            return None
+        try:
+            return CaseResult(str(value))
+        except ValueError as exc:
+            raise ValidationError("clasificacion invalida: usa real o fake") from exc

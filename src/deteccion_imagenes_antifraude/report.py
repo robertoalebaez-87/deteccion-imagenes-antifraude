@@ -42,11 +42,11 @@ RISK_COLORS = {
 }
 STATUS_LABELS = {
     "pending": "Pendiente de asignacion",
-    "in_review": "En revision (analista)",
-    "audit": "En auditoria (auditor)",
-    "escalated": "En supervision (supervisor)",
-    "confirmed_fraud": "Confirmado fraude",
-    "discarded": "Descartado",
+    "in_review": "En analisis (analista)",
+    "escalated": "Escalado a supervisor",
+    "closed": "Cerrado - pendiente de auditoria",
+    "definitive": "Cierre definitivo (auditor)",
+    "returned": "Devuelto para revision",
 }
 DETECTION_STATUS_LABELS = {
     "detected": "Detectado",
@@ -152,6 +152,24 @@ def build_report_pdf(
             ("Linea del registro", f"#{record.get('audit_line', '-')} (audit.jsonl)"),
             ("Retencion", f"{record.get('retention_days', '-')} dias"),
             ("Latencia", _latency(record.get("latency_ms"))),
+        ],
+    )
+
+    _section(pdf, "Decision humana y validacion")
+    _two_column(
+        pdf,
+        [
+            ("Clasificacion", str(record.get("decision_label") or "sin clasificar")),
+            (
+                "Validacion del auditor",
+                str(record.get("audit_validation_label") or "pendiente"),
+            ),
+            ("Decidido por", str(record.get("decision_by_name") or "-")),
+            ("Validado por", str(record.get("audit_validated_by_name") or "-")),
+            ("Fecha de decision", str(record.get("decision_at") or "-")),
+            ("Fecha de validacion", str(record.get("audit_validated_at") or "-")),
+            ("Rol que cerro", str(record.get("closed_by_role") or "-")),
+            ("Nota de validacion", str(record.get("audit_validation_note") or "-")),
         ],
     )
 

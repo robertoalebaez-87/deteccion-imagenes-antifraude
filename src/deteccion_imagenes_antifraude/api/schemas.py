@@ -18,10 +18,9 @@ from pydantic import (
     WithJsonSchema,
 )
 
-RoleName = Literal["admin", "supervisor", "analyst", "auditor"]
-CaseStatusName = Literal[
-    "pending", "in_review", "audit", "escalated", "confirmed_fraud", "discarded"
-]
+RoleName = Literal["admin", "support", "supervisor", "analyst", "auditor"]
+CaseStatusName = Literal["pending", "in_review", "escalated", "closed", "definitive", "returned"]
+ValidationName = Literal["pending", "confirmed", "rejected"]
 RiskName = Literal["low", "medium", "high", "critical"]
 ResultName = Literal["real", "fake"]
 
@@ -100,6 +99,15 @@ class CaseSummary(BaseModel):
     updated_at: str
     status: CaseStatusName
     status_label: str
+    status_detail_label: str = ""
+    is_definitive: bool = False
+    decision: ResultName | None = None
+    decision_label: str | None = None
+    decision_by: str | None = None
+    decision_by_name: str | None = None
+    decision_at: str | None = None
+    audit_validation: ValidationName | None = None
+    audit_validation_label: str | None = None
     risk_level: RiskName
     risk_label: str
     result: ResultName
@@ -121,6 +129,15 @@ class CaseSummary(BaseModel):
     created_by: str
     created_by_name: str
     is_open: bool
+
+
+class ResponsibleOption(BaseModel):
+    """Responsable disponible para el filtro de casos."""
+
+    email: str
+    full_name: str
+    role: RoleName
+    role_label: str
 
 
 class CaseNoteResponse(BaseModel):
@@ -165,6 +182,11 @@ class CaseDetail(CaseSummary):
     resolution: str | None = None
     closed_at: str | None = None
     closed_by: str | None = None
+    closed_by_role: str | None = None
+    audit_validated_by: str | None = None
+    audit_validated_by_name: str | None = None
+    audit_validated_at: str | None = None
+    audit_validation_note: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
     detections: dict[str, Any] = Field(default_factory=dict)
     explanation: dict[str, Any] = Field(default_factory=dict)
@@ -217,9 +239,20 @@ class NoteCreateRequest(BaseModel):
 
 
 class StatusChangeRequest(BaseModel):
-    """Transicion de estado con motivo auditable."""
+    """Transicion de estado con motivo auditable y clasificacion humana."""
 
     status: CaseStatusName
+    reason: str = Field(default="", max_length=2000)
+    decision: ResultName | None = Field(
+        default=None,
+        description="Clasificacion humana obligatoria al cerrar: real o fake",
+    )
+
+
+class ValidationRequest(BaseModel):
+    """Validacion final del auditor sobre el cierre de un caso."""
+
+    confirmed: bool = Field(description="True confirma la decision; False la devuelve")
     reason: str = Field(default="", max_length=2000)
 
 

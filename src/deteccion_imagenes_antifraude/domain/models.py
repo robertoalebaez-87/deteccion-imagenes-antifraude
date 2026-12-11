@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Any
 
 from .clock import to_iso
-from .enums import CaseResult, CaseStatus, RiskLevel, Role
+from .enums import AuditValidation, CaseResult, CaseStatus, RiskLevel, Role
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,6 +130,18 @@ class Case:
     resolution: str | None = None
     closed_at: datetime | None = None
     closed_by: str | None = None
+    closed_by_role: str | None = None
+    # Clasificacion humana (Real/Fake), independiente del resultado del modelo.
+    decision: CaseResult | None = None
+    decision_by: str | None = None
+    decision_by_name: str | None = None
+    decision_at: datetime | None = None
+    # Validacion final del auditor sobre el cierre.
+    audit_validation: AuditValidation | None = None
+    audit_validated_by: str | None = None
+    audit_validated_by_name: str | None = None
+    audit_validated_at: datetime | None = None
+    audit_validation_note: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
     detections: dict[str, Any] = field(default_factory=dict)
     explanation: dict[str, Any] = field(default_factory=dict)
@@ -144,6 +156,23 @@ class Case:
     def score_percent(self) -> float:
         return round(self.score * 100, 1)
 
+    @property
+    def status_detail_label(self) -> str:
+        """Estado con el detalle del cierre (quien cerro o si es definitivo)."""
+        if self.status is CaseStatus.CLOSED:
+            closer = "revisor"
+            if self.closed_by_role:
+                try:
+                    closer = Role(self.closed_by_role).label.lower()
+                except ValueError:  # pragma: no cover - dato legado
+                    closer = self.closed_by_role
+            return f"Cerrado por {closer} · pendiente de auditoría"
+        if self.status is CaseStatus.DEFINITIVE:
+            return "Cierre definitivo · validado por auditoría"
+        if self.status is CaseStatus.RETURNED:
+            return "Devuelto por auditoría · requiere nueva revisión"
+        return self.status.label
+
     def as_summary(self) -> dict[str, Any]:
         """DTO plano para tablas y tarjetas."""
         return {
@@ -152,6 +181,17 @@ class Case:
             "updated_at": to_iso(self.updated_at),
             "status": self.status.value,
             "status_label": self.status.label,
+            "status_detail_label": self.status_detail_label,
+            "is_definitive": self.status.is_definitive,
+            "decision": self.decision.value if self.decision else None,
+            "decision_label": self.decision.label if self.decision else None,
+            "decision_by": self.decision_by,
+            "decision_by_name": self.decision_by_name,
+            "decision_at": to_iso(self.decision_at),
+            "audit_validation": (self.audit_validation.value if self.audit_validation else None),
+            "audit_validation_label": (
+                self.audit_validation.label if self.audit_validation else None
+            ),
             "risk_level": self.risk_level.value,
             "risk_label": self.risk_level.label,
             "result": self.result.value,
@@ -188,6 +228,11 @@ class Case:
             "resolution": self.resolution,
             "closed_at": to_iso(self.closed_at),
             "closed_by": self.closed_by,
+            "closed_by_role": self.closed_by_role,
+            "audit_validated_by": self.audit_validated_by,
+            "audit_validated_by_name": self.audit_validated_by_name,
+            "audit_validated_at": to_iso(self.audit_validated_at),
+            "audit_validation_note": self.audit_validation_note,
             "metadata": self.metadata,
             "detections": self.detections,
             "explanation": self.explanation,

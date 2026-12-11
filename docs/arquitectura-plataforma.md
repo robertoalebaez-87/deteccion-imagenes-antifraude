@@ -50,39 +50,43 @@ Reglas de dependencia:
    `in_review`; se auditan `case.created` y `case.assigned`.
 8. La respuesta incluye caso, registro, prioridad, explicación, metadatos y detecciones.
 
-Estados del caso (cadena de revisión de tres niveles):
+Estados del caso (clasificación humana y validación final):
 
 ```text
 pending → in_review                        (asignación obligatoria del responsable)
-in_review → escalated                      (nivel 1 · analista, nota obligatoria)
-escalated → audit                          (nivel 2 · supervisor, nota obligatoria)
-audit → confirmed_fraud | discarded        (nivel 3 · auditor, motivo obligatorio)
-confirmed_fraud | discarded → in_review    (reapertura, solo administración)
+in_review → escalated | closed             (analista: escala con nota o clasifica y cierra)
+escalated → closed                         (supervisor: clasifica y cierra)
+returned → escalated | closed              (nueva revisión tras rechazo del auditor)
+closed → definitive | returned             (auditor: confirma o rechaza el cierre)
+definitive → in_review                     (reapertura, solo administración)
 ```
 
 Reglas:
 
 - La **asignación de responsable es obligatoria** al crear el caso; un caso sin
-  responsable no puede operarse. El auditor no puede ser responsable.
-- Cada nivel escala **solo al siguiente** y con una **nota visible** en el caso
-  (`case_notes`), además del evento auditable.
-- El analista (nivel 1) escala a supervisión (`escalated`); el supervisor
-  (nivel 2) escala a auditoría (`audit`); el auditor (nivel 3) cierra
-  (`confirmed_fraud`, `discarded`). Administración puede actuar en cualquier nivel.
-- El cierre exige un motivo de al menos 8 caracteres y solo ocurre desde
-  `audit`. No se puede cerrar desde `in_review` ni `escalated`.
-- Reabrir un caso cerrado exige el permiso `cases:reopen` (solo administración),
-  motivo de al menos 8 caracteres y limpia `closed_at`, `closed_by` y
-  `resolution`; el motivo queda en el historial (`case.reopened`).
+  responsable no puede operarse. Soporte TI solo asigna a analistas; ni auditores
+  ni soporte pueden ser responsables.
+- La **clasificación humana (Real/Fake)** es obligatoria al cerrar y queda en el
+  caso (`decision`, `decision_by`, `decision_at`) separada del resultado del
+  modelo. Analista, supervisor y administrador pueden clasificar.
+- El cierre exige clasificación y observaciones (mínimo 8 caracteres). **Todo
+  cierre queda pendiente de validación del auditor** (`closed`).
+- El analista escala a supervisor con **nota obligatoria** (motivo, dudas y
+  justificación), visible en `case_notes` además del evento auditable.
+- El **auditor** confirma el cierre (`definitive`, "Cierre definitivo") o lo
+  rechaza (`returned`) con motivo obligatorio; el caso vuelve a revisión.
+- Administración puede clasificar, cerrar en cualquier nivel abierto y reabrir un
+  cierre definitivo (`cases:reopen`), con motivo auditado (`case.reopened`).
 
 ## 4. Roles y permisos
 
 | Rol | Nivel | Alcance |
 |-----|-------|---------|
-| Administrador | — | Todo: usuarios, configuración, casos, reportes, auditoría y reapertura. |
-| Analista | 1 | Analiza, asigna el responsable inicial, comenta y escala a supervisión. |
-| Supervisor | 2 | Recibe la escalación, comenta, ajusta prioridad, reasigna y escala a auditoría. |
-| Auditor | 3 | Revisa, comenta, cierra el caso y genera reportes; no reasigna ni reabre. |
+| Administrador | — | Todo: usuarios, configuración, casos, clasificación, cierre, reportes, auditoría y reapertura. |
+| Soporte TI | — | Carga imágenes, crea casos, asigna solo a analistas y consulta su estado; no cierra ni valida. |
+| Analista | 1 | Revisa el caso asignado, clasifica (Real/Fake), cierra o escala a supervisor con nota obligatoria. |
+| Supervisor | 2 | Recibe la escalación, clasifica, cierra, comenta, ajusta prioridad y reasigna. |
+| Auditor | 3 | Autoridad final: revisa los cierres y los confirma (cierre definitivo) o devuelve con motivo. |
 
 La matriz vive en `domain/permissions.py`. La API aplica `require(permission)` y la UI
 oculta acciones con la misma lista de permisos.
@@ -127,14 +131,16 @@ Rutas nuevas bajo `/api`:
 | POST | `/auth/password` | Cambiar contraseña propia. |
 | POST | `/analyze` | Analizar una imagen y crear el caso con responsable obligatorio. |
 | POST | `/analyze/batch` | Analizar un lote con responsable obligatorio y errores por archivo. |
-| GET | `/cases` | Listar/filtrar/paginar casos. |
-| GET | `/cases/export` | Exportar CSV. |
+| GET | `/cases` | Listar/filtrar/paginar casos (incluye filtro por responsable `assigned_to`, alias `responsable`). |
+| GET | `/cases/export` | Exportar CSV con los mismos filtros. |
+| GET | `/cases/responsibles` | Responsables disponibles para el filtro de la bandeja. |
 | GET | `/cases/{id}` | Detalle con evidencia e historial. |
 | GET | `/cases/{id}/image` | Imagen original autenticada. |
 | GET | `/cases/{id}/heatmap` | Mapa de calor autenticado. |
 | GET | `/cases/{id}/notes` | Observaciones. |
 | POST | `/cases/{id}/notes` | Agregar observación. |
-| POST | `/cases/{id}/status` | Transición de la cadena de revisión con nota/motivo auditable. |
+| POST | `/cases/{id}/status` | Transición: escalar, clasificar/cerrar o reabrir (motivo y clasificación auditables). |
+| POST | `/cases/{id}/validate` | Validación final del auditor: confirma el cierre o lo devuelve con motivo. |
 | POST | `/cases/{id}/risk` | Ajustar prioridad. |
 | POST | `/cases/{id}/assign` | Asignar el responsable obligatorio (no se libera). |
 | GET | `/cases/{id}/audit` | Historial del caso. |

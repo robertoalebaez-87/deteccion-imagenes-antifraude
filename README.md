@@ -130,8 +130,9 @@ inicial:
 - **Explicabilidad:** factores y señales derivados del score, metadatos y forense; nunca
   se inventan hallazgos. Los detectores no disponibles se declaran como tales.
 - **Reportes:** PDF profesional y envío por correo con evidencia adjunta (si hay SMTP).
-- **Roles:** cadena de revisión Analista → Supervisor → Auditor, con asignación
-  obligatoria, nota de escalación y permisos centralizados.
+- **Roles:** Soporte TI (ingesta y asignación a analistas), Analista → Supervisor →
+  Auditor, con asignación obligatoria, clasificación humana Real/Fake al cerrar,
+  validación final del auditor y permisos centralizados.
 - **API REST:** Swagger en `/api/docs`, ReDoc en `/api/redoc` y OpenAPI en
   `/api/openapi.json`.
 - **Compatibilidad:** se conservan `/predict`, `/predict/batch`, `/metrics`, `/cases`,

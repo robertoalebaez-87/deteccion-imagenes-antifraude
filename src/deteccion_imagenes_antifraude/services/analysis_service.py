@@ -20,6 +20,7 @@ from ..domain.clock import utc_now
 from ..domain.enums import CaseResult, CaseStatus, RiskLevel, Role
 from ..domain.errors import ValidationError
 from ..domain.models import Case, User
+from ..domain.permissions import can_be_responsible
 from ..entities import Configuration, EvaluationOutcome
 from ..explain import build_case_explanation
 from ..inference import evaluate_and_audit, saliency_overlay
@@ -86,7 +87,7 @@ class AnalysisService:
     ) -> dict[str, Any]:
         """Valida, evalua, persiste evidencia y crea el caso asignado."""
         suffix = self._validate(filename, content_type, payload)
-        responsible = self._resolve_responsible(assigned_to)
+        responsible = self._resolve_responsible(assigned_to, actor)
         config = self._config_loader()
         if tau is not None:
             if not 0.0 <= tau <= 1.0:
@@ -197,16 +198,25 @@ class AnalysisService:
         _ensure_reasonable_pixels(payload)
         return ".jpg" if suffix == ".jpeg" else suffix
 
-    def _resolve_responsible(self, assigned_to: str | None) -> User:
-        """Resuelve el responsable obligatorio del caso recien analizado."""
+    def _resolve_responsible(self, assigned_to: str | None, actor: User) -> User:
+        """Resuelve el responsable obligatorio del caso recien analizado.
+
+        Soporte TI solo puede asignar casos a analistas; el resto de roles que
+        crean casos (administracion y supervision) no pueden dejar el caso en
+        manos de un auditor ni de soporte, que no revisan casos.
+        """
         email = (assigned_to or "").strip().lower()
         if not email:
             raise ValidationError("debes asignar un responsable antes de crear el caso")
         target = self._users.get_by_email(email)
         if target is None or not target.is_active:
             raise ValidationError("el responsable asignado no existe o esta inactivo")
-        if target.role is Role.AUDITOR:
-            raise ValidationError("un auditor no puede ser responsable de un caso")
+        if not can_be_responsible(actor.role, target.role):
+            if actor.role is Role.SUPPORT:
+                raise ValidationError("soporte TI solo puede asignar casos a analistas")
+            raise ValidationError(
+                f"el rol {target.role.label.lower()} no puede ser responsable de un caso"
+            )
         return target
 
     def _unique_case_id(self, base: str) -> str:

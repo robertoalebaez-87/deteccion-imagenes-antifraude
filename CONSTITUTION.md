@@ -58,8 +58,11 @@ automáticos) derivadas del score sin intervención humana explícita.
 - **No retención de imágenes en disco:** el motor de scoring procesa la imagen en memoria
   y **no persiste la imagen original**; solo se conserva su hash SHA-256 y los metadatos
   auditables en el registro (`audit.jsonl`).
-- Autenticación por roles (Administrador, Supervisor, Analista, Auditor) y API REST
-  documentada con OpenAPI.
+- Autenticación por roles (Administrador, Soporte TI, Supervisor, Analista, Auditor) y
+  API REST documentada con OpenAPI.
+- Gestión de casos con **clasificación humana obligatoria (Real/Fake)** al cerrar y
+  **validación final del auditor** (confirmación con cierre definitivo o devolución
+  motivada).
 
 ### Fuera del alcance (por ahora)
 
@@ -160,6 +163,10 @@ externa importa `api`; el dominio no importa FastAPI ni SQLite. La raíz de comp
     sintéticas) que las señales no respalden.
   - **Autorización centralizada:** los permisos viven en `domain/permissions.py`; la API
     los aplica con `require(...)` y la UI los oculta con la misma matriz.
+  - **Flujo de casos:** analista clasifica y cierra o escala con nota; supervisor
+    clasifica y cierra; todo cierre queda pendiente de validación del auditor, quien
+    confirma (cierre definitivo) o devuelve con motivo. Soporte TI solo ingesta y
+    asigna a analistas. Cada acción se registra con actor, fecha y detalle.
   - **Seguridad verificable:** ingesta (bytes, formato real y tope de 40 MP), sesión,
     evidencia (`private, no-store`), secretos (`0600`) y CORS tienen prueba; los
     hallazgos y riesgos residuales viven en `docs/seguridad/`.
@@ -248,6 +255,7 @@ git push
 | 2026-12-08 | Visor de evidencia con la foto limpia y mapa de calor a demanda (0 % inicial) | La imagen original no queda tapada; el calor se revela con el control de intensidad |
 | 2026-12-08 | Adoptar `kingloo1/deepfake-model` (Apache-2.0) como modelo base Real/Fake | Modelo preentrenado con licencia permisiva, compatible con `transformers` + PyTorch |
 | 2026-12-11 | Cadena de revisión de tres niveles (analista → supervisor → auditor), asignación obligatoria y nota obligatoria en cada escalación | El caso nace asignado y solo avanza en orden; el auditor cierra y solo administración reabre |
+| 2026-12-11 | Flujo de gestión de casos: clasificación humana obligatoria (Real/Fake) al cerrar, validación final del auditor (confirmar = cierre definitivo; rechazar = devolución motivada) y rol Soporte TI limitado a ingesta y asignación de analistas | El requerimiento funcional separa la decisión de revisión de la autoridad final del auditor y ordena la participación por roles |
 
 ## 10. Notas y tareas pendientes
 

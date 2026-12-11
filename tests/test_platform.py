@@ -314,187 +314,333 @@ def test_batch_analysis_reports_per_file_errors(client: TestClient) -> None:
 
 
 # --------------------------------------------------------------- permisos
-def _flow_to_audit(client: TestClient) -> str:
-    """Crea un caso asignado al analista y lo escala hasta auditoría."""
+ANALYST = "analista@empresa.com"
+SUPERVISOR = "supervisor@empresa.com"
+AUDITOR = "auditor@empresa.com"
+SUPPORT = "soporte@empresa.com"
+TEAM_PASSWORD = "Analista2026!"
+
+
+def _team(client: TestClient) -> None:
+    """Crea los cuatro roles operativos con contraseña conocida."""
+    create_user(client, email=ANALYST, role="analyst")
+    create_user(client, email=SUPERVISOR, role="supervisor")
+    create_user(client, email=AUDITOR, role="auditor")
+    create_user(client, email=SUPPORT, role="support")
+
+
+def _switch(client: TestClient, email: str, password: str = TEAM_PASSWORD) -> None:
+    client.post("/api/auth/logout")
+    login(client, email=email, password=password)
+
+
+def _escalate(client: TestClient, case_id: str) -> dict:
+    response = client.post(
+        f"/api/cases/{case_id}/status",
+        json={
+            "status": "escalated",
+            "reason": "La textura no coincide con una foto real; requiero supervision.",
+        },
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _close(
+    client: TestClient,
+    case_id: str,
+    *,
+    decision: str = "fake",
+    reason: str = "Peritaje confirmo la alteracion del documento.",
+) -> dict:
+    response = client.post(
+        f"/api/cases/{case_id}/status",
+        json={"status": "closed", "reason": reason, "decision": decision},
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _closed_case(client: TestClient, *, closer: str = "analyst") -> str:
+    """Caso cerrado por el nivel indicado, listo para la validación del auditor."""
     login(client)
-    create_user(client, email="analista@empresa.com", role="analyst")
-    create_user(client, email="supervisor@empresa.com", role="supervisor")
-    create_user(client, email="auditor@empresa.com", role="auditor")
-    case_id = analyze(client, assigned_to="analista@empresa.com")["case"]["id"]
-    client.post("/api/auth/logout")
-
-    login(client, email="analista@empresa.com", password="Analista2026!")
-    escalated = client.post(
-        f"/api/cases/{case_id}/status",
-        json={"status": "escalated", "reason": "Duda sobre la textura de la piel."},
-    )
-    assert escalated.status_code == 200, escalated.text
-    client.post("/api/auth/logout")
-
-    login(client, email="supervisor@empresa.com", password="Analista2026!")
-    audited = client.post(
-        f"/api/cases/{case_id}/status",
-        json={"status": "audit", "reason": "La evidencia exige criterio de auditoría."},
-    )
-    assert audited.status_code == 200, audited.text
-    client.post("/api/auth/logout")
+    _team(client)
+    case_id = analyze(client, assigned_to=ANALYST)["case"]["id"]
+    _switch(client, ANALYST)
+    if closer == "supervisor":
+        _escalate(client, case_id)
+        _switch(client, SUPERVISOR)
+    _close(client, case_id)
     return case_id
 
 
-def test_analyst_escalates_to_supervision_but_cannot_close(client: TestClient) -> None:
+def test_analyst_closes_with_classification_and_auditor_confirms(
+    client: TestClient,
+) -> None:
+    # Arrange
     login(client)
-    create_user(client, email="analista@empresa.com", role="analyst")
-    case_id = analyze(client, assigned_to="analista@empresa.com")["case"]["id"]
-    client.post("/api/auth/logout")
-
-    login(client, email="analista@empresa.com", password="Analista2026!")
+    _team(client)
+    case_id = analyze(client, assigned_to=ANALYST)["case"]["id"]
+    _switch(client, ANALYST)
     assert client.get("/api/users").status_code == 403
 
-    note = client.post(f"/api/cases/{case_id}/notes", json={"note": "Revisar borde del documento."})
-    assert note.status_code == 201
+    # Act
+    closed = _close(client, case_id, decision="real")
 
-    detail = client.get(f"/api/cases/{case_id}").json()
-    assert detail["status"] == "in_review"
-    assert detail["assigned_to"] == "analista@empresa.com"
-    assert detail["review_level"] == 1
+    # Assert
+    assert closed["status"] == "closed"
+    assert closed["decision"] == "real"
+    assert closed["decision_by"] == ANALYST
+    assert closed["closed_by"] == ANALYST
+    assert closed["closed_by_role"] == "analyst"
+    assert closed["audit_validation"] == "pending"
+    assert closed["review_level"] == 3
+    assert "analista" in closed["status_detail_label"]
 
-    # No puede saltar el nivel ni cerrar el caso.
-    skipped = client.post(
-        f"/api/cases/{case_id}/status",
-        json={"status": "audit", "reason": "Intento de saltar supervisión."},
+    # El analista no puede validar su propio cierre.
+    denied = client.post(f"/api/cases/{case_id}/validate", json={"confirmed": True})
+    assert denied.status_code == 403
+
+    _switch(client, AUDITOR)
+    validated = client.post(
+        f"/api/cases/{case_id}/validate",
+        json={"confirmed": True, "reason": "Evidencia y decision consistentes."},
     )
-    assert skipped.status_code == 409
-    forbidden = client.post(
-        f"/api/cases/{case_id}/status",
-        json={"status": "confirmed_fraud", "reason": "Documento alterado confirmado."},
-    )
-    assert forbidden.status_code == 409
+    assert validated.status_code == 200, validated.text
+    body = validated.json()
+    assert body["status"] == "definitive"
+    assert body["audit_validation"] == "confirmed"
+    assert body["audit_validated_by"] == AUDITOR
+    assert body["decision"] == "real"
+    assert body["is_definitive"] is True
 
-    # La escalación a supervisión exige una nota visible en el caso.
+    # El auditor no clasifica ni opera transiciones de caso.
+    cannot_close = client.post(
+        f"/api/cases/{case_id}/status",
+        json={"status": "in_review", "reason": "Intento sin permiso."},
+    )
+    assert cannot_close.status_code == 403
+
+    history = client.get(f"/api/cases/{case_id}/audit").json()
+    assert any(event["action"] == "case.closed" for event in history)
+    assert any(event["action"] == "case.validated" for event in history)
+
+
+def test_auditor_rejects_closure_and_case_returns(client: TestClient) -> None:
+    # Arrange
+    case_id = _closed_case(client)
+    _switch(client, AUDITOR)
+
+    # Act
+    missing = client.post(f"/api/cases/{case_id}/validate", json={"confirmed": False, "reason": ""})
+    rejected = client.post(
+        f"/api/cases/{case_id}/validate",
+        json={
+            "confirmed": False,
+            "reason": "La clasificacion no coincide con la evidencia revisada.",
+        },
+    )
+
+    # Assert
+    assert missing.status_code == 422
+    assert rejected.status_code == 200, rejected.text
+    body = rejected.json()
+    assert body["status"] == "returned"
+    assert body["audit_validation"] == "rejected"
+    assert (
+        body["audit_validation_note"] == "La clasificacion no coincide con la evidencia revisada."
+    )
+    assert body["decision"] is None
+    assert body["closed_at"] is None
+    notes = client.get(f"/api/cases/{case_id}/notes").json()
+    assert any("Devuelto por auditoria" in item["note"] for item in notes)
+    history = client.get(f"/api/cases/{case_id}/audit").json()
+    assert any(event["action"] == "case.returned" for event in history)
+
+    # El analista retoma el caso devuelto y lo cierra de nuevo.
+    _switch(client, ANALYST)
+    closed_again = _close(client, case_id, decision="real")
+    assert closed_again["status"] == "closed"
+    assert closed_again["decision"] == "real"
+
+
+def test_analyst_escalates_with_note_and_supervisor_closes(client: TestClient) -> None:
+    # Arrange
+    login(client)
+    _team(client)
+    case_id = analyze(client, assigned_to=ANALYST)["case"]["id"]
+    _switch(client, ANALYST)
+
+    # La escalación exige nota obligatoria.
     missing = client.post(
         f"/api/cases/{case_id}/status", json={"status": "escalated", "reason": ""}
     )
     assert missing.status_code == 422
-    escalated = client.post(
-        f"/api/cases/{case_id}/status",
-        json={"status": "escalated", "reason": "La textura no coincide con una foto real."},
-    )
-    assert escalated.status_code == 200
-    assert escalated.json()["status"] == "escalated"
-    assert escalated.json()["review_level"] == 2
 
+    # Act
+    escalated = _escalate(client, case_id)
+
+    # Assert
+    assert escalated["status"] == "escalated"
+    assert escalated["review_level"] == 2
     notes = client.get(f"/api/cases/{case_id}/notes").json()
     assert any("textura" in item["note"] for item in notes)
 
-
-def test_supervisor_escalates_to_audit_and_cannot_close(client: TestClient) -> None:
-    login(client)
-    create_user(client, email="analista@empresa.com", role="analyst")
-    create_user(client, email="supervisor@empresa.com", role="supervisor")
-    case_id = analyze(client, assigned_to="analista@empresa.com")["case"]["id"]
-    client.post("/api/auth/logout")
-
-    login(client, email="analista@empresa.com", password="Analista2026!")
-    client.post(
+    # Ya escalado, el analista no puede cerrarlo.
+    premature = client.post(
         f"/api/cases/{case_id}/status",
-        json={"status": "escalated", "reason": "Duda sobre la textura de la piel."},
+        json={"status": "closed", "reason": "Cierre indebido.", "decision": "fake"},
     )
-    client.post("/api/auth/logout")
+    assert premature.status_code == 409
 
-    login(client, email="supervisor@empresa.com", password="Analista2026!")
-    missing = client.post(f"/api/cases/{case_id}/status", json={"status": "audit", "reason": ""})
-    assert missing.status_code == 422
-    audit = client.post(
-        f"/api/cases/{case_id}/status",
-        json={"status": "audit", "reason": "La evidencia exige criterio de auditoría."},
-    )
-    assert audit.status_code == 200
-    assert audit.json()["status"] == "audit"
-    assert audit.json()["review_level"] == 3
+    _switch(client, SUPERVISOR)
+    closed = _close(client, case_id, decision="fake")
+    assert closed["closed_by"] == SUPERVISOR
+    assert closed["closed_by_role"] == "supervisor"
+    assert "supervisor" in closed["status_detail_label"]
 
-    # Aun en auditoría, el cierre corresponde al auditor.
-    forbidden = client.post(
-        f"/api/cases/{case_id}/status",
-        json={"status": "confirmed_fraud", "reason": "Cierre sin auditoría."},
+    # El supervisor tampoco valida el cierre.
+    assert (
+        client.post(f"/api/cases/{case_id}/validate", json={"confirmed": True}).status_code == 403
     )
-    assert forbidden.status_code == 403
 
     dashboard = client.get("/api/dashboard").json()
-    assert dashboard["status_distribution"]["audit"] == 1
-    assert dashboard["kpis"]["open_cases"] == 1
+    assert dashboard["status_distribution"]["closed"] == 1
+    assert dashboard["kpis"]["pending_validation"] == 1
+    assert dashboard["kpis"]["open_cases"] == 0
 
     history = client.get(f"/api/cases/{case_id}/audit").json()
     assert any(event["action"] == "case.escalated" for event in history)
-    assert any(event["action"] == "case.audit_requested" for event in history)
+    assert any(event["action"] == "case.closed" for event in history)
 
 
-def test_closed_case_can_be_reopened_only_by_admin(client: TestClient) -> None:
-    case_id = _flow_to_audit(client)
-
-    login(client, email="auditor@empresa.com", password="Analista2026!")
-    closed = client.post(
-        f"/api/cases/{case_id}/status",
-        json={"status": "confirmed_fraud", "reason": "Peritaje confirmo la alteracion."},
-    )
-    assert closed.status_code == 200
-    assert closed.json()["closed_at"]
-    client.post("/api/auth/logout")
-
-    login(client, email="analista@empresa.com", password="Analista2026!")
-    denied = client.post(
-        f"/api/cases/{case_id}/status",
-        json={"status": "in_review", "reason": "Nueva evidencia aportada por el cliente."},
-    )
-    assert denied.status_code == 403
-    client.post("/api/auth/logout")
-
-    login(client, email="supervisor@empresa.com", password="Analista2026!")
-    denied = client.post(
-        f"/api/cases/{case_id}/status",
-        json={"status": "in_review", "reason": "Nueva evidencia aportada por el cliente."},
-    )
-    assert denied.status_code == 403
-    client.post("/api/auth/logout")
-
+def test_close_requires_classification_and_observations(client: TestClient) -> None:
+    # Arrange
     login(client)
+    _team(client)
+    case_id = analyze(client, assigned_to=ANALYST)["case"]["id"]
+    _switch(client, ANALYST)
+
+    # Act
+    no_decision = client.post(
+        f"/api/cases/{case_id}/status",
+        json={"status": "closed", "reason": "Observacion suficiente."},
+    )
+    no_reason = client.post(
+        f"/api/cases/{case_id}/status",
+        json={"status": "closed", "reason": "", "decision": "fake"},
+    )
+    invalid = client.post(
+        f"/api/cases/{case_id}/status",
+        json={"status": "closed", "reason": "Observacion suficiente.", "decision": "quizas"},
+    )
+
+    # Assert
+    assert no_decision.status_code == 422
+    assert no_reason.status_code == 422
+    assert invalid.status_code == 422
+
+
+def test_analyst_cannot_close_a_case_assigned_to_someone_else(client: TestClient) -> None:
+    # Arrange
+    login(client)
+    _team(client)
+    create_user(client, email="analista2@empresa.com", role="analyst")
+    case_id = analyze(client, assigned_to=ANALYST)["case"]["id"]
+    _switch(client, "analista2@empresa.com")
+
+    # Act
+    response = client.post(
+        f"/api/cases/{case_id}/status",
+        json={"status": "closed", "reason": "Cierre sin ser el responsable.", "decision": "fake"},
+    )
+
+    # Assert
+    assert response.status_code == 403
+
+
+def test_validation_requires_a_closed_case(client: TestClient) -> None:
+    # Arrange
+    login(client)
+    case_id = analyze(client)["case"]["id"]
+
+    # Act
+    response = client.post(f"/api/cases/{case_id}/validate", json={"confirmed": True})
+
+    # Assert
+    assert response.status_code == 409
+
+
+def test_admin_closes_validates_and_reopens(client: TestClient) -> None:
+    # Arrange
+    login(client)
+    case_id = analyze(client)["case"]["id"]
+
+    # Act
+    closed = _close(client, case_id, decision="fake")
+    validated = client.post(f"/api/cases/{case_id}/validate", json={"confirmed": True})
     missing_reason = client.post(
         f"/api/cases/{case_id}/status",
         json={"status": "in_review", "reason": ""},
     )
-    assert missing_reason.status_code == 422
-
     reopened = client.post(
         f"/api/cases/{case_id}/status",
         json={"status": "in_review", "reason": "Nueva evidencia aportada por el cliente."},
     )
-    assert reopened.status_code == 200
-    assert reopened.json()["status"] == "in_review"
-    assert reopened.json()["closed_at"] is None
-    assert reopened.json()["closed_by"] is None
-    assert reopened.json()["resolution"] is None
 
-    history = client.get(f"/api/cases/{case_id}/audit")
-    assert any(event["action"] == "case.reopened" for event in history.json())
+    # Assert
+    assert closed["closed_by"] == ADMIN_EMAIL
+    assert closed["closed_by_role"] == "admin"
+    assert validated.status_code == 200
+    assert validated.json()["status"] == "definitive"
+    assert missing_reason.status_code == 422
+    assert reopened.status_code == 200, reopened.text
+    body = reopened.json()
+    assert body["status"] == "in_review"
+    assert body["closed_at"] is None
+    assert body["closed_by"] is None
+    assert body["decision"] is None
+    assert body["audit_validation"] is None
+    assert body["resolution"] is None
+    history = client.get(f"/api/cases/{case_id}/audit").json()
+    assert any(event["action"] == "case.reopened" for event in history)
 
 
-def test_auditor_closes_case_and_requires_reason(client: TestClient) -> None:
-    case_id = _flow_to_audit(client)
+def test_reopen_is_denied_to_non_admin(client: TestClient) -> None:
+    # Arrange: cierre del supervisor validado por el auditor.
+    case_id = _closed_case(client, closer="supervisor")
+    _switch(client, AUDITOR)
+    confirmed = client.post(f"/api/cases/{case_id}/validate", json={"confirmed": True})
+    assert confirmed.status_code == 200
 
-    login(client, email="auditor@empresa.com", password="Analista2026!")
+    # Act / Assert
+    for email in (ANALYST, SUPERVISOR, AUDITOR):
+        _switch(client, email)
+        denied = client.post(
+            f"/api/cases/{case_id}/status",
+            json={
+                "status": "in_review",
+                "reason": "Intento de reapertura sin permiso.",
+            },
+        )
+        assert denied.status_code == 403, f"{email}: {denied.text}"
+
+
+def test_auditor_reviews_closed_case_without_assigning_or_risk(
+    client: TestClient,
+) -> None:
+    # Arrange
+    case_id = _closed_case(client)
+    _switch(client, AUDITOR)
+
+    # Assert: lectura, nota y reporte; sin reasignar ni cambiar prioridad.
     assert client.get("/api/cases").status_code == 200
     assert client.get("/api/audit").status_code == 200
     note = client.post(
         f"/api/cases/{case_id}/notes", json={"note": "Revisado el borde del documento."}
     )
     assert note.status_code == 201
-
-    # El auditor no reasigna ni cambia prioridad.
-    assert (
-        client.post(
-            f"/api/cases/{case_id}/assign", json={"email": "auditor@empresa.com"}
-        ).status_code
-        == 403
-    )
+    assert client.post(f"/api/cases/{case_id}/assign", json={"email": ANALYST}).status_code == 403
     assert (
         client.post(
             f"/api/cases/{case_id}/risk",
@@ -502,38 +648,75 @@ def test_auditor_closes_case_and_requires_reason(client: TestClient) -> None:
         ).status_code
         == 403
     )
-
-    missing = client.post(
-        f"/api/cases/{case_id}/status",
-        json={"status": "confirmed_fraud", "reason": ""},
-    )
-    assert missing.status_code == 422
-    closed = client.post(
-        f"/api/cases/{case_id}/status",
-        json={"status": "confirmed_fraud", "reason": "Peritaje confirmo la alteracion."},
-    )
-    assert closed.status_code == 200
-    assert closed.json()["status"] == "confirmed_fraud"
-    assert closed.json()["closed_at"]
-    assert closed.json()["closed_by"] == "auditor@empresa.com"
-
-    # Cerrado, no puede reabrir.
-    denied = client.post(
-        f"/api/cases/{case_id}/status",
-        json={"status": "in_review", "reason": "Intento de reapertura sin permiso."},
-    )
-    assert denied.status_code == 403
-
     pdf = client.get(f"/api/cases/{case_id}/report")
     assert pdf.status_code == 200
     assert pdf.content.startswith(b"%PDF-")
-    assert (
-        client.post(
-            "/api/send-report",
-            json={"case_id": case_id, "recipients": ["jefe@empresa.com"]},
-        ).status_code
-        == 403
+
+
+def test_support_creates_cases_and_assigns_only_analysts(client: TestClient) -> None:
+    # Arrange
+    login(client)
+    _team(client)
+    _switch(client, SUPPORT)
+
+    # Act
+    assignable = client.get("/api/users/assignable")
+    case_id = analyze(client, assigned_to=ANALYST)["case"]["id"]
+    forbidden_responsible = client.post(
+        "/api/analyze",
+        files={"image": ("evidencia.jpg", _image_bytes(), "image/jpeg")},
+        data={"assigned_to": SUPERVISOR},
     )
+    forbidden_assign = client.post(f"/api/cases/{case_id}/assign", json={"email": SUPERVISOR})
+    allowed_assign = client.post(f"/api/cases/{case_id}/assign", json={"email": ANALYST})
+    forbidden_close = client.post(
+        f"/api/cases/{case_id}/status",
+        json={"status": "closed", "reason": "Cierre indebido.", "decision": "fake"},
+    )
+    forbidden_validate = client.post(f"/api/cases/{case_id}/validate", json={"confirmed": True})
+
+    # Assert
+    assert assignable.status_code == 200
+    assert [item["email"] for item in assignable.json()] == [ANALYST]
+    assert forbidden_responsible.status_code == 422
+    assert "analistas" in forbidden_responsible.json()["error"].lower()
+    assert forbidden_assign.status_code == 422
+    assert allowed_assign.status_code == 200
+    assert forbidden_close.status_code == 403
+    assert forbidden_validate.status_code == 403
+
+
+def test_cases_filter_by_responsible(client: TestClient) -> None:
+    # Arrange
+    login(client)
+    _team(client)
+    analyst_case = analyze(client, assigned_to=ANALYST)["case"]["id"]
+    supervisor_case = analyze(client, assigned_to=SUPERVISOR)["case"]["id"]
+    admin_case = analyze(client)["case"]["id"]
+
+    # Act
+    by_analyst = client.get("/api/cases", params={"assigned_to": ANALYST})
+    alias = client.get("/api/cases", params={"responsable": SUPERVISOR})
+    combined = client.get("/api/cases", params={"assigned_to": ANALYST, "status": "in_review"})
+    without_matches = client.get("/api/cases", params={"assigned_to": "nadie@empresa.com"})
+    exported = client.get("/api/cases/export", params={"assigned_to": ANALYST})
+    responsibles = client.get("/api/cases/responsibles")
+
+    # Assert
+    assert by_analyst.status_code == 200
+    assert [item["id"] for item in by_analyst.json()["items"]] == [analyst_case]
+    assert [item["id"] for item in alias.json()["items"]] == [supervisor_case]
+    assert [item["id"] for item in combined.json()["items"]] == [analyst_case]
+    assert without_matches.json()["total"] == 0
+    assert analyst_case in exported.text
+    assert supervisor_case not in exported.text
+    assert admin_case not in exported.text
+
+    assert responsibles.status_code == 200
+    emails = {item["email"] for item in responsibles.json()}
+    assert {ANALYST, SUPERVISOR, ADMIN_EMAIL} <= emails
+    assert AUDITOR not in emails
+    assert SUPPORT not in emails
 
 
 def test_only_admin_manages_users(client: TestClient) -> None:
@@ -576,6 +759,7 @@ def test_assign_and_change_risk_are_supervision_actions(client: TestClient) -> N
     create_user(client, email="supervisor3@empresa.com", role="supervisor")
     create_user(client, email="analista3@empresa.com", role="analyst")
     create_user(client, email="auditor3@empresa.com", role="auditor")
+    create_user(client, email="soporte3@empresa.com", role="support")
     case_id = analyze(client)["case"]["id"]
     client.post("/api/auth/logout")
 
@@ -584,9 +768,11 @@ def test_assign_and_change_risk_are_supervision_actions(client: TestClient) -> N
     assert assigned.status_code == 200
     assert assigned.json()["assigned_to"] == "analista3@empresa.com"
 
-    # Un auditor no puede ser responsable.
+    # Ni un auditor ni soporte TI pueden ser responsables.
     auditor = client.post(f"/api/cases/{case_id}/assign", json={"email": "auditor3@empresa.com"})
     assert auditor.status_code == 422
+    support = client.post(f"/api/cases/{case_id}/assign", json={"email": "soporte3@empresa.com"})
+    assert support.status_code == 422
 
     risk = client.post(
         f"/api/cases/{case_id}/risk",
