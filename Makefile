@@ -4,6 +4,15 @@
 
 SHELL := /bin/bash
 
+# En Windows, make debe ejecutar las recetas con Git Bash (rm, find, grep).
+ifeq ($(OS),Windows_NT)
+  ifneq ($(wildcard C:/PROGRA~1/Git/bin/bash.exe),)
+    SHELL := C:/PROGRA~1/Git/bin/bash.exe
+  else
+    SHELL := sh
+  endif
+endif
+
 PORT ?= 8000
 
 .DEFAULT_GOAL := help
