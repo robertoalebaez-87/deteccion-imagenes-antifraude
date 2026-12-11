@@ -1,0 +1,12 @@
+# Umbral de decision y parametros de calibracion (US-06, Hitos H3/H4).
+#
+# `threshold` es el valor inicial (0.50); el script scripts/evaluate.py lo
+# recalcula exclusivamente sobre el split "val" y reescribe este archivo.
+#
+# La calibracion busca un umbral `t` que cumpla simultaneamente:
+#   * Recall Fake >= target_recall  (0.70)
+#   * FPR Real   <= max_fpr         (0.05)
+threshold: 0.50
+calibrated_on: "val"
+target_recall: 0.70
+max_fpr: 0.05
