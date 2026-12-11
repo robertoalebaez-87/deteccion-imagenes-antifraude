@@ -15,8 +15,18 @@ endif
 
 PORT ?= 8000
 
+# Dataset y evaluacion (US-05 / US-06)
+DATASET ?= data/raw
+PROCESSED ?= data/processed
+MANIFEST ?= data/splits_manifest.json
+SCORES ?=
+THRESHOLD ?= config/threshold.yaml
+REPORT ?= reports/test_frozen.json
+SPLIT_ARGS ?=
+EVAL_ARGS ?=
+
 .DEFAULT_GOAL := help
-.PHONY: help install dev pre-commit-install pre-commit lint format format-check test test-e2e shots check build clean run serve serve-dev
+.PHONY: help install dev pre-commit-install pre-commit lint format format-check test test-e2e shots check build clean run serve serve-dev dataset evaluate
 
 help: ## Muestra esta ayuda
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
@@ -63,6 +73,13 @@ serve: ## Levanta la plataforma web (make serve PORT=8000)
 
 serve-dev: ## Levanta la plataforma con recarga automatica
 	uv run uvicorn deteccion_imagenes_antifraude.web:app --host 127.0.0.1 --port $(PORT) --reload
+
+dataset: ## Estandariza y divide Real/Fake en val/test (make dataset DATASET=data/raw)
+	uv run python scripts/split_dataset.py --input "$(DATASET)" --output-dir "$(PROCESSED)" --manifest "$(MANIFEST)" $(SPLIT_ARGS)
+
+evaluate: ## Calibra el umbral en val y evalua test (make evaluate SCORES=data/scores.json)
+	@test -n "$(SCORES)" || { printf 'Falta SCORES: JSON sha256 -> score. Ej.: make evaluate SCORES=data/scores.json\n' >&2; exit 2; }
+	uv run python scripts/evaluate.py --manifest "$(MANIFEST)" --config "$(THRESHOLD)" --report "$(REPORT)" --scores "$(SCORES)" $(EVAL_ARGS)
 
 clean: ## Limpia cachés y artefactos
 	rm -rf .pytest_cache .ruff_cache .mypy_cache dist build htmlcov .coverage
