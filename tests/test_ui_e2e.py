@@ -655,45 +655,107 @@ def test_inteligencia_bi_filtros_tema_y_explorador(
     assert browser_errors == [], "\n".join(browser_errors)
 
 
-def test_bi_vista_guardada_conserva_filtros(
+def _bookmark_id(page: Any, name: str) -> str:
+    option = page.locator("[data-bookmark-select] option", has_text=name).first
+    return option.get_attribute("value")
+
+
+def test_bi_vistas_guardadas_crud(
     browser_errors: list[str], page: Any, base_url: str, sample_image: Path
 ) -> None:
-    # Arrange: un caso y un filtro aplicado que debe sobrevivir en la vista.
+    # Arrange: un caso y un filtro aplicado que debe capturarse en la vista.
     _create_case(page, base_url, sample_image)
     _go(page, base_url, "bi")
     page.select_option("[data-bi-filters] [data-filter='risk']", "critical")
+    page.select_option("[data-bi-filters] [data-filter='status']", "pending")
     with page.expect_response(
         lambda response: (
-            "/api/analytics/overview" in response.url and "risk=critical" in response.url
+            "/api/analytics/overview" in response.url
+            and "risk=critical" in response.url
+            and "status=pending" in response.url
         )
     ):
         page.click("[data-bi-filters] button[type='submit']")
 
-    # Act: guardar la vista no navega ni llama a la API.
+    # Act: sin nombre no se guarda y el error es visible.
+    page.click("[data-bookmark-save]")
+    expect(page.get_by_text("Escribe un nombre para la vista.", exact=True)).to_be_visible()
+
+    # Act: guardar con nombre agrega la opción al selector de inmediato.
     page.fill("[data-bookmark-name]", "Críticos E2E")
     page.click("[data-bookmark-save]")
-    expect(page.get_by_text("Vista guardada en este navegador.", exact=True)).to_be_visible()
+    expect(page.get_by_text("Vista guardada correctamente.", exact=True)).to_be_visible()
+    expect(page.locator("[data-bookmark-select] option", has_text="Críticos E2E")).to_have_count(1)
     expect(page).to_have_url(re.compile(r"#/bi$"))
 
-    # Act: limpiar los filtros y abrir la vista guardada.
+    # Act: un nombre duplicado se rechaza (sin distinguir mayúsculas).
+    page.fill("[data-bookmark-name]", "críticos e2e")
+    page.click("[data-bookmark-save]")
+    expect(
+        page.get_by_text("Ya existe una vista llamada “críticos e2e”.", exact=True)
+    ).to_be_visible()
+
+    # Act: limpiar filtros los restablece también en el formulario.
     with page.expect_response(
         lambda response: (
             "/api/analytics/overview" in response.url and "risk=critical" not in response.url
         )
     ):
         page.click("[data-filter-reset]")
-    select = page.locator("[data-bookmark-select]")
-    bookmark_id = select.locator("option", has_text="Críticos E2E").first.get_attribute("value")
-    page.select_option("[data-bookmark-select]", value=bookmark_id)
+    expect(page.locator("[data-bi-filters] [data-filter='risk']")).to_have_value("")
+    expect(page.locator("[data-bi-filters] [data-filter='status']")).to_have_value("")
+
+    # Act: abrir la vista restaura los filtros y refresca el tablero.
+    page.select_option("[data-bookmark-select]", value=_bookmark_id(page, "Críticos E2E"))
     with page.expect_response(
         lambda response: (
-            "/api/analytics/overview" in response.url and "risk=critical" in response.url
+            "/api/analytics/overview" in response.url
+            and "risk=critical" in response.url
+            and "status=pending" in response.url
         )
     ):
         page.click("[data-bookmark-open]")
-
-    # Assert: el riesgo guardado vuelve a aplicarse.
     expect(page.locator("[data-bi-filters] [data-filter='risk']")).to_have_value("critical")
+    expect(page.locator("[data-bi-filters] [data-filter='status']")).to_have_value("pending")
+
+    # Act: editar el nombre actualiza la vista existente.
+    page.select_option("[data-bookmark-select]", value=_bookmark_id(page, "Críticos E2E"))
+    page.click("[data-bookmark-edit]")
+    expect(page.locator("[data-bookmark-name]")).to_have_value("Críticos E2E")
+    expect(page.locator("[data-bookmark-save]")).to_have_text("Actualizar vista")
+    page.fill("[data-bookmark-name]", "Críticos renombrada")
+    page.click("[data-bookmark-save]")
+    expect(page.get_by_text("Vista actualizada.", exact=True)).to_be_visible()
+    expect(
+        page.locator("[data-bookmark-select] option", has_text="Críticos renombrada")
+    ).to_have_count(1)
+    expect(page.locator("[data-bookmark-select] option", has_text="Críticos E2E")).to_have_count(0)
+
+    # Act: eliminar quita la vista del selector.
+    page.select_option("[data-bookmark-select]", value=_bookmark_id(page, "Críticos renombrada"))
+    page.click("[data-bookmark-delete]")
+    expect(page.get_by_text("Vista “Críticos renombrada” eliminada.", exact=True)).to_be_visible()
+    expect(
+        page.locator("[data-bookmark-select] option", has_text="Críticos renombrada")
+    ).to_have_count(0)
+    assert browser_errors == [], "\n".join(browser_errors)
+
+
+def test_bi_guardar_vista_en_operacion_y_riesgo(
+    browser_errors: list[str], page: Any, base_url: str, sample_image: Path
+) -> None:
+    _create_case(page, base_url, sample_image)
+    for route, name in (("operations", "Operación E2E"), ("risk", "Riesgo E2E")):
+        _go(page, base_url, route)
+        page.fill("[data-bookmark-name]", name)
+        page.click("[data-bookmark-save]")
+        # El aviso anterior puede seguir visible: valida el más reciente.
+        expect(page.get_by_text("Vista guardada correctamente.", exact=True).last).to_be_visible()
+        expect(page.locator("[data-bookmark-select] option", has_text=name)).to_have_count(1)
+        # Elimina la vista para no contaminar las demás pruebas.
+        page.select_option("[data-bookmark-select]", value=_bookmark_id(page, name))
+        page.click("[data-bookmark-delete]")
+        expect(page.locator("[data-bookmark-select] option", has_text=name)).to_have_count(0)
     assert browser_errors == [], "\n".join(browser_errors)
 
 

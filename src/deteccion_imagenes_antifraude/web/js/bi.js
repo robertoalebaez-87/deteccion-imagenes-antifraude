@@ -366,31 +366,39 @@ export function filterBar({ filters, responsibles = [], compact = false }) {
   `;
 }
 
+export function readFilterForm(scope, fallback = {}) {
+  const form = scope.querySelector("[data-bi-filters]");
+  const value = (key, def) => form?.querySelector(`[data-filter='${key}']`)?.value ?? def;
+  return {
+    days: Number(value("days", fallback.days || 30)),
+    risk: String(value("risk", fallback.risk || "")),
+    status: String(value("status", fallback.status || "")),
+    result: String(value("result", fallback.result || "")),
+    assigned_to: String(value("assigned_to", fallback.assigned_to || "")),
+  };
+}
+
+export function applyFiltersToForm(scope, filters) {
+  const form = scope.querySelector("[data-bi-filters]");
+  if (!form) return;
+  form.querySelectorAll("[data-filter]").forEach((field) => {
+    field.value = String(filters?.[field.dataset.filter] ?? "");
+  });
+}
+
 export function wireFilterBar(scope, filters, onChange) {
   const form = scope.querySelector("[data-bi-filters]");
   if (!form) return;
-  const read = () => {
-    const data = new FormData();
-    form.querySelectorAll("[data-filter]").forEach((field) => {
-      data.set(field.dataset.filter, field.value);
-    });
-    return {
-      days: Number(data.get("days") || filters.days || 30),
-      risk: String(data.get("risk") || ""),
-      status: String(data.get("status") || ""),
-      result: String(data.get("result") || ""),
-      assigned_to: String(data.get("assigned_to") || ""),
-    };
-  };
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    const next = read();
+    const next = readFilterForm(scope, filters);
     saveFilters(next);
     onChange(next);
   });
   form.querySelector("[data-filter-reset]")?.addEventListener("click", () => {
     const next = defaultFilters();
     saveFilters(next);
+    applyFiltersToForm(scope, next);
     onChange(next);
   });
 }
@@ -404,54 +412,104 @@ export async function loadResponsibles(api) {
 }
 
 /* --------------------------------------------------------- vistas guardadas */
-export function listBookmarks() {
+const BOOKMARK_LIMIT = 12;
+
+function readBookmarks() {
   try {
     const parsed = JSON.parse(localStorage.getItem(BOOKMARKS_KEY) || "[]");
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed)
+      ? parsed.filter((item) => item && item.id && item.name && item.route)
+      : [];
   } catch {
     return [];
   }
 }
 
-export function saveBookmark(name, route, filters) {
-  const bookmarks = listBookmarks();
-  bookmarks.unshift({
-    id: `${Date.now()}`,
-    name: String(name || "Vista sin nombre").slice(0, 60),
+function persistBookmarks(bookmarks) {
+  try {
+    localStorage.setItem(BOOKMARKS_KEY, JSON.stringify(bookmarks.slice(0, BOOKMARK_LIMIT)));
+    return { ok: true };
+  } catch {
+    return {
+      ok: false,
+      error: "El navegador bloqueó el almacenamiento local: no se pudieron guardar las vistas.",
+    };
+  }
+}
+
+export function listBookmarks() {
+  return readBookmarks();
+}
+
+export function normalizeBookmarkFilters(filters) {
+  return {
+    days: Number(filters?.days) || 30,
+    risk: String(filters?.risk || ""),
+    status: String(filters?.status || ""),
+    result: String(filters?.result || ""),
+    assigned_to: String(filters?.assigned_to || ""),
+  };
+}
+
+export function saveBookmark({ id = "", name, route, filters }) {
+  const cleanName = String(name || "").trim();
+  if (!cleanName) {
+    return { ok: false, error: "Escribe un nombre para la vista." };
+  }
+  const bookmarks = readBookmarks();
+  const duplicate = bookmarks.find(
+    (item) => item.id !== id && item.name.trim().toLowerCase() === cleanName.toLowerCase(),
+  );
+  if (duplicate) {
+    return { ok: false, error: `Ya existe una vista llamada “${cleanName}”.` };
+  }
+  const item = {
+    id: id || `view-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    name: cleanName.slice(0, 60),
     route,
-    filters: { ...filters },
-  });
-  localStorage.setItem(BOOKMARKS_KEY, JSON.stringify(bookmarks.slice(0, 12)));
+    filters: normalizeBookmarkFilters(filters),
+    updated_at: new Date().toISOString(),
+  };
+  const next = id
+    ? bookmarks.map((entry) => (entry.id === id ? item : entry))
+    : [item, ...bookmarks];
+  const persisted = persistBookmarks(next);
+  if (!persisted.ok) return persisted;
+  return { ok: true, item, created: !id };
 }
 
 export function removeBookmark(id) {
-  localStorage.setItem(
-    BOOKMARKS_KEY,
-    JSON.stringify(listBookmarks().filter((item) => item.id !== id)),
-  );
+  const bookmarks = readBookmarks();
+  const next = bookmarks.filter((item) => item.id !== id);
+  if (next.length === bookmarks.length) {
+    return { ok: false, error: "La vista seleccionada ya no existe." };
+  }
+  const persisted = persistBookmarks(next);
+  if (!persisted.ok) return persisted;
+  return { ok: true };
 }
 
-export function bookmarkBar({ route, filters, showSave = true }) {
-  const items = listBookmarks();
+function bookmarkOption(item) {
+  return `<option value="${esc(item.id)}">${esc(item.name)} · ${esc(
+    item.route.replace("#/", ""),
+  )}</option>`;
+}
+
+export function bookmarkBar({ showSave = true } = {}) {
   return `
     <div class="bi-views" data-bi-views>
       <div class="bi-views__saved">
         <label class="bi-filter">
           <span>Vistas guardadas</span>
-          <select data-bookmark-select>
+          <select data-bookmark-select aria-label="Vistas guardadas">
             <option value="">Selecciona una vista</option>
-            ${items
-              .map(
-                (item) =>
-                  `<option value="${esc(item.id)}">${esc(item.name)} · ${esc(
-                    item.route.replace("#/", ""),
-                  )}</option>`,
-              )
-              .join("")}
+            ${readBookmarks().map(bookmarkOption).join("")}
           </select>
         </label>
-        <button class="btn btn--ghost btn--sm" type="button" data-bookmark-open>
-          Abrir
+        <button class="btn btn--ghost btn--sm" type="button" data-bookmark-open>Abrir</button>
+        <button class="btn btn--ghost btn--sm" type="button" data-bookmark-edit>Editar</button>
+        <button class="btn btn--ghost btn--sm" type="button" data-bookmark-delete>
+          Eliminar
         </button>
       </div>
       ${
@@ -462,6 +520,9 @@ export function bookmarkBar({ route, filters, showSave = true }) {
               <button class="btn btn--ghost btn--sm" type="button" data-bookmark-save>
                 Guardar vista
               </button>
+              <button class="btn btn--ghost btn--sm" type="button" data-bookmark-cancel hidden>
+                Cancelar
+              </button>
             </div>`
           : ""
       }
@@ -470,43 +531,106 @@ export function bookmarkBar({ route, filters, showSave = true }) {
 }
 
 export function wireBookmarks(scope, { route, getFilters, onApply }) {
-  const select = scope.querySelector("[data-bookmark-select]");
-  scope.querySelector("[data-bookmark-open]")?.addEventListener("click", () => {
-    const item = listBookmarks().find((entry) => entry.id === select?.value);
-    if (!item) {
-      toast("Selecciona una vista guardada.", "warn");
+  const bar = scope.querySelector("[data-bi-views]");
+  if (!bar) return;
+  const select = bar.querySelector("[data-bookmark-select]");
+  const input = bar.querySelector("[data-bookmark-name]");
+  const saveButton = bar.querySelector("[data-bookmark-save]");
+  const cancelButton = bar.querySelector("[data-bookmark-cancel]");
+  let editingId = "";
+
+  const selected = () => readBookmarks().find((item) => item.id === select?.value);
+
+  const resetEditor = () => {
+    editingId = "";
+    if (input) input.value = "";
+    if (saveButton) saveButton.textContent = "Guardar vista";
+    if (cancelButton) cancelButton.hidden = true;
+  };
+
+  const refresh = (selectedId = "") => {
+    if (!select) return;
+    select.innerHTML = `
+      <option value="">Selecciona una vista</option>
+      ${readBookmarks().map(bookmarkOption).join("")}
+    `;
+    select.value = readBookmarks().some((item) => item.id === selectedId) ? selectedId : "";
+  };
+
+  // Delegación de eventos: el manejador sobrevive a cualquier re-render interno.
+  bar.addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+
+    if (button.matches("[data-bookmark-open]")) {
+      const item = selected();
+      if (!item) {
+        toast("Selecciona una vista guardada.", "warn");
+        return;
+      }
+      saveFilters(item.filters);
+      applyFiltersToForm(scope, item.filters);
+      if (item.route === route) onApply?.(item.filters);
+      else window.location.hash = item.route;
+      toast(`Vista “${item.name}” abierta.`, "ok");
       return;
     }
-    saveFilters(item.filters);
-    window.location.hash = item.route;
-    if (item.route === route) onApply?.(item.filters);
-  });
-  scope.querySelector("[data-bookmark-save]")?.addEventListener("click", () => {
-    const input = scope.querySelector("[data-bookmark-name]");
-    // Los filtros cambian sin volver a montar la vista: lee el estado vigente.
-    saveBookmark(input?.value, route, getFilters());
-    if (input) input.value = "";
-    toast("Vista guardada en este navegador.", "ok");
-    refreshBookmarks(scope);
-  });
-}
 
-function refreshBookmarks(scope) {
-  const select = scope.querySelector("[data-bookmark-select]");
-  if (!select) return;
-  const current = select.value;
-  select.innerHTML = `
-    <option value="">Selecciona una vista</option>
-    ${listBookmarks()
-      .map(
-        (item) =>
-          `<option value="${esc(item.id)}">${esc(item.name)} · ${esc(
-            item.route.replace("#/", ""),
-          )}</option>`,
-      )
-      .join("")}
-  `;
-  select.value = current;
+    if (button.matches("[data-bookmark-edit]")) {
+      const item = selected();
+      if (!item) {
+        toast("Selecciona una vista guardada.", "warn");
+        return;
+      }
+      editingId = item.id;
+      if (input) {
+        input.value = item.name;
+        input.focus();
+      }
+      applyFiltersToForm(scope, item.filters);
+      if (saveButton) saveButton.textContent = "Actualizar vista";
+      if (cancelButton) cancelButton.hidden = false;
+      return;
+    }
+
+    if (button.matches("[data-bookmark-delete]")) {
+      const item = selected();
+      if (!item) {
+        toast("Selecciona una vista guardada.", "warn");
+        return;
+      }
+      const result = removeBookmark(item.id);
+      if (!result.ok) {
+        toast(result.error, "error");
+        return;
+      }
+      if (editingId === item.id) resetEditor();
+      refresh();
+      toast(`Vista “${item.name}” eliminada.`, "ok");
+      return;
+    }
+
+    if (button.matches("[data-bookmark-save]")) {
+      const result = saveBookmark({
+        id: editingId,
+        name: input?.value,
+        route,
+        filters: readFilterForm(scope, getFilters()),
+      });
+      if (!result.ok) {
+        toast(result.error, "error");
+        return;
+      }
+      toast(result.created ? "Vista guardada correctamente." : "Vista actualizada.", "ok");
+      refresh(result.item.id);
+      resetEditor();
+      return;
+    }
+
+    if (button.matches("[data-bookmark-cancel]")) {
+      resetEditor();
+    }
+  });
 }
 
 /* --------------------------------------------------------------- métricas */

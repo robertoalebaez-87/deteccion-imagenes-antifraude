@@ -60,7 +60,7 @@ export async function mountBi(host, ctx, config) {
       actions: config.actions || "",
     })}
     <div data-bi-filter-host>${filterBar({ filters, responsibles })}</div>
-    ${bookmarkBar({ route: `#/${config.active}`, filters })}
+    ${bookmarkBar()}
     ${canExport ? `<div class="bi-toolbar">${exportMenu()}</div>` : ""}
     <div data-bi-body>${skeletonTable(10)}</div>
   `;
