@@ -148,7 +148,7 @@ def _register_routes(app: FastAPI) -> None:
     # Compatibilidad: mismos paths y forma de respuesta que el piloto.
     app.include_router(legacy.router)
 
-    @app.get("/health", include_in_schema=False)
+    @app.get("/health", summary="Estado del servicio (compatibilidad)", tags=["Compatibilidad"])
     def health() -> dict[str, str]:
         return {"status": "ok", "version": __version__}
 
