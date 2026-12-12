@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import re
 import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -266,6 +267,47 @@ def test_openapi_exposes_documented_routes(client: TestClient) -> None:
     ):
         assert path in paths
     assert "cookieAuth" in response.json()["components"]["securitySchemes"]
+
+
+# ------------------------------------------------------------------ US-07
+def test_us07_health_operativo_y_documentado(client: TestClient) -> None:
+    # Act
+    response = client.get("/health")
+
+    # Assert — operativo
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"
+
+    # Assert — documentado en OpenAPI
+    paths = client.get("/api/openapi.json").json()["paths"]
+    assert "/health" in paths
+    assert "get" in paths["/health"]
+
+
+def test_us07_predict_respuesta_auditable(client: TestClient) -> None:
+    login(client)
+
+    # Act
+    response = client.post(
+        "/predict",
+        files={"image": ("foto.jpg", _image_bytes(), "image/jpeg")},
+    )
+
+    # Assert — etiqueta, score, hash SHA-256, version de modelo, tau y timestamp
+    assert response.status_code == 200
+    body = response.json()
+    assert body["label"] in {"real", "fake"}
+    assert 0.0 <= float(body["score"]) <= 1.0
+    assert re.fullmatch(r"[a-f0-9]{64}", body["image_hash"])
+    assert body["model_version"]
+    assert 0.0 <= float(body["threshold"]) <= 1.0
+    assert body["created_at"]
+
+
+def test_us07_predict_documentado_en_openapi(client: TestClient) -> None:
+    paths = client.get("/api/openapi.json").json()["paths"]
+    assert "/predict" in paths
+    assert "post" in paths["/predict"]
 
 
 def test_asgi_entrypoint_registers_analytics_routes() -> None:
