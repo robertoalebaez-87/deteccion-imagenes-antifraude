@@ -742,7 +742,7 @@ def test_inventario_de_licencias_menciona_el_modelo() -> None:
     content = (_PROJECT_ROOT / "docs" / "inventario_licencias.md").read_text(encoding="utf-8")
 
     # Assert
-    assert "kingloo1/deepfake-model" in content
+    assert "king1oo1/deepfake-model" in content
     assert "Apache-2.0" in content
 
 

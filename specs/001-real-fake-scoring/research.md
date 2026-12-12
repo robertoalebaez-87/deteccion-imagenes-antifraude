@@ -14,7 +14,7 @@ Todas las incógnitas del contexto técnico quedan resueltas aquí. Sin marcador
 ## R2. Fuente de respaldo
 
 - **Decision**: Un Space de Hugging Face vía `gradio-client`
-  (`shoaibliaq/deepfake-detector-api-v2`) como fallback, **opt-in** (deshabilitado por defecto),
+  (`shoaibliaqat/deepfake-detector-api-v2`) como fallback, **opt-in** (deshabilitado por defecto),
   solo si el modelo local no está disponible, el respaldo está habilitado explícitamente y hay
   `HF_TOKEN`. El resultado marca `source = "external"`.
 - **Rationale**: mantiene continuidad operativa sin comprometer el camino primario local.
