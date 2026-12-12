@@ -469,7 +469,7 @@ export function bookmarkBar({ route, filters, showSave = true }) {
   `;
 }
 
-export function wireBookmarks(scope, { route, filters, onApply }) {
+export function wireBookmarks(scope, { route, getFilters, onApply }) {
   const select = scope.querySelector("[data-bookmark-select]");
   scope.querySelector("[data-bookmark-open]")?.addEventListener("click", () => {
     const item = listBookmarks().find((entry) => entry.id === select?.value);
@@ -483,7 +483,8 @@ export function wireBookmarks(scope, { route, filters, onApply }) {
   });
   scope.querySelector("[data-bookmark-save]")?.addEventListener("click", () => {
     const input = scope.querySelector("[data-bookmark-name]");
-    saveBookmark(input?.value, route, filters);
+    // Los filtros cambian sin volver a montar la vista: lee el estado vigente.
+    saveBookmark(input?.value, route, getFilters());
     if (input) input.value = "";
     toast("Vista guardada en este navegador.", "ok");
     refreshBookmarks(scope);

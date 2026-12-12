@@ -86,7 +86,7 @@ export async function mountBi(host, ctx, config) {
   });
   wireBookmarks(host, {
     route: `#/${config.active}`,
-    filters,
+    getFilters: () => filters,
     onApply: (next) => {
       filters = next;
       refresh();

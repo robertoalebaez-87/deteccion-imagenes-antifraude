@@ -655,6 +655,48 @@ def test_inteligencia_bi_filtros_tema_y_explorador(
     assert browser_errors == [], "\n".join(browser_errors)
 
 
+def test_bi_vista_guardada_conserva_filtros(
+    browser_errors: list[str], page: Any, base_url: str, sample_image: Path
+) -> None:
+    # Arrange: un caso y un filtro aplicado que debe sobrevivir en la vista.
+    _create_case(page, base_url, sample_image)
+    _go(page, base_url, "bi")
+    page.select_option("[data-bi-filters] [data-filter='risk']", "critical")
+    with page.expect_response(
+        lambda response: (
+            "/api/analytics/overview" in response.url and "risk=critical" in response.url
+        )
+    ):
+        page.click("[data-bi-filters] button[type='submit']")
+
+    # Act: guardar la vista no navega ni llama a la API.
+    page.fill("[data-bookmark-name]", "Críticos E2E")
+    page.click("[data-bookmark-save]")
+    expect(page.get_by_text("Vista guardada en este navegador.", exact=True)).to_be_visible()
+    expect(page).to_have_url(re.compile(r"#/bi$"))
+
+    # Act: limpiar los filtros y abrir la vista guardada.
+    with page.expect_response(
+        lambda response: (
+            "/api/analytics/overview" in response.url and "risk=critical" not in response.url
+        )
+    ):
+        page.click("[data-filter-reset]")
+    select = page.locator("[data-bookmark-select]")
+    bookmark_id = select.locator("option", has_text="Críticos E2E").first.get_attribute("value")
+    page.select_option("[data-bookmark-select]", value=bookmark_id)
+    with page.expect_response(
+        lambda response: (
+            "/api/analytics/overview" in response.url and "risk=critical" in response.url
+        )
+    ):
+        page.click("[data-bookmark-open]")
+
+    # Assert: el riesgo guardado vuelve a aplicarse.
+    expect(page.locator("[data-bi-filters] [data-filter='risk']")).to_have_value("critical")
+    assert browser_errors == [], "\n".join(browser_errors)
+
+
 def test_analisis_por_url_con_vista_previa(
     browser_errors: list[str],
     page: Any,
