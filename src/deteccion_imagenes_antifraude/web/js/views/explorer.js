@@ -25,9 +25,12 @@ import {
 import {
   biHeader,
   biTabs,
+  bookmarkBar,
+  dateDaysAgo,
   exportMenu,
   filtersToQuery,
   loadFilters,
+  wireBookmarks,
 } from "../bi.js";
 
 const DEFAULTS = {
@@ -136,6 +139,7 @@ export async function renderExplorer(host, ctx) {
         <div class="bi-chip-row" data-active-filters></div>
       </div>
     </section>
+    <div style="margin-top:16px">${bookmarkBar()}</div>
     <section class="card" style="margin-top:16px">
       <div data-table>${skeletonTable(8)}</div>
       <div class="pagination" data-pagination hidden></div>
@@ -293,6 +297,42 @@ export async function renderExplorer(host, ctx) {
     });
   };
 
+  const syncForm = () => {
+    Object.keys(DEFAULTS).forEach((key) => {
+      if (key === "page" || key === "page_size") return;
+      const field = host.querySelector(`[data-filter="${key}"]`);
+      if (field) field.value = filters[key] ?? DEFAULTS[key];
+    });
+  };
+
+  const applySavedView = (next) => {
+    const mapped = { ...next };
+    if (!mapped.date_from && !mapped.date_to && mapped.days) {
+      mapped.date_from = dateDaysAgo(mapped.days);
+    }
+    Object.assign(filters, DEFAULTS, {
+      q: mapped.q || "",
+      hash: mapped.hash || "",
+      status: mapped.status || "",
+      risk: mapped.risk || "",
+      result: mapped.result || "",
+      assigned_to: mapped.assigned_to || "",
+      date_from: mapped.date_from || "",
+      date_to: mapped.date_to || "",
+      sort: mapped.sort || DEFAULTS.sort,
+      page: 1,
+      page_size: filters.page_size,
+    });
+    syncForm();
+    load();
+  };
+
+  wireBookmarks(host, {
+    route: "#/explorer",
+    getFilters: () => ({ ...filters }),
+    onApply: applySavedView,
+  });
+
   await load();
 }
 
@@ -363,7 +403,7 @@ function readParams() {
   const raw = location.hash.split("?")[1] || "";
   const params = new URLSearchParams(raw);
   const parsed = {};
-  ["q", "status", "risk", "result", "assigned_to", "hash", "date_from", "date_to"].forEach(
+  ["q", "status", "risk", "result", "assigned_to", "hash", "date_from", "date_to", "sort"].forEach(
     (key) => {
       const value = params.get(key);
       if (value) parsed[key] = value;
@@ -374,9 +414,9 @@ function readParams() {
 
 function writeParams(filters) {
   const params = new URLSearchParams();
-  ["q", "status", "risk", "result", "assigned_to", "hash", "date_from", "date_to"].forEach(
+  ["q", "status", "risk", "result", "assigned_to", "hash", "date_from", "date_to", "sort"].forEach(
     (key) => {
-      if (filters[key]) params.set(key, filters[key]);
+      if (filters[key] && filters[key] !== DEFAULTS[key]) params.set(key, filters[key]);
     },
   );
   const encoded = params.toString();

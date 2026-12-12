@@ -22,6 +22,61 @@ export const BI_TABS = [
 
 const FILTERS_KEY = "antifraude:bi-filters";
 const BOOKMARKS_KEY = "antifraude:bi-bookmarks";
+
+/**
+ * Vistas predeterminadas: combinaciones curadas para recorrer el proyecto de
+ * lo general a lo específico. No se guardan en el navegador ni se editan.
+ */
+export const PRESET_VIEWS = [
+  {
+    id: "preset:bi-pulse",
+    name: "Resumen · Pulso de 30 días",
+    route: "#/bi",
+    filters: { days: 30 },
+  },
+  {
+    id: "preset:bi-year",
+    name: "Resumen · Histórico de 12 meses",
+    route: "#/bi",
+    filters: { days: 365 },
+  },
+  {
+    id: "preset:operations-week",
+    name: "Operación · Semana en curso",
+    route: "#/operations",
+    filters: { days: 7 },
+  },
+  {
+    id: "preset:operations-critical",
+    name: "Operación · Críticos pendientes",
+    route: "#/operations",
+    filters: { days: 30, risk: "critical", status: "pending" },
+  },
+  {
+    id: "preset:risk-quarter",
+    name: "Riesgo · Crítico del trimestre",
+    route: "#/risk",
+    filters: { days: 90, risk: "critical" },
+  },
+  {
+    id: "preset:risk-review",
+    name: "Riesgo · Alta prioridad en revisión",
+    route: "#/risk",
+    filters: { days: 30, risk: "high", status: "in_review" },
+  },
+  {
+    id: "preset:explorer-fake",
+    name: "Explorador · Clasificados Fake (90 días)",
+    route: "#/explorer",
+    filters: { days: 90, result: "fake" },
+  },
+  {
+    id: "preset:explorer-year",
+    name: "Explorador · Último año",
+    route: "#/explorer",
+    filters: { days: 365, sort: "newest" },
+  },
+];
 const RANGES = [
   { days: 7, label: "7 días" },
   { days: 30, label: "30 días" },
@@ -442,13 +497,43 @@ export function listBookmarks() {
 }
 
 export function normalizeBookmarkFilters(filters) {
-  return {
+  const normalized = {
     days: Number(filters?.days) || 30,
     risk: String(filters?.risk || ""),
     status: String(filters?.status || ""),
     result: String(filters?.result || ""),
     assigned_to: String(filters?.assigned_to || ""),
   };
+  // El explorador usa además búsqueda, hash, fechas y orden.
+  ["q", "hash", "date_from", "date_to", "sort"].forEach((key) => {
+    if (filters?.[key]) normalized[key] = String(filters[key]);
+  });
+  return normalized;
+}
+
+export function dateDaysAgo(days) {
+  const ms = Math.max(1, Number(days) || 30) * 86400000;
+  return new Date(Date.now() - ms).toISOString().slice(0, 10);
+}
+
+/** Convierte una vista en los parámetros que entiende el explorador. */
+export function explorerQuery(filters) {
+  const params = new URLSearchParams();
+  ["q", "hash", "status", "risk", "result", "assigned_to", "date_from", "date_to", "sort"].forEach(
+    (key) => {
+      if (filters?.[key]) params.set(key, String(filters[key]));
+    },
+  );
+  if (!filters?.date_from && !filters?.date_to && filters?.days) {
+    params.set("date_from", dateDaysAgo(filters.days));
+  }
+  return params.toString();
+}
+
+function routeWithFilters(route, filters) {
+  if (route !== "#/explorer") return route;
+  const query = explorerQuery(filters);
+  return query ? `${route}?${query}` : route;
 }
 
 export function saveBookmark({ id = "", name, route, filters }) {
@@ -457,7 +542,7 @@ export function saveBookmark({ id = "", name, route, filters }) {
     return { ok: false, error: "Escribe un nombre para la vista." };
   }
   const bookmarks = readBookmarks();
-  const duplicate = bookmarks.find(
+  const duplicate = [...PRESET_VIEWS, ...bookmarks].find(
     (item) => item.id !== id && item.name.trim().toLowerCase() === cleanName.toLowerCase(),
   );
   if (duplicate) {
@@ -495,6 +580,21 @@ function bookmarkOption(item) {
   )}</option>`;
 }
 
+function bookmarkOptions(selectedId = "") {
+  const saved = readBookmarks();
+  return `
+    <option value="">Selecciona una vista</option>
+    <optgroup label="Predeterminadas">
+      ${PRESET_VIEWS.map(bookmarkOption).join("")}
+    </optgroup>
+    ${
+      saved.length
+        ? `<optgroup label="Mis vistas">${saved.map(bookmarkOption).join("")}</optgroup>`
+        : ""
+    }
+  `;
+}
+
 export function bookmarkBar({ showSave = true } = {}) {
   return `
     <div class="bi-views" data-bi-views>
@@ -502,8 +602,7 @@ export function bookmarkBar({ showSave = true } = {}) {
         <label class="bi-filter">
           <span>Vistas guardadas</span>
           <select data-bookmark-select aria-label="Vistas guardadas">
-            <option value="">Selecciona una vista</option>
-            ${readBookmarks().map(bookmarkOption).join("")}
+            ${bookmarkOptions()}
           </select>
         </label>
         <button class="btn btn--ghost btn--sm" type="button" data-bookmark-open>Abrir</button>
@@ -539,7 +638,9 @@ export function wireBookmarks(scope, { route, getFilters, onApply }) {
   const cancelButton = bar.querySelector("[data-bookmark-cancel]");
   let editingId = "";
 
-  const selected = () => readBookmarks().find((item) => item.id === select?.value);
+  const selected = () =>
+    PRESET_VIEWS.find((item) => item.id === select?.value) ||
+    readBookmarks().find((item) => item.id === select?.value);
 
   const resetEditor = () => {
     editingId = "";
@@ -550,11 +651,11 @@ export function wireBookmarks(scope, { route, getFilters, onApply }) {
 
   const refresh = (selectedId = "") => {
     if (!select) return;
-    select.innerHTML = `
-      <option value="">Selecciona una vista</option>
-      ${readBookmarks().map(bookmarkOption).join("")}
-    `;
-    select.value = readBookmarks().some((item) => item.id === selectedId) ? selectedId : "";
+    select.innerHTML = bookmarkOptions();
+    const exists = [...PRESET_VIEWS, ...readBookmarks()].some(
+      (item) => item.id === selectedId,
+    );
+    select.value = exists ? selectedId : "";
   };
 
   // Delegación de eventos: el manejador sobrevive a cualquier re-render interno.
@@ -571,7 +672,7 @@ export function wireBookmarks(scope, { route, getFilters, onApply }) {
       saveFilters(item.filters);
       applyFiltersToForm(scope, item.filters);
       if (item.route === route) onApply?.(item.filters);
-      else window.location.hash = item.route;
+      else window.location.hash = routeWithFilters(item.route, item.filters);
       toast(`Vista “${item.name}” abierta.`, "ok");
       return;
     }
@@ -580,6 +681,10 @@ export function wireBookmarks(scope, { route, getFilters, onApply }) {
       const item = selected();
       if (!item) {
         toast("Selecciona una vista guardada.", "warn");
+        return;
+      }
+      if (PRESET_VIEWS.some((preset) => preset.id === item.id)) {
+        toast("Las vistas predeterminadas no se pueden editar ni eliminar.", "warn");
         return;
       }
       editingId = item.id;
@@ -597,6 +702,10 @@ export function wireBookmarks(scope, { route, getFilters, onApply }) {
       const item = selected();
       if (!item) {
         toast("Selecciona una vista guardada.", "warn");
+        return;
+      }
+      if (PRESET_VIEWS.some((preset) => preset.id === item.id)) {
+        toast("Las vistas predeterminadas no se pueden editar ni eliminar.", "warn");
         return;
       }
       const result = removeBookmark(item.id);

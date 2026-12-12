@@ -741,6 +741,66 @@ def test_bi_vistas_guardadas_crud(
     assert browser_errors == [], "\n".join(browser_errors)
 
 
+def test_bi_vistas_predeterminadas_cubren_tableros(
+    browser_errors: list[str], page: Any, base_url: str, sample_image: Path
+) -> None:
+    # Arrange
+    _create_case(page, base_url, sample_image)
+    _go(page, base_url, "bi")
+    presets = page.locator("[data-bookmark-select] optgroup[label='Predeterminadas'] option")
+    assert presets.count() >= 6
+
+    # Act/Assert: cada tablero abre una vista predeterminada coherente.
+    page.select_option("[data-bookmark-select]", value="preset:bi-year")
+    with page.expect_response(
+        lambda response: "/api/analytics/overview" in response.url and "days=365" in response.url
+    ):
+        page.click("[data-bookmark-open]")
+
+    _go(page, base_url, "operations")
+    page.select_option("[data-bookmark-select]", value="preset:operations-critical")
+    with page.expect_response(
+        lambda response: (
+            "/api/analytics/overview" in response.url
+            and "risk=critical" in response.url
+            and "status=pending" in response.url
+        )
+    ):
+        page.click("[data-bookmark-open]")
+
+    _go(page, base_url, "risk")
+    page.select_option("[data-bookmark-select]", value="preset:risk-quarter")
+    with page.expect_response(
+        lambda response: (
+            "/api/analytics/risk" in response.url
+            and "days=90" in response.url
+            and "risk=critical" in response.url
+        )
+    ):
+        page.click("[data-bookmark-open]")
+
+    _go(page, base_url, "explorer")
+    page.select_option("[data-bookmark-select]", value="preset:explorer-fake")
+    with page.expect_response(
+        lambda response: (
+            "/api/cases?" in response.url
+            and "result=fake" in response.url
+            and "date_from=" in response.url
+        )
+    ):
+        page.click("[data-bookmark-open]")
+    expect(page.locator("[data-filter='result']")).to_have_value("fake")
+    expect(page.locator("[data-filter='date_from']")).not_to_have_value("")
+
+    # Las vistas predeterminadas son de solo lectura.
+    page.select_option("[data-bookmark-select]", value="preset:bi-year")
+    page.click("[data-bookmark-edit]")
+    expect(
+        page.get_by_text("Las vistas predeterminadas no se pueden editar ni eliminar.", exact=True)
+    ).to_be_visible()
+    assert browser_errors == [], "\n".join(browser_errors)
+
+
 def test_bi_guardar_vista_en_operacion_y_riesgo(
     browser_errors: list[str], page: Any, base_url: str, sample_image: Path
 ) -> None:
