@@ -252,9 +252,30 @@ def test_openapi_exposes_documented_routes(client: TestClient) -> None:
     response = client.get("/api/openapi.json")
     assert response.status_code == 200
     paths = response.json()["paths"]
-    for path in ("/api/auth/login", "/api/analyze", "/api/cases", "/api/dashboard"):
+    for path in (
+        "/api/auth/login",
+        "/api/analyze",
+        "/api/cases",
+        "/api/dashboard",
+        "/api/analytics/overview",
+        "/api/analytics/trends",
+        "/api/analytics/risk",
+        "/api/analytics/model",
+        "/api/analytics/audit",
+        "/api/analytics/export/{fmt}",
+    ):
         assert path in paths
     assert "cookieAuth" in response.json()["components"]["securitySchemes"]
+
+
+def test_asgi_entrypoint_registers_analytics_routes() -> None:
+    # El servidor local arranca con `deteccion_imagenes_antifraude.web:app`:
+    # el punto de entrada histórico debe exponer toda la API.
+    from deteccion_imagenes_antifraude.web import app
+
+    paths = app.openapi()["paths"]
+    assert "/api/analytics/overview" in paths
+    assert "/api/analytics/export/{fmt}" in paths
 
 
 def test_protected_routes_require_session(client: TestClient) -> None:
