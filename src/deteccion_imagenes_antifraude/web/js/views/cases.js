@@ -458,7 +458,15 @@ export async function openCaseDetail(caseId, ctx, onChanged) {
 
     <div class="card">
       <div class="tabs" role="tablist">
-        ${["Resumen", "Explicación", "Detectores", "Metadatos", "Observaciones", "Historial"]
+        ${[
+          "Resumen",
+          "Explicación",
+          "Detectores",
+          "Metadatos",
+          "Evidencia digital",
+          "Observaciones",
+          "Historial",
+        ]
           .map(
             (label, index) =>
               `<button class="tab ${index === 0 ? "is-active" : ""}" role="tab"
@@ -473,6 +481,7 @@ export async function openCaseDetail(caseId, ctx, onChanged) {
         ${renderExplanation(data)}
         ${renderDetections(data.detections)}
         ${renderMetadata(data.metadata)}
+        ${renderEvidence(data)}
         ${renderNotes(data, ctx)}
         ${renderHistory(data.history)}
       </div>
@@ -750,9 +759,47 @@ function renderMetadata(metadata) {
   `;
 }
 
-function renderNotes(data, ctx) {
+function renderEvidence(data) {
+  const sourceUrl = String(data.source_url || "");
+  const safeUrl = /^https?:\/\//i.test(sourceUrl);
   return `
     <section data-panel="5" class="tab-panel" hidden>
+      <h3 style="font-size:16px;margin:0 0 10px">Evidencia digital</h3>
+      <dl class="kv">
+        <div><dt>Tipo de fuente</dt><dd>${esc(
+          data.evidence_source_label || "Archivo local",
+        )}</dd></div>
+        <div><dt>Hash SHA-256</dt><dd><span style="font-family:var(--mono);font-size:11.5px;overflow-wrap:anywhere">${esc(
+          data.image_hash,
+        )}</span></dd></div>
+        <div><dt>URL original</dt><dd>${
+          sourceUrl
+            ? safeUrl
+              ? `<a href="${esc(sourceUrl)}" target="_blank" rel="noopener noreferrer">${esc(
+                  sourceUrl,
+                )}</a>`
+              : esc(sourceUrl)
+            : "No aplica (archivo local)"
+        }</dd></div>
+        <div><dt>Fecha de descarga</dt><dd>${esc(
+          data.downloaded_at ? fmtDateTime(data.downloaded_at) : "No aplica",
+        )}</dd></div>
+        <div><dt>Nombre del archivo</dt><dd>${esc(data.image_filename)}</dd></div>
+        <div><dt>Tamaño</dt><dd>${fmtBytes(data.image_size_bytes)}</dd></div>
+        <div><dt>Formato</dt><dd>${esc(String(data.image_format || "").toUpperCase())}</dd></div>
+        <div><dt>Dimensiones</dt><dd>${data.image_width}×${data.image_height} px</dd></div>
+      </dl>
+      <p class="muted" style="font-size:11.5px;margin-top:14px">
+        El SHA-256 identifica el contenido exacto de la evidencia y permite detectar duplicados
+        entre distintas fuentes de carga.
+      </p>
+    </section>
+  `;
+}
+
+function renderNotes(data, ctx) {
+  return `
+    <section data-panel="6" class="tab-panel" hidden>
       <div data-notes>
         ${
           data.notes?.length
@@ -791,7 +838,7 @@ function renderNotes(data, ctx) {
 
 function renderHistory(history) {
   return `
-    <section data-panel="6" class="tab-panel" hidden>
+    <section data-panel="7" class="tab-panel" hidden>
       ${
         history?.length
           ? `<div class="timeline">${history

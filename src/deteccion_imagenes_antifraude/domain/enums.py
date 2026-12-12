@@ -79,6 +79,17 @@ class AuditValidation(StrEnum):
         return _VALIDATION_LABELS[self]
 
 
+class EvidenceSource(StrEnum):
+    """Origen de la evidencia cargada al caso."""
+
+    LOCAL = "local"
+    URL = "url"
+
+    @property
+    def label(self) -> str:
+        return _EVIDENCE_SOURCE_LABELS[self]
+
+
 class RiskLevel(StrEnum):
     """Prioridad de revision derivada del score (semaforo de riesgo)."""
 
@@ -202,6 +213,11 @@ _VALIDATION_LABELS = {
     AuditValidation.PENDING: "Pendiente de validación",
     AuditValidation.CONFIRMED: "Confirmada por auditoría",
     AuditValidation.REJECTED: "Rechazada por auditoría",
+}
+
+_EVIDENCE_SOURCE_LABELS = {
+    EvidenceSource.LOCAL: "Archivo local",
+    EvidenceSource.URL: "URL externa",
 }
 
 _RISK_LABELS = {

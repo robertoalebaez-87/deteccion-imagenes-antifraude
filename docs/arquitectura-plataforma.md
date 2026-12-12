@@ -39,9 +39,11 @@ Reglas de dependencia:
 
 ## 3. Flujo de un análisis
 
-1. El cliente autenticado sube una imagen a `POST /api/analyze` (JPEG/PNG/WebP) e
-   indica el **responsable obligatorio** en el campo `assigned_to`.
+1. El cliente autenticado envía una imagen a `POST /api/analyze` (JPEG/PNG/WebP) e
+   indica el **responsable obligatorio** en el campo `assigned_to`. La evidencia
+   llega como archivo (`image`) **o** como URL http(s) (`imagen_url`), nunca ambas.
 2. `AnalysisService` valida tipo, tamaño y extensión; rechaza contenido incoherente.
+   Para URLs, `UrlImageFetcher` descarga previamente el recurso con defensa SSRF.
 3. Se evalúa con el modelo (`evaluate_and_audit`) o con un evaluador inyectado.
 4. Se analizan metadatos EXIF/PNG, forense digital (ELA + ruido) y detectores.
 5. Se construye la explicación con las señales disponibles.
@@ -78,6 +80,23 @@ Reglas:
 - Administración puede clasificar, cerrar en cualquier nivel abierto y reabrir un
   cierre definitivo (`cases:reopen`), con motivo auditado (`case.reopened`).
 
+### Ingesta por URL y trazabilidad
+
+- `UrlImageFetcher` (`infrastructure/url_fetcher.py`) solo acepta `http`/`https`,
+  rechaza credenciales en la URL y hosts locales, resuelve el dominio y bloquea
+  cualquier destino no global (loopback, redes privadas, link-local, multicast,
+  reservadas, `0.0.0.0`). Conecta a la IP validada conservando Host/SNI (evita DNS
+  rebinding), revalida cada redirección (máx. 3) y aplica timeout y límite de
+  tamaño (`DETECCION_URL_FETCH_TIMEOUT_SECONDS` y `DETECCION_MAX_UPLOAD_BYTES`).
+- El contenido descargado se valida por MIME declarado y por el formato real
+  (JPEG/PNG/WebP con Pillow), y luego sigue **el mismo flujo** que un archivo local.
+- Cada caso guarda el SHA-256 del contenido (`image_hash`), el tipo de fuente
+  (`evidence_source`: `local`/`url`), la URL original, la fecha de descarga, el
+  nombre y el tamaño del archivo.
+- Antes de evaluar, si el SHA-256 ya existe el alta se rechaza (`409`) con los
+  datos del caso coincidente (número, fecha, responsable, resultado); solo se
+  crea otro caso con `confirm_duplicate=true`.
+
 ## 4. Roles y permisos
 
 | Rol | Nivel | Alcance |
@@ -99,6 +118,9 @@ oculta acciones con la misma lista de permisos.
 - El historial es **append-only** desde la aplicación: no se exponen endpoints de edición
   ni borrado.
 - La evidencia binaria no vive en la base: se guarda por caso y se sirve autenticada.
+- `cases` identifica la evidencia con `image_hash` (SHA-256), `evidence_source`,
+  `source_url` y `downloaded_at`, con índices por hash y por URL de origen para
+  búsquedas futuras.
 
 Variables relevantes:
 
@@ -129,7 +151,8 @@ Rutas nuevas bajo `/api`:
 | POST | `/auth/logout` | Cerrar sesión. |
 | GET | `/auth/me` | Usuario y permisos efectivos. |
 | POST | `/auth/password` | Cambiar contraseña propia. |
-| POST | `/analyze` | Analizar una imagen y crear el caso con responsable obligatorio. |
+| POST | `/analyze` | Analizar una imagen (archivo o URL http(s)) y crear el caso con responsable obligatorio; 409 si el SHA-256 ya existe. |
+| POST | `/analyze/url-preview` | Descargar una URL con las mismas validaciones y devolver la vista previa. |
 | POST | `/analyze/batch` | Analizar un lote con responsable obligatorio y errores por archivo. |
 | GET | `/cases` | Listar/filtrar/paginar casos (incluye filtro por responsable `assigned_to`, alias `responsable`). |
 | GET | `/cases/export` | Exportar CSV con los mismos filtros. |

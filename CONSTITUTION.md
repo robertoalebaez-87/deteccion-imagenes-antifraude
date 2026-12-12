@@ -48,7 +48,12 @@ automáticos) derivadas del score sin intervención humana explícita.
 
 ### Dentro del alcance
 
-- Ingesta y preprocesamiento básico de imágenes.
+- Ingesta y preprocesamiento básico de imágenes, por archivo local o por **URL http(s)**
+  con protección anti-SSRF (sin redes privadas ni direcciones reservadas), timeout y
+  límite de tamaño.
+- **Trazabilidad de evidencia:** hash SHA-256 en base de datos, tipo de fuente
+  (archivo local / URL externa), URL original, fecha de descarga, nombre y tamaño, con
+  **detección de duplicados** que exige confirmación explícita para continuar.
 - Clasificación Real/Fake con **score calibrado en [0, 1]** y umbrales configurables.
 - Registro **auditable** por inferencia: hash de la imagen, versión del modelo, umbral y
   marca de tiempo.
@@ -256,6 +261,7 @@ git push
 | 2026-12-08 | Adoptar `kingloo1/deepfake-model` (Apache-2.0) como modelo base Real/Fake | Modelo preentrenado con licencia permisiva, compatible con `transformers` + PyTorch |
 | 2026-12-11 | Cadena de revisión de tres niveles (analista → supervisor → auditor), asignación obligatoria y nota obligatoria en cada escalación | El caso nace asignado y solo avanza en orden; el auditor cierra y solo administración reabre |
 | 2026-12-11 | Flujo de gestión de casos: clasificación humana obligatoria (Real/Fake) al cerrar, validación final del auditor (confirmar = cierre definitivo; rechazar = devolución motivada) y rol Soporte TI limitado a ingesta y asignación de analistas | El requerimiento funcional separa la decisión de revisión de la autoridad final del auditor y ordena la participación por roles |
+| 2026-12-11 | Ingesta de evidencia por URL con defensa SSRF (solo http/https, bloqueo de loopback/redes privadas/reservadas, conexión fijada a la IP validada, timeout y límite), hash SHA-256 y detección de duplicados con confirmación explícita | Evita descargar evidencias a mano y fortalece la trazabilidad antifraude sin abrir superficies de red internas |
 
 ## 10. Notas y tareas pendientes
 

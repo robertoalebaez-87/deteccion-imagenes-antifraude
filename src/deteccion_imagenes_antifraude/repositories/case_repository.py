@@ -11,7 +11,13 @@ from typing import Any
 
 from ..db.database import Database
 from ..domain.clock import parse_iso, to_iso
-from ..domain.enums import AuditValidation, CaseResult, CaseStatus, RiskLevel
+from ..domain.enums import (
+    AuditValidation,
+    CaseResult,
+    CaseStatus,
+    EvidenceSource,
+    RiskLevel,
+)
 from ..domain.models import Case, CaseNote
 
 # Columnas que el flujo de revision puede modificar. El repositorio las escribe
@@ -97,12 +103,13 @@ class CaseRepository:
                     closed_by_role, decision, decision_by, decision_by_name,
                     decision_at, audit_validation, audit_validated_by,
                     audit_validated_by_name, audit_validated_at,
-                    audit_validation_note, metadata_json, detections_json,
+                    audit_validation_note, evidence_source, source_url,
+                    downloaded_at, metadata_json, detections_json,
                     explanation_json, original_path, heatmap_path
                 ) VALUES (
                     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                    ?, ?, ?
+                    ?, ?, ?, ?, ?, ?
                 )
                 """,
                 (
@@ -144,6 +151,9 @@ class CaseRepository:
                     case.audit_validated_by_name,
                     to_iso(case.audit_validated_at),
                     case.audit_validation_note,
+                    case.evidence_source.value,
+                    case.source_url,
+                    to_iso(case.downloaded_at),
                     _dump(case.metadata),
                     _dump(case.detections),
                     _dump(case.explanation),
@@ -157,6 +167,29 @@ class CaseRepository:
         with self._database.connect() as connection:
             row = connection.execute("SELECT * FROM cases WHERE id = ?", (case_id,)).fetchone()
         return _case_from_row(row) if row else None
+
+    def find_by_hash(self, image_hash: str) -> Case | None:
+        """Caso mas reciente con el mismo SHA-256 (deteccion de duplicados)."""
+        with self._database.connect() as connection:
+            row = connection.execute(
+                """
+                SELECT * FROM cases
+                 WHERE image_hash = ?
+                 ORDER BY created_at DESC, id DESC
+                 LIMIT 1
+                """,
+                (image_hash.strip().lower(),),
+            ).fetchone()
+        return _case_from_row(row) if row else None
+
+    def count_by_hash(self, image_hash: str) -> int:
+        """Cuantos casos existen con el mismo SHA-256."""
+        with self._database.connect() as connection:
+            row = connection.execute(
+                "SELECT COUNT(*) AS total FROM cases WHERE image_hash = ?",
+                (image_hash.strip().lower(),),
+            ).fetchone()
+        return int(row["total"])
 
     def list(self, query: CaseQuery) -> tuple[list[Case], int]:
         where, params = _where(query)
@@ -468,6 +501,9 @@ def _case_from_row(row: sqlite3.Row) -> Case:
         audit_validation_note=(
             str(row["audit_validation_note"]) if row["audit_validation_note"] else None
         ),
+        evidence_source=EvidenceSource(str(row["evidence_source"])),
+        source_url=str(row["source_url"]) if row["source_url"] else None,
+        downloaded_at=parse_iso(row["downloaded_at"]),
         metadata=_loads(row["metadata_json"]),
         detections=_loads(row["detections_json"]),
         explanation=_loads(row["explanation_json"]),

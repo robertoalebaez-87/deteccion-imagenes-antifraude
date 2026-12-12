@@ -23,6 +23,7 @@ import threading
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -34,6 +35,7 @@ from PIL import Image
 from deteccion_imagenes_antifraude.api.app import create_app
 from deteccion_imagenes_antifraude.container import Container
 from deteccion_imagenes_antifraude.entities import Configuration, Evaluation, EvaluationOutcome
+from deteccion_imagenes_antifraude.infrastructure.url_fetcher import UrlImageFetcher
 from deteccion_imagenes_antifraude.settings import Settings
 
 pytestmark = pytest.mark.e2e
@@ -146,6 +148,14 @@ def base_url(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
         saliency=_fake_saliency,
         metadata_analyzer=_fake_metadata,
         forensics_analyzer=_fake_forensics,
+        # Doble de prueba: el E2E usa un servidor de imágenes en loopback.
+        # La política anti-SSRF real se prueba con el fetcher de producción en
+        # tests/unit/test_url_fetcher.py.
+        url_fetcher=UrlImageFetcher(
+            max_bytes=settings.max_upload_bytes,
+            timeout=5.0,
+            address_allowed=lambda _address: True,
+        ),
     )
     app = create_app(container=container)
     port = _free_port()
@@ -232,6 +242,38 @@ def sample_image(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return path
 
 
+class _ImageHandler(BaseHTTPRequestHandler):
+    """Sirve una única imagen PNG para probar la ingesta por URL."""
+
+    payload: bytes = b""
+
+    def do_GET(self) -> None:
+        if self.path != "/evidencia.png":
+            self.send_response(404)
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "image/png")
+        self.send_header("Content-Length", str(len(self.payload)))
+        self.end_headers()
+        self.wfile.write(self.payload)
+
+    def log_message(self, *args: Any) -> None:
+        return
+
+
+@pytest.fixture(scope="module")
+def image_server_url() -> Iterator[str]:
+    buffer = io.BytesIO()
+    Image.new("RGB", (96, 96), (12, 120, 70)).save(buffer, format="PNG")
+    _ImageHandler.payload = buffer.getvalue()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _ImageHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+
+
 # ------------------------------------------------------------------ helpers
 def _login_user(
     page: Any,
@@ -286,9 +328,26 @@ def _open_case(page: Any, case_id: str) -> None:
     expect(page.get_by_role("dialog", name="Detalle del caso")).to_be_visible()
 
 
+_CASE_IMAGE_COUNTER = 0
+
+
+def _unique_case_image(image: Path) -> Path:
+    """Cada caso E2E usa bytes distintos: el servidor detecta duplicados por SHA-256."""
+    global _CASE_IMAGE_COUNTER
+    _CASE_IMAGE_COUNTER += 1
+    if _CASE_IMAGE_COUNTER == 1:
+        return image
+    with Image.open(image) as source:
+        variant = source.convert("RGB").copy()
+    variant.putpixel((0, 0), (_CASE_IMAGE_COUNTER % 256, 11, 23))
+    target = image.with_name(f"{image.stem}-{_CASE_IMAGE_COUNTER}{image.suffix}")
+    variant.save(target)
+    return target
+
+
 def _create_case(page: Any, base_url: str, image: Path) -> str:
     _go(page, base_url, "analyze")
-    page.set_input_files("[data-file]", str(image))
+    page.set_input_files("[data-file]", str(_unique_case_image(image)))
     expect(page.locator("[data-preview]")).to_be_visible()
     expect(page.locator("[data-result] .result-score")).to_have_count(0)
     with page.expect_response(
@@ -443,6 +502,86 @@ def test_casos_filtra_por_responsable(
     assert browser_errors == [], "\n".join(browser_errors)
 
 
+def test_analisis_por_url_con_vista_previa(
+    browser_errors: list[str],
+    page: Any,
+    base_url: str,
+    image_server_url: str,
+) -> None:
+    _go(page, base_url, "analyze")
+    page.click("[data-source='url']")
+    expect(page.locator("[data-url-panel]")).to_be_visible()
+
+    # Validaciones amigables que no llegan al servidor.
+    page.click("[data-url-preview]")
+    expect(page.locator("[data-url-error]")).to_contain_text("Indica la URL")
+    page.fill("[data-url]", "file:///etc/passwd")
+    page.click("[data-url-preview]")
+    expect(page.locator("[data-url-error]")).to_contain_text("http o https")
+
+    url = f"{image_server_url}/evidencia.png"
+    page.fill("[data-url]", url)
+    with page.expect_response(lambda response: response.url.endswith("/api/analyze/url-preview")):
+        page.click("[data-url-preview]")
+    expect(page.locator("[data-preview]")).to_be_visible()
+    expect(page.locator("[data-preview-img]")).to_have_attribute("src", re.compile(r"^blob:"))
+
+    with page.expect_response(
+        lambda response: response.url.endswith("/api/analyze") and response.request.method == "POST"
+    ) as response_info:
+        page.click("[data-run]")
+    case = response_info.value.json()["case"]
+    assert case["evidence_source"] == "url"
+    assert case["source_url"] == url
+    assert case["downloaded_at"]
+    expect(page.locator("[data-result] .card__head h2")).to_have_text(case["id"])
+
+    # La sección "Evidencia digital" muestra la procedencia y el hash.
+    _go(page, base_url, "cases")
+    _open_case(page, case["id"])
+    page.click("[data-tab='5']")
+    panel = page.locator("[data-panel='5']")
+    expect(panel).to_contain_text("URL externa")
+    expect(panel).to_contain_text(url)
+    expect(panel).to_contain_text(case["image_hash"])
+    _close_modal(page)
+
+    assert browser_errors == [], "\n".join(browser_errors)
+
+
+def test_analisis_advierte_evidencia_duplicada(page: Any, base_url: str, tmp_path: Path) -> None:
+    image = tmp_path / "duplicada.png"
+    Image.new("RGB", (80, 80), (33, 77, 111)).save(image)
+
+    def upload() -> Any:
+        _go(page, base_url, "analyze")
+        page.set_input_files("[data-file]", str(image))
+        expect(page.locator("[data-preview]")).to_be_visible()
+        with page.expect_response(
+            lambda response: (
+                response.url.endswith("/api/analyze") and response.request.method == "POST"
+            )
+        ) as response_info:
+            page.click("[data-run]")
+        return response_info.value
+
+    first = upload()
+    assert first.status == 200
+    first_case = first.json()["case"]["id"]
+
+    second = upload()
+    assert second.status == 409
+    dialog = page.get_by_role("dialog", name="Evidencia duplicada")
+    expect(dialog).to_contain_text("SHA-256")
+    expect(dialog).to_contain_text(first_case)
+
+    with page.expect_response(
+        lambda response: response.url.endswith("/api/analyze") and response.request.method == "POST"
+    ) as retry_info:
+        dialog.locator("[data-confirm]").click()
+    assert retry_info.value.status == 200
+
+
 def test_equipo_crea_usuario(browser_errors: list[str], page: Any, base_url: str) -> None:
     _go(page, base_url, "team")
     page.click("[data-action='new']")
@@ -502,7 +641,7 @@ def test_detalle_acciones_nota_prioridad_estado_y_pdf(
     _open_case(page, case_id)
 
     # Observación
-    page.click("[data-tab='5']")
+    page.click("[data-tab='6']")
     page.fill("[data-note-form] textarea", "Observación registrada por la QA E2E.")
     page.click("[data-note-form] button[type='submit']")
     expect(page.locator(".toast--ok").filter(has_text="Observación agregada")).to_be_visible()
@@ -660,7 +799,7 @@ def test_auditor_comenta_y_valida(
         expect(modal.locator("[data-email]")).to_have_count(0)
 
         # El auditor puede registrar una observación antes de validar.
-        auditor.click("[data-tab='5']")
+        auditor.click("[data-tab='6']")
         auditor.fill("[data-note-form] textarea", "Revisión del auditor: evidencia consistente.")
         auditor.click("[data-note-form] button[type='submit']")
         expect(
@@ -732,7 +871,7 @@ def test_pestanas_del_caso_son_accesibles_por_teclado(
     _open_case(page, case_id)
 
     tabs = page.get_by_role("dialog", name="Detalle del caso").get_by_role("tab")
-    expect(tabs).to_have_count(6)
+    expect(tabs).to_have_count(7)
     expect(tabs.nth(0)).to_have_attribute("aria-selected", "true")
     expect(page.locator("[data-panel='1']")).to_have_attribute("role", "tabpanel")
 
@@ -744,8 +883,8 @@ def test_pestanas_del_caso_son_accesibles_por_teclado(
     expect(page.locator("[data-panel='1']")).to_be_hidden()
 
     page.keyboard.press("End")
-    expect(tabs.nth(5)).to_have_attribute("aria-selected", "true")
-    expect(page.locator("[data-panel='6']")).to_be_visible()
+    expect(tabs.nth(6)).to_have_attribute("aria-selected", "true")
+    expect(page.locator("[data-panel='7']")).to_be_visible()
 
 
 def test_el_foco_no_escapa_del_modal(page: Any, base_url: str, sample_image: Path) -> None:

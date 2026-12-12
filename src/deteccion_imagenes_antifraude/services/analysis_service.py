@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import secrets
 import tempfile
@@ -9,6 +10,7 @@ import time
 import warnings
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -16,9 +18,9 @@ from PIL import Image, UnidentifiedImageError
 
 from ..cases import case_id, priority_for
 from ..config import load_config
-from ..domain.clock import utc_now
-from ..domain.enums import CaseResult, CaseStatus, RiskLevel, Role
-from ..domain.errors import ValidationError
+from ..domain.clock import to_iso, utc_now
+from ..domain.enums import CaseResult, CaseStatus, EvidenceSource, RiskLevel, Role
+from ..domain.errors import ConflictError, ValidationError
 from ..domain.models import Case, User
 from ..domain.permissions import can_be_responsible
 from ..entities import Configuration, EvaluationOutcome
@@ -82,12 +84,23 @@ class AnalysisService:
         actor: User,
         assigned_to: str | None = None,
         tau: float | None = None,
+        evidence_source: EvidenceSource = EvidenceSource.LOCAL,
+        source_url: str | None = None,
+        downloaded_at: datetime | None = None,
+        confirm_duplicate: bool = False,
         ip_address: str | None = None,
         user_agent: str | None = None,
     ) -> dict[str, Any]:
-        """Valida, evalua, persiste evidencia y crea el caso asignado."""
+        """Valida, evalua, persiste evidencia y crea el caso asignado.
+
+        El SHA-256 se calcula antes de invocar al modelo: si la evidencia ya
+        existe y el usuario no confirmo explicitamente, se rechaza el alta.
+        """
         suffix = self._validate(filename, content_type, payload)
         responsible = self._resolve_responsible(assigned_to, actor)
+        image_hash = hashlib.sha256(payload).hexdigest()
+        if not confirm_duplicate:
+            self._ensure_not_duplicate(image_hash)
         config = self._config_loader()
         if tau is not None:
             if not 0.0 <= tau <= 1.0:
@@ -158,6 +171,9 @@ class AnalysisService:
                 assigned_to=responsible.email,
                 assigned_to_name=responsible.full_name,
                 latency_ms=latency_ms,
+                evidence_source=evidence_source,
+                source_url=source_url if evidence_source is EvidenceSource.URL else None,
+                downloaded_at=(downloaded_at if evidence_source is EvidenceSource.URL else None),
                 metadata=metadata,
                 detections=detections,
                 explanation=explanation,
@@ -197,6 +213,29 @@ class AnalysisService:
             raise ValidationError(f"la imagen supera el limite de {limit_mb} MB")
         _ensure_reasonable_pixels(payload)
         return ".jpg" if suffix == ".jpeg" else suffix
+
+    def _ensure_not_duplicate(self, image_hash: str) -> None:
+        """Bloquea el alta si el SHA-256 ya existe, salvo confirmacion explicita."""
+        duplicate = self._case_repository.find_by_hash(image_hash)
+        if duplicate is None:
+            return
+        matches = self._case_repository.count_by_hash(image_hash)
+        raise ConflictError(
+            "ya existe un caso con la misma evidencia (SHA-256); confirma para crear otro caso",
+            details={
+                "duplicate": {
+                    "case_id": duplicate.id,
+                    "created_at": to_iso(duplicate.created_at),
+                    "assigned_to": duplicate.assigned_to,
+                    "assigned_to_name": duplicate.assigned_to_name,
+                    "result": duplicate.result.value,
+                    "result_label": duplicate.result.label,
+                    "status": duplicate.status.value,
+                    "status_label": duplicate.status.label,
+                },
+                "matches": matches,
+            },
+        )
 
     def _resolve_responsible(self, assigned_to: str | None, actor: User) -> User:
         """Resuelve el responsable obligatorio del caso recien analizado.

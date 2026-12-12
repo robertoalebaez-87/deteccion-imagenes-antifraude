@@ -4,16 +4,17 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
 from starlette.concurrency import run_in_threadpool
 
 from ...config import load_config
 from ...container import Container
+from ...domain.enums import EvidenceSource
 from ...domain.errors import PlatformError, ValidationError
 from ...domain.models import User
 from ...domain.permissions import ANALYSIS_RUN
 from ..deps import client_meta, get_container, require
-from ..schemas import AnalyzeResponse, BatchAnalysisResponse
+from ..schemas import AnalyzeResponse, BatchAnalysisResponse, UrlPreviewRequest
 from ..uploads import read_upload
 
 router = APIRouter(prefix="/analyze", tags=["Análisis"])
@@ -24,35 +25,91 @@ router = APIRouter(prefix="/analyze", tags=["Análisis"])
     response_model=AnalyzeResponse,
     summary="Analizar una imagen y crear un caso",
     description=(
-        "Ejecuta el modelo Real/Fake, calcula metadatos y forense, genera el heatmap, "
-        "persiste la evidencia y crea el caso con un responsable obligatorio en "
-        "revision del analista."
+        "Acepta exactamente una evidencia: un archivo (`image`) o una URL "
+        "`http(s)` (`imagen_url`). La URL se descarga con proteccion anti-SSRF, "
+        "timeout y limite de tamano, y se procesa con el mismo flujo que un "
+        "archivo local. Si el SHA-256 ya existe, responde 409 con los datos del "
+        "caso coincidente y solo crea otro caso con `confirm_duplicate=true`."
     ),
 )
 async def analyze(
-    image: Annotated[UploadFile, File(description="JPEG, PNG o WebP (maximo 10 MB)")],
     request: Request,
+    image: Annotated[UploadFile | None, File(description="JPEG, PNG o WebP (maximo 10 MB)")] = None,
+    imagen_url: Annotated[
+        str | None, Form(description="URL http(s) de la imagen a analizar")
+    ] = None,
     assigned_to: Annotated[
         str | None, Form(description="Correo del responsable obligatorio del caso")
     ] = None,
     tau: Annotated[float | None, Form(description="Umbral tau en [0, 1]")] = None,
+    confirm_duplicate: Annotated[
+        bool,
+        Form(description="Confirma el alta aunque el SHA-256 ya exista"),
+    ] = False,
     user: User = Depends(require(ANALYSIS_RUN)),
     container: Container = Depends(get_container),
 ) -> AnalyzeResponse:
-    payload = await read_upload(image, container.settings.max_upload_bytes)
+    if image is None and not (imagen_url or "").strip():
+        raise ValidationError("envia una evidencia: un archivo de imagen o una URL")
+    if image is not None and (imagen_url or "").strip():
+        raise ValidationError("envia una sola evidencia: archivo o URL, no ambas")
+
     ip, agent = client_meta(request)
+    evidence_source = EvidenceSource.LOCAL
+    source_url: str | None = None
+    downloaded_at = None
+    if image is not None:
+        payload = await read_upload(image, container.settings.max_upload_bytes)
+        filename = image.filename or "imagen"
+        content_type = image.content_type or ""
+    else:
+        fetched = await run_in_threadpool(container.url_fetcher.fetch, imagen_url or "")
+        payload = fetched.payload
+        filename = fetched.filename
+        content_type = fetched.content_type
+        evidence_source = EvidenceSource.URL
+        source_url = fetched.url
+        downloaded_at = fetched.downloaded_at
+
     result = await run_in_threadpool(
         container.analysis.analyze,
         payload=payload,
-        filename=image.filename or "imagen",
-        content_type=image.content_type or "",
+        filename=filename,
+        content_type=content_type,
         actor=user,
         assigned_to=assigned_to,
         tau=tau,
+        evidence_source=evidence_source,
+        source_url=source_url,
+        downloaded_at=downloaded_at,
+        confirm_duplicate=confirm_duplicate,
         ip_address=ip,
         user_agent=agent,
     )
     return AnalyzeResponse(**result)
+
+
+@router.post(
+    "/url-preview",
+    summary="Vista previa de una imagen remota",
+    description=(
+        "Descarga la URL con las mismas validaciones de seguridad del analisis "
+        "(solo http/https, sin redes internas, timeout y limite de tamano) y "
+        "devuelve la imagen para previsualizarla."
+    ),
+    response_class=Response,
+)
+async def preview_url(
+    payload: UrlPreviewRequest,
+    _: User = Depends(require(ANALYSIS_RUN)),
+    container: Container = Depends(get_container),
+) -> Response:
+    fetched = await run_in_threadpool(container.url_fetcher.fetch, payload.url)
+    return Response(
+        content=fetched.payload,
+        media_type=fetched.content_type,
+        headers={"Cache-Control": "private, no-store"},
+    )
 
 
 @router.post(

@@ -44,6 +44,7 @@ _ENV_KEYS = {
     "cors_origins": "DETECCION_CORS_ORIGINS",
     "max_upload_bytes": "DETECCION_MAX_UPLOAD_BYTES",
     "max_batch_files": "DETECCION_MAX_BATCH_FILES",
+    "url_fetch_timeout_seconds": "DETECCION_URL_FETCH_TIMEOUT_SECONDS",
     "smtp_host": "DETECCION_SMTP_HOST",
     "smtp_port": "DETECCION_SMTP_PORT",
     "smtp_username": "DETECCION_SMTP_USERNAME",
@@ -56,6 +57,7 @@ _ENV_KEYS = {
 }
 
 _INT_KEYS = frozenset({"jwt_ttl_minutes", "max_upload_bytes", "max_batch_files", "smtp_port"})
+_FLOAT_KEYS = frozenset({"url_fetch_timeout_seconds"})
 _BOOL_KEYS = frozenset({"cookie_secure", "smtp_starttls", "smtp_ssl"})
 
 
@@ -74,6 +76,7 @@ class Settings:
     cors_origins: tuple[str, ...] = ()
     max_upload_bytes: int = 10 * 1024 * 1024
     max_batch_files: int = 20
+    url_fetch_timeout_seconds: float = 10.0
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_username: str = ""
@@ -95,6 +98,8 @@ class Settings:
             raise ValueError("max_upload_bytes debe ser mayor que 0")
         if self.max_batch_files <= 0:
             raise ValueError("max_batch_files debe ser mayor que 0")
+        if self.url_fetch_timeout_seconds <= 0:
+            raise ValueError("url_fetch_timeout_seconds debe ser mayor que 0")
         if any(origin.strip() == "*" for origin in self.cors_origins):
             raise ValueError("cors_origins no puede contener '*' con credenciales")
         if any(
@@ -140,6 +145,7 @@ def load_settings(
         "cors_origins": (),
         "max_upload_bytes": 10 * 1024 * 1024,
         "max_batch_files": 20,
+        "url_fetch_timeout_seconds": 10.0,
         "smtp_host": "",
         "smtp_port": 587,
         "smtp_username": "",
@@ -166,6 +172,7 @@ def load_settings(
             cors_origins=_as_tuple(values["cors_origins"]),
             max_upload_bytes=int(values["max_upload_bytes"]),
             max_batch_files=int(values["max_batch_files"]),
+            url_fetch_timeout_seconds=float(values["url_fetch_timeout_seconds"]),
             smtp_host=str(values["smtp_host"]),
             smtp_port=int(values["smtp_port"]),
             smtp_username=str(values["smtp_username"]),
@@ -204,6 +211,11 @@ def _environment_overrides(env: Mapping[str, str]) -> dict[str, Any]:
         if field in _INT_KEYS:
             try:
                 overrides[field] = int(raw)
+            except ValueError as exc:
+                raise ConfigurationError(f"valor invalido en {variable}: {raw}") from exc
+        elif field in _FLOAT_KEYS:
+            try:
+                overrides[field] = float(raw)
             except ValueError as exc:
                 raise ConfigurationError(f"valor invalido en {variable}: {raw}") from exc
         elif field in _BOOL_KEYS:

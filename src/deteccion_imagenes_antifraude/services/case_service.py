@@ -14,7 +14,7 @@ historial auditable con actor, fecha y motivo.
 
 from __future__ import annotations
 
-from ..domain.clock import utc_now
+from ..domain.clock import to_iso, utc_now
 from ..domain.enums import AuditAction, AuditValidation, CaseResult, CaseStatus, RiskLevel, Role
 from ..domain.errors import (
     ConflictError,
@@ -73,6 +73,9 @@ class CaseService:
                 "model_version": case.model_version,
                 "image_hash": case.image_hash,
                 "audit_line": case.audit_line,
+                "evidence_source": case.evidence_source.value,
+                "source_url": case.source_url,
+                "downloaded_at": to_iso(case.downloaded_at),
             },
         )
         if case.assigned_to:

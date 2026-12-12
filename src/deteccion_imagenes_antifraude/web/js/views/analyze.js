@@ -6,9 +6,11 @@ import {
   badgeStatus,
   esc,
   fmtBytes,
+  fmtDateTime,
   fmtMs,
   hasPermission,
   heatmapViewer,
+  openModal,
   pageHeader,
   setBusy,
   toast,
@@ -21,6 +23,8 @@ let tau = "";
 let lastResult = null;
 
 export async function renderAnalyze(host, ctx) {
+  let mode = "file";
+  let urlValue = "";
   const capabilities = ctx.state.capabilities || {};
   const maxBytes = Number(capabilities.max_upload_bytes) || DEFAULT_MAX_BYTES;
   let assignable = [];
@@ -50,13 +54,34 @@ export async function renderAnalyze(host, ctx) {
         </div>
       </div>
       <div class="card__body">
-        <div class="dropzone" data-dropzone tabindex="0" role="button" aria-label="Seleccionar imagen">
-          <div class="dropzone__icon" aria-hidden="true">↑</div>
-          <h3>Arrastra la imagen aquí</h3>
-          <p>o selecciónala desde tu equipo. No se comparte fuera de la plataforma.</p>
-          <button class="btn btn--primary" type="button" data-browse>Seleccionar archivo</button>
-          <input type="file" accept="image/jpeg,image/png,image/webp" hidden data-file />
+        <div class="seg" role="group" aria-label="Origen de la evidencia" style="margin-bottom:14px">
+          <button type="button" data-source="file">Archivo local</button>
+          <button type="button" data-source="url">Usar URL de imagen</button>
         </div>
+
+        <div data-file-panel>
+          <div class="dropzone" data-dropzone tabindex="0" role="button" aria-label="Seleccionar imagen">
+            <div class="dropzone__icon" aria-hidden="true">↑</div>
+            <h3>Arrastra la imagen aquí</h3>
+            <p>o selecciónala desde tu equipo. No se comparte fuera de la plataforma.</p>
+            <button class="btn btn--primary" type="button" data-browse>Seleccionar archivo</button>
+            <input type="file" accept="image/jpeg,image/png,image/webp" hidden data-file />
+          </div>
+        </div>
+
+        <div data-url-panel hidden>
+          <label class="field">
+            <span class="field__label">URL de la imagen</span>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <input class="input" type="url" data-url style="flex:1;min-width:220px"
+                placeholder="https://ejemplo.com/evidencia.jpg" value="${esc(urlValue)}" />
+              <button class="btn btn--dark" type="button" data-url-preview>Vista previa</button>
+            </div>
+            <small class="muted">Solo http/https. Se bloquean localhost, redes privadas y direcciones reservadas.</small>
+          </label>
+          <p class="form-error" data-url-error hidden></p>
+        </div>
+
         <p class="form-error" data-error hidden></p>
 
         <label class="field" style="margin-top:16px">
@@ -123,27 +148,99 @@ export async function renderAnalyze(host, ctx) {
 
   const dropzone = layout.querySelector("[data-dropzone]");
   const fileInput = layout.querySelector("[data-file]");
+  const filePanel = layout.querySelector("[data-file-panel]");
+  const urlPanel = layout.querySelector("[data-url-panel]");
+  const urlInput = layout.querySelector("[data-url]");
+  const urlError = layout.querySelector("[data-url-error]");
   const errorBox = layout.querySelector("[data-error]");
   const preview = layout.querySelector("[data-preview]");
   const previewImg = layout.querySelector("[data-preview-img]");
+  const previewName = layout.querySelector("[data-preview-name]");
+  const previewSize = layout.querySelector("[data-preview-size]");
   const resultHost = layout.querySelector("[data-result]");
   const tauInput = layout.querySelector("[data-tau]");
+  const runButton = layout.querySelector("[data-run]");
+
   let file = null;
+  let fileObjectUrl = null;
+  let urlPreview = null;
 
   const showError = (message) => {
     errorBox.textContent = message;
     errorBox.hidden = !message;
   };
+  const showUrlError = (message) => {
+    urlError.textContent = message;
+    urlError.hidden = !message;
+  };
 
-  const clear = () => {
-    file = null;
-    lastResult = null;
-    fileInput.value = "";
-    preview.hidden = true;
-    previewImg.removeAttribute("src");
-    dropzone.hidden = false;
+  const releasePreviewUrls = () => {
+    if (fileObjectUrl) URL.revokeObjectURL(fileObjectUrl);
+    if (urlPreview?.objectUrl) URL.revokeObjectURL(urlPreview.objectUrl);
+    fileObjectUrl = null;
+    urlPreview = null;
+  };
+
+  const syncPreview = () => {
+    const active =
+      mode === "file"
+        ? file && { src: fileObjectUrl, name: file.name, size: file.size }
+        : urlPreview && {
+            src: urlPreview.objectUrl,
+            name: urlPreview.name,
+            size: urlPreview.size,
+          };
+    preview.hidden = !active;
+    if (!active) return;
+    previewImg.src = active.src;
+    previewName.textContent = active.name;
+    previewSize.textContent = fmtBytes(active.size);
+  };
+
+  const setMode = (next) => {
+    mode = next;
+    layout.querySelectorAll("[data-source]").forEach((button) => {
+      const active = button.dataset.source === mode;
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-pressed", String(active));
+    });
+    filePanel.hidden = mode !== "file";
+    urlPanel.hidden = mode !== "url";
     showError("");
+    showUrlError("");
+    syncPreview();
+  };
+
+  const resetEvidence = () => {
+    releasePreviewUrls();
+    file = null;
+    fileInput.value = "";
+    urlInput.value = "";
+    urlValue = "";
+    syncPreview();
+    showError("");
+    showUrlError("");
+    dropzone.hidden = false;
+  };
+
+  const accept = (candidate) => {
+    if (!candidate) return;
+    showError("");
+    if (!ALLOWED.includes(candidate.type)) {
+      showError("Formato no admitido. Usa JPEG, PNG o WebP.");
+      return;
+    }
+    if (candidate.size > maxBytes) {
+      showError(`El archivo supera ${fmtBytes(maxBytes)}.`);
+      return;
+    }
+    if (fileObjectUrl) URL.revokeObjectURL(fileObjectUrl);
+    file = candidate;
+    fileObjectUrl = URL.createObjectURL(candidate);
+    lastResult = null;
     resetResult();
+    dropzone.hidden = true;
+    syncPreview();
   };
 
   const resetResult = () => {
@@ -164,28 +261,9 @@ export async function renderAnalyze(host, ctx) {
     `;
   };
 
-  const accept = (candidate) => {
-    if (!candidate) return;
-    showError("");
-    if (!ALLOWED.includes(candidate.type)) {
-      showError("Formato no admitido. Usa JPEG, PNG o WebP.");
-      return;
-    }
-    if (candidate.size > maxBytes) {
-      showError(`El archivo supera ${fmtBytes(maxBytes)}.`);
-      return;
-    }
-    file = candidate;
-    lastResult = null;
-    resetResult();
-    const url = URL.createObjectURL(candidate);
-    previewImg.src = url;
-    previewImg.onload = () => URL.revokeObjectURL(url);
-    layout.querySelector("[data-preview-name]").textContent = candidate.name;
-    layout.querySelector("[data-preview-size]").textContent = fmtBytes(candidate.size);
-    preview.hidden = false;
-    dropzone.hidden = true;
-  };
+  layout.querySelectorAll("[data-source]").forEach((button) => {
+    button.addEventListener("click", () => setMode(button.dataset.source));
+  });
 
   layout.querySelector("[data-browse]").addEventListener("click", (event) => {
     event.stopPropagation();
@@ -213,37 +291,104 @@ export async function renderAnalyze(host, ctx) {
     });
   });
   dropzone.addEventListener("drop", (event) => {
-    const dropped = event.dataTransfer?.files?.[0];
-    accept(dropped);
+    accept(event.dataTransfer?.files?.[0]);
   });
 
-  layout.querySelector("[data-clear]").addEventListener("click", clear);
+  layout.querySelector("[data-url-preview]").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    const value = urlInput.value.trim();
+    urlValue = value;
+    showUrlError("");
+    if (!value) {
+      showUrlError("Indica la URL de la imagen.");
+      return;
+    }
+    let parsed;
+    try {
+      parsed = new URL(value);
+    } catch {
+      showUrlError("La URL no es válida. Ejemplo: https://sitio.com/imagen.jpg");
+      return;
+    }
+    if (!["http:", "https:"].includes(parsed.protocol)) {
+      showUrlError("Solo se permiten URLs http o https.");
+      return;
+    }
+    setBusy(button, true);
+    try {
+      const blob = await api.previewImageUrl(value);
+      if (urlPreview?.objectUrl) URL.revokeObjectURL(urlPreview.objectUrl);
+      urlPreview = {
+        objectUrl: URL.createObjectURL(blob),
+        name: parsed.pathname.split("/").filter(Boolean).pop() || "imagen remota",
+        size: blob.size,
+      };
+      lastResult = null;
+      resetResult();
+      syncPreview();
+      toast("Vista previa cargada.", "ok");
+    } catch (error) {
+      showUrlError(error.message);
+      toast(error.message, "error");
+    } finally {
+      setBusy(button, false);
+    }
+  });
+
+  layout.querySelector("[data-clear]").addEventListener("click", resetEvidence);
   tauInput.addEventListener("input", () => {
     tau = tauInput.value;
   });
 
-  const runButton = layout.querySelector("[data-run]");
-  runButton.addEventListener("click", async () => {
-    if (!file) return;
+  const submit = (confirmDuplicate) =>
+    mode === "file"
+      ? api.analyze(file, {
+          tau: tauInput.value,
+          assignedTo: layout.querySelector("[data-assignee]").value,
+          confirmDuplicate,
+        })
+      : api.analyzeUrl(urlValue, {
+          tau: tauInput.value,
+          assignedTo: layout.querySelector("[data-assignee]").value,
+          confirmDuplicate,
+        });
+
+  const runAnalysis = async (button, confirmDuplicate = false) => {
     const assignedTo = layout.querySelector("[data-assignee]").value;
     if (!assignedTo) {
       showError("Selecciona un responsable antes de analizar la imagen.");
       return;
     }
-    setBusy(runButton, true);
+    if (mode === "file" && !file) return;
+    if (mode === "url" && (!urlPreview || urlInput.value.trim() !== urlValue)) {
+      showUrlError("Obtén la vista previa de la URL antes de analizar.");
+      return;
+    }
+    setBusy(button, true);
     showError("");
     try {
-      const data = await api.analyze(file, { tau: tauInput.value, assignedTo });
+      const data = await submit(confirmDuplicate);
       lastResult = data;
       renderResult(resultHost, data, ctx);
       toast("Análisis completado y caso asignado.", "ok");
     } catch (error) {
+      if (error.status === 409 && error.details?.duplicate) {
+        setBusy(button, false);
+        const proceed = await confirmDuplicateCase(
+          error.details.duplicate,
+          Number(error.details.matches) || 1,
+        );
+        if (proceed) await runAnalysis(button, true);
+        return;
+      }
       showError(error.message);
       toast(error.message, "error");
     } finally {
-      setBusy(runButton, false);
+      setBusy(button, false);
     }
-  });
+  };
+
+  runButton.addEventListener("click", () => runAnalysis(runButton));
 
   function renderResult(target, data, context) {
     const analysis = data.case;
@@ -296,9 +441,10 @@ export async function renderAnalyze(host, ctx) {
           <div><dt>Prioridad</dt><dd>${esc(analysis.risk_label)}</dd></div>
           <div><dt>Responsable</dt><dd>${esc(analysis.assigned_to_name || "—")}</dd></div>
           <div><dt>Nivel</dt><dd>${esc(analysis.review_level_label || "Nivel 1 · Analista")}</dd></div>
+          <div><dt>Fuente de la evidencia</dt><dd>${esc(analysis.evidence_source_label || "Archivo local")}</dd></div>
+          <div><dt>Hash SHA-256</dt><dd style="font-family:var(--mono);font-size:11px;overflow-wrap:anywhere">${esc(analysis.image_hash)}</dd></div>
           <div><dt>Modelo</dt><dd>${esc(analysis.model_version)}</dd></div>
           <div><dt>Formato</dt><dd>${esc(analysis.image_format.toUpperCase())} · ${analysis.image_width}×${analysis.image_height}</dd></div>
-          <div><dt>Fuente</dt><dd>${esc(analysis.source)}</dd></div>
         </dl>
 
         <div class="result-actions">
@@ -338,14 +484,56 @@ export async function renderAnalyze(host, ctx) {
         setBusy(button, false);
       }
     });
-    target.querySelector("[data-again]")?.addEventListener("click", clear);
+    target.querySelector("[data-again]")?.addEventListener("click", resetEvidence);
     wireHeatmapViewer(target);
   }
 
+  setMode(mode);
   if (lastResult) renderResult(resultHost, lastResult, ctx);
   if (ctx.state.pendingCase) {
     const pending = ctx.state.pendingCase;
     ctx.state.pendingCase = null;
     if (pending) ctx.openCase(pending);
   }
+}
+
+function confirmDuplicateCase(duplicate, matches) {
+  return new Promise((resolve) => {
+    const body = document.createElement("div");
+    body.innerHTML = `
+      <p style="font-size:13.5px;line-height:1.6">
+        El hash SHA-256 de esta imagen ya existe en ${matches} caso(s) del sistema.
+        Revisa la coincidencia antes de continuar.
+      </p>
+      <dl class="kv" style="margin-top:14px">
+        <div><dt>Caso</dt><dd><b>${esc(duplicate.case_id)}</b></dd></div>
+        <div><dt>Creado</dt><dd>${esc(fmtDateTime(duplicate.created_at))}</dd></div>
+        <div><dt>Responsable</dt><dd>${esc(
+          duplicate.assigned_to_name || duplicate.assigned_to || "Sin asignar",
+        )}</dd></div>
+        <div><dt>Resultado</dt><dd>${esc(duplicate.result_label || duplicate.result)}</dd></div>
+        <div><dt>Estado</dt><dd>${esc(duplicate.status_label || duplicate.status)}</dd></div>
+      </dl>
+      <p class="muted" style="font-size:12px;margin-top:12px">
+        Si continúas, se creará otro caso para la misma evidencia y quedará registrado en el historial.
+      </p>
+    `;
+    const dialog = openModal({
+      title: "Evidencia duplicada",
+      subtitle: "Coincidencia por hash SHA-256",
+      body,
+      footer: `
+        <button class="btn" data-cancel type="button">Cancelar</button>
+        <button class="btn btn--warn" data-confirm type="button">Crear caso de todos modos</button>
+      `,
+    });
+    dialog.element.querySelector("[data-cancel]").addEventListener("click", () => {
+      dialog.close();
+      resolve(false);
+    });
+    dialog.element.querySelector("[data-confirm]").addEventListener("click", () => {
+      dialog.close();
+      resolve(true);
+    });
+  });
 }

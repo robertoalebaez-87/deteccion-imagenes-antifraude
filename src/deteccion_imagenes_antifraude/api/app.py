@@ -156,9 +156,12 @@ def _register_routes(app: FastAPI) -> None:
 def _register_errors(app: FastAPI) -> None:
     @app.exception_handler(PlatformError)
     async def platform_error(_: Request, exc: PlatformError) -> JSONResponse:
+        content: dict = {"error": exc.message, "code": exc.code}
+        if exc.details:
+            content["details"] = exc.details
         return JSONResponse(
             status_code=exc.status_code,
-            content={"error": exc.message, "code": exc.code},
+            content=content,
             headers=_auth_header(exc),
         )
 

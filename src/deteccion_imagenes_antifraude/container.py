@@ -10,6 +10,7 @@ from typing import Any
 from .db.database import Database
 from .infrastructure.mailer import SmtpMailer
 from .infrastructure.storage import CaseStorage
+from .infrastructure.url_fetcher import UrlImageFetcher
 from .repositories.audit_repository import AuditRepository
 from .repositories.case_repository import CaseRepository
 from .repositories.user_repository import UserRepository
@@ -36,6 +37,7 @@ class Container:
     auth: AuthService
     cases: CaseService
     storage: CaseStorage
+    url_fetcher: UrlImageFetcher
     detection: DetectionService
     analysis: AnalysisService
     dashboard: DashboardService
@@ -51,6 +53,7 @@ class Container:
         saliency: Saliency | None = None,
         metadata_analyzer: Callable[[Path], dict[str, Any]] | None = None,
         forensics_analyzer: Callable[[Path], dict[str, Any]] | None = None,
+        url_fetcher: UrlImageFetcher | None = None,
     ) -> Container:
         resolved = settings or load_settings()
         resolved.ensure_directories()
@@ -62,6 +65,10 @@ class Container:
         auth = AuthService(users, audit, resolved)
         cases = CaseService(cases_repository, users, audit)
         storage = CaseStorage(resolved.storage_dir)
+        fetcher = url_fetcher or UrlImageFetcher(
+            max_bytes=resolved.max_upload_bytes,
+            timeout=resolved.url_fetch_timeout_seconds,
+        )
         detection = DetectionService()
         analysis_kwargs: dict[str, Any] = {}
         if metadata_analyzer is not None:
@@ -98,6 +105,7 @@ class Container:
             auth=auth,
             cases=cases,
             storage=storage,
+            url_fetcher=fetcher,
             detection=detection,
             analysis=analysis,
             dashboard=dashboard,

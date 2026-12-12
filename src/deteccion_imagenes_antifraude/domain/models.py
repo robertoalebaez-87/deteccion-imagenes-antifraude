@@ -11,7 +11,14 @@ from datetime import datetime
 from typing import Any
 
 from .clock import to_iso
-from .enums import AuditValidation, CaseResult, CaseStatus, RiskLevel, Role
+from .enums import (
+    AuditValidation,
+    CaseResult,
+    CaseStatus,
+    EvidenceSource,
+    RiskLevel,
+    Role,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,6 +149,10 @@ class Case:
     audit_validated_by_name: str | None = None
     audit_validated_at: datetime | None = None
     audit_validation_note: str | None = None
+    # Procedencia de la evidencia (archivo local o descarga por URL).
+    evidence_source: EvidenceSource = EvidenceSource.LOCAL
+    source_url: str | None = None
+    downloaded_at: datetime | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
     detections: dict[str, Any] = field(default_factory=dict)
     explanation: dict[str, Any] = field(default_factory=dict)
@@ -192,6 +203,10 @@ class Case:
             "audit_validation_label": (
                 self.audit_validation.label if self.audit_validation else None
             ),
+            "evidence_source": self.evidence_source.value,
+            "evidence_source_label": self.evidence_source.label,
+            "source_url": self.source_url,
+            "downloaded_at": to_iso(self.downloaded_at),
             "risk_level": self.risk_level.value,
             "risk_label": self.risk_level.label,
             "result": self.result.value,

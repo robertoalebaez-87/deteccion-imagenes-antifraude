@@ -125,6 +125,8 @@ inicial:
 ### Qué incluye
 
 - **Casos:** bandeja filtrable, detalle con evidencia, mapa de calor, notas e historial.
+- **Ingesta de evidencia:** archivo local o URL http(s) con protección anti-SSRF, hash
+  SHA-256, trazabilidad del origen y advertencia de duplicados.
 - **Auditoría:** registro inmutable de análisis, transiciones, comentarios y envíos.
 - **Tablero:** KPIs, actividad diaria, semáforo de riesgo y distribución del score.
 - **Explicabilidad:** factores y señales derivados del score, metadatos y forense; nunca

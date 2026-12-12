@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import hashlib
 import io
+import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -19,6 +21,7 @@ from PIL import Image
 from deteccion_imagenes_antifraude.api.app import create_app
 from deteccion_imagenes_antifraude.container import Container
 from deteccion_imagenes_antifraude.entities import Configuration, Evaluation, EvaluationOutcome
+from deteccion_imagenes_antifraude.infrastructure.url_fetcher import UrlImageFetcher
 from deteccion_imagenes_antifraude.settings import Settings
 
 ADMIN_EMAIL = "admin@antifraude.local"
@@ -127,6 +130,46 @@ def client(app) -> Iterator[TestClient]:
         yield test_client
 
 
+class _ImageServerHandler(BaseHTTPRequestHandler):
+    """Servidor local de imágenes para probar la ingesta por URL."""
+
+    payload: bytes = b""
+
+    def do_GET(self) -> None:
+        if self.path == "/evidencia.png":
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(self.payload)))
+            self.end_headers()
+            self.wfile.write(self.payload)
+            return
+        if self.path == "/texto":
+            body = b"<html>no soy una imagen</html>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        self.send_response(404)
+        self.end_headers()
+
+    def log_message(self, *args: object) -> None:
+        return
+
+
+@pytest.fixture()
+def image_server_url() -> Iterator[str]:
+    buffer = io.BytesIO()
+    Image.new("RGB", (48, 48), (5, 90, 40)).save(buffer, format="PNG")
+    _ImageServerHandler.payload = buffer.getvalue()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _ImageServerHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+
+
 def login(client: TestClient, email: str = ADMIN_EMAIL, password: str = ADMIN_PASSWORD) -> None:
     response = client.post("/api/auth/login", json={"email": email, "password": password})
     assert response.status_code == 200, response.text
@@ -156,12 +199,24 @@ def analyze(
     client: TestClient,
     name: str = "evidencia.jpg",
     assigned_to: str = ADMIN_EMAIL,
+    confirm_duplicate: bool = False,
 ) -> dict:
+    data = {"assigned_to": assigned_to}
+    if confirm_duplicate:
+        data["confirm_duplicate"] = "true"
     response = client.post(
         "/api/analyze",
         files={"image": (name, _image_bytes(), "image/jpeg")},
-        data={"assigned_to": assigned_to},
+        data=data,
     )
+    if response.status_code == 409 and not confirm_duplicate:
+        # La misma evidencia ya existe: el flujo de UI confirma el alta.
+        data["confirm_duplicate"] = "true"
+        response = client.post(
+            "/api/analyze",
+            files={"image": (name, _image_bytes(), "image/jpeg")},
+            data=data,
+        )
     assert response.status_code == 200, response.text
     return response.json()
 
@@ -311,6 +366,120 @@ def test_batch_analysis_reports_per_file_errors(client: TestClient) -> None:
     body = response.json()
     assert len(body["results"]) == 1
     assert len(body["errors"]) == 1
+
+
+def test_duplicate_evidence_requires_explicit_confirmation(client: TestClient) -> None:
+    # Arrange
+    login(client)
+    first = analyze(client)
+
+    # Act
+    duplicate = client.post(
+        "/api/analyze",
+        files={"image": ("evidencia.jpg", _image_bytes(), "image/jpeg")},
+        data={"assigned_to": ADMIN_EMAIL},
+    )
+
+    # Assert: el 409 trae la información de la coincidencia.
+    assert duplicate.status_code == 409
+    details = duplicate.json()["details"]
+    assert details["duplicate"]["case_id"] == first["case"]["id"]
+    assert details["duplicate"]["assigned_to"] == ADMIN_EMAIL
+    assert details["duplicate"]["result_label"] in {"Real", "Fake"}
+    assert details["duplicate"]["created_at"]
+    assert details["matches"] == 1
+
+    # Solo con confirmación explícita se crea otro caso con el mismo hash.
+    confirmed = analyze(client, confirm_duplicate=True)
+    assert confirmed["case"]["image_hash"] == first["case"]["image_hash"]
+    assert confirmed["case"]["id"] != first["case"]["id"]
+    again = client.post(
+        "/api/analyze",
+        files={"image": ("evidencia.jpg", _image_bytes(), "image/jpeg")},
+        data={"assigned_to": ADMIN_EMAIL},
+    )
+    assert again.status_code == 409
+    assert again.json()["details"]["matches"] == 2
+
+
+def test_analyze_accepts_exactly_one_evidence_source(client: TestClient) -> None:
+    # Arrange
+    login(client)
+
+    # Act
+    neither = client.post("/api/analyze", data={"assigned_to": ADMIN_EMAIL})
+    both = client.post(
+        "/api/analyze",
+        files={"image": ("evidencia.jpg", _image_bytes(), "image/jpeg")},
+        data={"assigned_to": ADMIN_EMAIL, "imagen_url": "https://example.com/foto.jpg"},
+    )
+
+    # Assert
+    assert neither.status_code == 422
+    assert both.status_code == 422
+    assert "una sola evidencia" in both.json()["error"]
+
+
+def test_analyze_from_url_records_provenance(settings: Settings, image_server_url: str) -> None:
+    # Arrange: el servidor de prueba está en loopback, se habilita solo aquí.
+    fetcher = UrlImageFetcher(
+        max_bytes=settings.max_upload_bytes,
+        timeout=5.0,
+        address_allowed=lambda _address: True,
+    )
+    container = Container.build(
+        settings,
+        evaluator=_evaluator_factory(),
+        saliency=_fake_saliency,
+        metadata_analyzer=_fake_metadata,
+        forensics_analyzer=_fake_forensics,
+        url_fetcher=fetcher,
+    )
+    url = f"{image_server_url}/evidencia.png"
+
+    with TestClient(create_app(container=container)) as client:
+        login(client)
+
+        # Act: vista previa y análisis de la misma URL.
+        preview = client.post("/api/analyze/url-preview", json={"url": url})
+        response = client.post(
+            "/api/analyze",
+            data={"imagen_url": url, "assigned_to": ADMIN_EMAIL},
+        )
+
+        # Assert
+        assert preview.status_code == 200
+        assert preview.headers["content-type"].startswith("image/")
+        assert preview.content
+        assert response.status_code == 200, response.text
+        case = response.json()["case"]
+        assert case["evidence_source"] == "url"
+        assert case["evidence_source_label"] == "URL externa"
+        assert case["source_url"] == url
+        assert case["downloaded_at"]
+        assert len(case["image_hash"]) == 64
+
+        detail = client.get(f"/api/cases/{case['id']}").json()
+        assert detail["evidence_source"] == "url"
+        assert detail["source_url"] == url
+
+        # El flujo local mantiene la procedencia "Archivo local".
+        local = analyze(client)
+        assert local["case"]["evidence_source"] == "local"
+        assert local["case"]["source_url"] is None
+        assert local["case"]["downloaded_at"] is None
+
+        # Errores amigables del origen remoto.
+        missing = client.post(
+            "/api/analyze/url-preview", json={"url": f"{image_server_url}/no-existe"}
+        )
+        not_image = client.post(
+            "/api/analyze/url-preview", json={"url": f"{image_server_url}/texto"}
+        )
+        assert missing.status_code == 422
+        assert "HTTP 404" in missing.json()["error"]
+        assert not_image.status_code == 422
+        assert "imagen" in not_image.json()["error"].lower()
 
 
 # --------------------------------------------------------------- permisos

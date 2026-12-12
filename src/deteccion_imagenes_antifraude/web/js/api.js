@@ -78,6 +78,18 @@ async function request(path, { method = "GET", body, headers = {}, as = "json" }
   return response.json();
 }
 
+function appendAnalysisOptions(form, { tau, assignedTo, confirmDuplicate } = {}) {
+  if (assignedTo) {
+    form.append("assigned_to", String(assignedTo));
+  }
+  if (tau !== undefined && tau !== null && tau !== "") {
+    form.append("tau", String(tau));
+  }
+  if (confirmDuplicate) {
+    form.append("confirm_duplicate", "true");
+  }
+}
+
 function query(params = {}) {
   const search = new URLSearchParams();
   Object.entries(params).forEach(([key, value]) => {
@@ -122,26 +134,29 @@ export const api = {
   },
 
   // ----------------------------------------------------------- análisis
-  analyze(file, { tau, assignedTo } = {}) {
+  analyze(file, { tau, assignedTo, confirmDuplicate } = {}) {
     const form = new FormData();
     form.append("image", file, file.name);
-    if (assignedTo) {
-      form.append("assigned_to", String(assignedTo));
-    }
-    if (tau !== undefined && tau !== null && tau !== "") {
-      form.append("tau", String(tau));
-    }
+    appendAnalysisOptions(form, { tau, assignedTo, confirmDuplicate });
     return request("/api/analyze", { method: "POST", body: form });
+  },
+  analyzeUrl(url, { tau, assignedTo, confirmDuplicate } = {}) {
+    const form = new FormData();
+    form.append("imagen_url", url);
+    appendAnalysisOptions(form, { tau, assignedTo, confirmDuplicate });
+    return request("/api/analyze", { method: "POST", body: form });
+  },
+  previewImageUrl(url) {
+    return request("/api/analyze/url-preview", {
+      method: "POST",
+      body: { url },
+      as: "blob",
+    });
   },
   analyzeBatch(files, { tau, assignedTo } = {}) {
     const form = new FormData();
     files.forEach((file) => form.append("images", file, file.name));
-    if (assignedTo) {
-      form.append("assigned_to", String(assignedTo));
-    }
-    if (tau !== undefined && tau !== null && tau !== "") {
-      form.append("tau", String(tau));
-    }
+    appendAnalysisOptions(form, { tau, assignedTo });
     return request("/api/analyze/batch", { method: "POST", body: form });
   },
 

@@ -9,6 +9,7 @@ from .enums import (
     CaseResult,
     CaseStatus,
     DetectionStatus,
+    EvidenceSource,
     RiskLevel,
     Role,
 )
@@ -40,6 +41,7 @@ __all__ = [
     "DetectionRegistry",
     "DetectionSignal",
     "DetectionStatus",
+    "EvidenceSource",
     "NotFoundError",
     "PermissionDeniedError",
     "PlatformError",

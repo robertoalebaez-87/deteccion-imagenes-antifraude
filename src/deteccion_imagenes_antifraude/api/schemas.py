@@ -108,6 +108,10 @@ class CaseSummary(BaseModel):
     decision_at: str | None = None
     audit_validation: ValidationName | None = None
     audit_validation_label: str | None = None
+    evidence_source: Literal["local", "url"] = "local"
+    evidence_source_label: str = "Archivo local"
+    source_url: str | None = None
+    downloaded_at: str | None = None
     risk_level: RiskName
     risk_label: str
     result: ResultName
@@ -230,6 +234,12 @@ class BatchAnalysisResponse(BaseModel):
     errors: list[dict[str, Any]]
     threshold: float
     total: int
+
+
+class UrlPreviewRequest(BaseModel):
+    """URL de imagen remota que se desea previsualizar."""
+
+    url: str = Field(min_length=1, max_length=2048)
 
 
 class NoteCreateRequest(BaseModel):
