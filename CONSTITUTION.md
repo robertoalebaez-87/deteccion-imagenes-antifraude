@@ -55,6 +55,11 @@ automáticos) derivadas del score sin intervención humana explícita.
   (archivo local / URL externa), URL original, fecha de descarga, nombre y tamaño, con
   **detección de duplicados** que exige confirmación explícita para continuar.
 - Clasificación Real/Fake con **score calibrado en [0, 1]** y umbrales configurables.
+- Inferencia **local-first** con **respaldo externo MaaS opt-in**: el modelo local
+  (`king1oo1/deepfake-model`) es la fuente primaria; un Space de Hugging Face
+  (`shoaibliaqat/deepfake-detector-api-v2`, vía `gradio-client`) actúa solo como respaldo
+  cuando se habilita explícitamente (`--allow-external` / `external_fallback = true`) y el
+  resultado marca `source = "external"`.
 - Registro **auditable** por inferencia: hash de la imagen, versión del modelo, umbral y
   marca de tiempo.
 - Plataforma web de revisión: casos, historial inmutable, tablero ejecutivo, reportes PDF,
