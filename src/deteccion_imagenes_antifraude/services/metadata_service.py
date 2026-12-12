@@ -82,6 +82,7 @@ def analyze_metadata(path: Path) -> dict[str, Any]:
     editors = _matching_tools(software, _EDITOR_TOKENS)
     created_at = _creation_date(tags)
     gps = "GPSInfo" in tags or _has_gps(exif)
+    camera = _camera_info(tags)
 
     megapixels = round((width * height) / 1_000_000, 2)
     flags: list[dict[str, Any]] = []
@@ -162,6 +163,10 @@ def analyze_metadata(path: Path) -> dict[str, Any]:
         "mode": mode,
         "aspect_ratio": round(width / height, 3) if height else None,
         "created_at": created_at.isoformat().replace("+00:00", "Z") if created_at else None,
+        "camera_make": camera["make"],
+        "camera_model": camera["model"],
+        "camera_lens": camera["lens"],
+        "camera_label": camera["label"],
         "exif_present": bool(tags),
         "exif_tags": tags,
         "gps_present": gps,
@@ -244,6 +249,22 @@ def _matching_tools(software: list[str], tokens: tuple[str, ...]) -> list[str]:
         if token in haystack and token not in matched:
             matched.append(token)
     return matched
+
+
+def _camera_info(tags: dict[str, Any]) -> dict[str, str | None]:
+    """Marca, modelo y lente declarados por el EXIF (si existen)."""
+    make = _short(tags.get("Make"))
+    model = _short(tags.get("Model"))
+    lens = _short(tags.get("LensModel"))
+    label = " ".join(part for part in (make, model) if part) or None
+    return {"make": make, "model": model, "lens": lens, "label": label}
+
+
+def _short(value: Any) -> str | None:
+    if value in (None, ""):
+        return None
+    text = " ".join(str(value).split())
+    return text[:120] or None
 
 
 def _creation_date(tags: dict[str, Any]) -> datetime | None:

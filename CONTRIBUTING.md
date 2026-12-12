@@ -29,6 +29,7 @@ La documentación central del proyecto vive en [`CONSTITUTION.md`](./CONSTITUTIO
 | [Python](https://www.python.org/downloads/) | 3.13+ | Fijada en `.python-version` |
 | [`uv`](https://docs.astral.sh/uv/getting-started/installation/) | Última estable | Gestor de paquetes y entornos |
 | [Git](https://git-scm.com/) | Última estable | Control de versiones |
+| [GNU Make](https://www.gnu.org/software/make/) | 4.4+ | Ejecuta `make`; en Windows: `winget install --id ezwinports.make -e` (las recetas usan Git Bash). |
 | [GitHub CLI](https://cli.github.com/) | Opcional | Facilita issues y PRs |
 
 > ⚠️ **Regla del proyecto:** está **prohibido** usar `pip` o `requirements.txt`.

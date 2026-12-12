@@ -3,13 +3,14 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="light" />
+    <meta name="color-scheme" content="light dark" />
     <title>Antifraude · Análisis de imágenes</title>
     <meta
       name="description"
       content="Plataforma de scoring auditable de imágenes para antifraude, con revisión humana y trazabilidad completa."
     />
     <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/static/vendor/bootstrap-grid.min.css" />
     <link rel="stylesheet" href="/static/styles.css" />
   </head>
   <body>
@@ -128,6 +129,15 @@
 
           <div class="topbar__right">
             <span class="pill pill--live"><span class="dot"></span> Sesión segura</span>
+            <button
+              class="icon-btn theme-toggle"
+              id="theme-toggle"
+              type="button"
+              aria-label="Cambiar entre tema claro y oscuro"
+              title="Tema claro / oscuro"
+            >
+              <span aria-hidden="true" data-theme-icon>☾</span>
+            </button>
             <button class="user" id="user-menu" aria-haspopup="menu" aria-expanded="false">
               <span class="avatar" id="user-initials">--</span>
               <span class="user__meta">

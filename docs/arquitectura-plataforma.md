@@ -39,45 +39,73 @@ Reglas de dependencia:
 
 ## 3. Flujo de un análisis
 
-1. El cliente autenticado sube una imagen a `POST /api/analyze` (JPEG/PNG/WebP).
+1. El cliente autenticado envía una imagen a `POST /api/analyze` (JPEG/PNG/WebP) e
+   indica el **responsable obligatorio** en el campo `assigned_to`. La evidencia
+   llega como archivo (`image`) **o** como URL http(s) (`imagen_url`), nunca ambas.
 2. `AnalysisService` valida tipo, tamaño y extensión; rechaza contenido incoherente.
+   Para URLs, `UrlImageFetcher` descarga previamente el recurso con defensa SSRF.
 3. Se evalúa con el modelo (`evaluate_and_audit`) o con un evaluador inyectado.
 4. Se analizan metadatos EXIF/PNG, forense digital (ELA + ruido) y detectores.
 5. Se construye la explicación con las señales disponibles.
 6. Se guarda la evidencia en `.deteccion/cases/{case_id}/` (original, mapa de calor).
-7. Se crea el caso con ID determinista `C-YYYYMMDD-HASH-AUDIT` y se audita `case.created`.
+7. Se crea el caso con ID determinista `C-YYYYMMDD-HASH-AUDIT`, ya asignado y en
+   `in_review`; se auditan `case.created` y `case.assigned`.
 8. La respuesta incluye caso, registro, prioridad, explicación, metadatos y detecciones.
 
-Estados del caso:
+Estados del caso (clasificación humana y validación final):
 
 ```text
-pending → in_review
-in_review → audit | escalated | confirmed_fraud | discarded
-audit → in_review | escalated | confirmed_fraud | discarded
-escalated → audit | confirmed_fraud | discarded | in_review
-confirmed_fraud | discarded → in_review   (reapertura)
+pending → in_review                        (asignación obligatoria del responsable)
+in_review → escalated | closed             (analista: escala con nota o clasifica y cierra)
+escalated → closed                         (supervisor: clasifica y cierra)
+returned → escalated | closed              (nueva revisión tras rechazo del auditor)
+closed → definitive | returned             (auditor: confirma o rechaza el cierre)
+definitive → in_review                     (reapertura, solo administración)
 ```
 
 Reglas:
 
-- El analista puede **iniciar revisión** (`in_review`), **devolver a revisión** un
-  caso escalado o en auditoría y **solicitar auditoría** (`audit`) cuando duda de
-  la imagen; esta última exige motivo.
-- Escalar, decidir y reabrir requieren supervisor o administrador.
-- Cerrar (`confirmed_fraud`, `discarded`) exige un motivo de al menos 8 caracteres.
-- Reabrir un caso cerrado exige el permiso `cases:reopen`, motivo de al menos 8
-  caracteres y limpia `closed_at`, `closed_by` y `resolution`; el motivo queda en
-  el historial (`case.reopened`).
-- Iniciar revisión asigna el caso al actor si no tenía responsable.
+- La **asignación de responsable es obligatoria** al crear el caso; un caso sin
+  responsable no puede operarse. Soporte TI solo asigna a analistas; ni auditores
+  ni soporte pueden ser responsables.
+- La **clasificación humana (Real/Fake)** es obligatoria al cerrar y queda en el
+  caso (`decision`, `decision_by`, `decision_at`) separada del resultado del
+  modelo. Analista, supervisor y administrador pueden clasificar.
+- El cierre exige clasificación y observaciones (mínimo 8 caracteres). **Todo
+  cierre queda pendiente de validación del auditor** (`closed`).
+- El analista escala a supervisor con **nota obligatoria** (motivo, dudas y
+  justificación), visible en `case_notes` además del evento auditable.
+- El **auditor** confirma el cierre (`definitive`, "Cierre definitivo") o lo
+  rechaza (`returned`) con motivo obligatorio; el caso vuelve a revisión.
+- Administración puede clasificar, cerrar en cualquier nivel abierto y reabrir un
+  cierre definitivo (`cases:reopen`), con motivo auditado (`case.reopened`).
+
+### Ingesta por URL y trazabilidad
+
+- `UrlImageFetcher` (`infrastructure/url_fetcher.py`) solo acepta `http`/`https`,
+  rechaza credenciales en la URL y hosts locales, resuelve el dominio y bloquea
+  cualquier destino no global (loopback, redes privadas, link-local, multicast,
+  reservadas, `0.0.0.0`). Conecta a la IP validada conservando Host/SNI (evita DNS
+  rebinding), revalida cada redirección (máx. 3) y aplica timeout y límite de
+  tamaño (`DETECCION_URL_FETCH_TIMEOUT_SECONDS` y `DETECCION_MAX_UPLOAD_BYTES`).
+- El contenido descargado se valida por MIME declarado y por el formato real
+  (JPEG/PNG/WebP con Pillow), y luego sigue **el mismo flujo** que un archivo local.
+- Cada caso guarda el SHA-256 del contenido (`image_hash`), el tipo de fuente
+  (`evidence_source`: `local`/`url`), la URL original, la fecha de descarga, el
+  nombre y el tamaño del archivo.
+- Antes de evaluar, si el SHA-256 ya existe el alta se rechaza (`409`) con los
+  datos del caso coincidente (número, fecha, responsable, resultado); solo se
+  crea otro caso con `confirm_duplicate=true`.
 
 ## 4. Roles y permisos
 
-| Rol | Alcance |
-|-----|---------|
-| Administrador | Todo: usuarios, configuración, casos, reportes, auditoría. |
-| Supervisor | Escala, decide, asigna, ajusta prioridad, reabre casos y envía reportes. |
-| Analista | Analiza, comenta, inicia o devuelve revisiones, solicita auditoría y genera reportes. |
-| Auditor | Solo lectura + generación de PDF; no comenta, no modifica, no envía correo. |
+| Rol | Nivel | Alcance |
+|-----|-------|---------|
+| Administrador | — | Todo: usuarios, configuración, casos, clasificación, cierre, reportes, auditoría y reapertura. |
+| Soporte TI | — | Carga imágenes, crea casos, asigna solo a analistas y consulta su estado; no cierra ni valida. |
+| Analista | 1 | Revisa el caso asignado, clasifica (Real/Fake), cierra o escala a supervisor con nota obligatoria. |
+| Supervisor | 2 | Recibe la escalación, clasifica, cierra, comenta, ajusta prioridad y reasigna. |
+| Auditor | 3 | Autoridad final: revisa los cierres y los confirma (cierre definitivo) o devuelve con motivo. |
 
 La matriz vive en `domain/permissions.py`. La API aplica `require(permission)` y la UI
 oculta acciones con la misma lista de permisos.
@@ -90,6 +118,12 @@ oculta acciones con la misma lista de permisos.
 - El historial es **append-only** desde la aplicación: no se exponen endpoints de edición
   ni borrado.
 - La evidencia binaria no vive en la base: se guarda por caso y se sirve autenticada.
+- `cases` identifica la evidencia con `image_hash` (SHA-256), `perceptual_hash`
+  (pHash de similitud visual), `evidence_source`, `source_url` y `downloaded_at`,
+  con índices por hash, pHash y URL de origen. `assigned_at` y `closed_at`
+  alimentan el SLA.
+- `case_notes` conserva `edited_at`/`edited_by`: la edición del texto no borra el
+  rastro, y el historial auditable guarda el antes y el después.
 
 Variables relevantes:
 
@@ -120,22 +154,33 @@ Rutas nuevas bajo `/api`:
 | POST | `/auth/logout` | Cerrar sesión. |
 | GET | `/auth/me` | Usuario y permisos efectivos. |
 | POST | `/auth/password` | Cambiar contraseña propia. |
-| POST | `/analyze` | Analizar una imagen y crear caso. |
-| POST | `/analyze/batch` | Analizar un lote con errores por archivo. |
-| GET | `/cases` | Listar/filtrar/paginar casos. |
-| GET | `/cases/export` | Exportar CSV. |
+| POST | `/analyze` | Analizar una imagen (archivo o URL http(s)) y crear el caso con responsable obligatorio; 409 si el SHA-256 ya existe. |
+| POST | `/analyze/url-preview` | Descargar una URL con las mismas validaciones y devolver la vista previa. |
+| POST | `/analyze/batch` | Analizar un lote con responsable obligatorio y errores por archivo. |
+| GET | `/cases` | Listar/filtrar/paginar casos (responsable `assigned_to`, alias `responsable`; hash `hash` exacto o parcial). |
+| GET | `/cases/export` | Exportar CSV con los mismos filtros. |
+| GET | `/cases/responsibles` | Responsables disponibles para el filtro de la bandeja. |
 | GET | `/cases/{id}` | Detalle con evidencia e historial. |
 | GET | `/cases/{id}/image` | Imagen original autenticada. |
 | GET | `/cases/{id}/heatmap` | Mapa de calor autenticado. |
+| GET | `/cases/{id}/similar` | Casos visualmente similares por pHash (umbral y límite configurables). |
 | GET | `/cases/{id}/notes` | Observaciones. |
 | POST | `/cases/{id}/notes` | Agregar observación. |
-| POST | `/cases/{id}/status` | Transición con motivo auditable (auditoría y reapertura incluidas). |
+| PATCH | `/cases/{id}/notes/{note_id}` | Editar una observación propia (o cualquiera, administración). |
+| POST | `/cases/{id}/status` | Transición: escalar, clasificar/cerrar o reabrir (motivo y clasificación auditables). |
+| POST | `/cases/{id}/validate` | Validación final del auditor: confirma el cierre o lo devuelve con motivo. |
 | POST | `/cases/{id}/risk` | Ajustar prioridad. |
-| POST | `/cases/{id}/assign` | Asignar o liberar responsable. |
+| POST | `/cases/{id}/assign` | Asignar el responsable obligatorio (no se libera). |
 | GET | `/cases/{id}/audit` | Historial del caso. |
 | GET | `/cases/{id}/report` | PDF del caso. |
 | POST | `/send-report` | Enviar PDF + evidencia por correo. |
-| GET | `/dashboard` | KPIs y series ejecutivas. |
+| GET | `/dashboard` | KPIs, series, semáforo de SLA y rendimiento por responsable. |
+| GET | `/analytics/overview` | KPIs, distribuciones, histograma de score y colas de atención del periodo. |
+| GET | `/analytics/trends` | Series por día/semana/mes/trimestre, comparación, anomalías y pronóstico simple. |
+| GET | `/analytics/risk` | Matriz de riesgo, colas de incertidumbre y reasignaciones. |
+| GET | `/analytics/model` | Matriz de confusión contra la clasificación humana, calibración y desacuerdos. |
+| GET | `/analytics/audit` | Actividad del historial inmutable, mapa horario y eventos recientes. |
+| GET | `/analytics/export/{formato}` | Reporte ejecutivo en `pdf`, `xlsx` o `csv` con los filtros activos. |
 | GET | `/audit` | Historial global filtrable. |
 | GET | `/audit/actions` | Catálogo de acciones. |
 | GET/POST | `/users` | Administración de usuarios. |
@@ -161,7 +206,7 @@ señales no lo respaldan. Los detectores no disponibles se muestran como `not_av
 
 ### Mapa de calor
 
-`heatmap.colorize_saliency` convierte el mapa de saliencia en RGBA: normaliza contra el
+`heatmap.colorize_saliency` convierte el mapa de activación en RGBA: normaliza contra el
 percentil 99, realza las zonas tibias con gamma y aplica una paleta de paradas múltiples
 (burdeos → ámbar → marfil) que deja transparente el ruido de fondo. La SPA muestra
 la imagen original **limpia por defecto** y superpone el mapa con un control de
@@ -169,6 +214,32 @@ intensidad que arranca en 0 %, de modo que la foto no queda tapada; la leyenda y
 enlace al mapa completo quedan fuera de la imagen. El visor se usa tanto en el
 resultado del análisis como en el detalle del caso. El módulo solo depende de
 `numpy`, así que se prueba sin torch ni PIL.
+
+El mapa se calcula con **Grad-CAM** sobre la última capa del encoder visual
+(SigLIP ViT): se ponderan las activaciones por el gradiente medio de la clase
+ganadora y se remuestrea la rejilla de parches a la resolución real. Si la
+arquitectura no expone una capa compatible, se usa el gradiente de la entrada como
+respaldo. El detalle del caso ofrece una **vista comparativa** (imagen original,
+imagen procesada con el mapa al 100 % y mapa de calor puro) y, a partir del propio
+mapa, un resumen de **regiones con mayor activación**, **concentración de atención**
+y área activa. Son indicadores de priorización, no conclusiones forenses.
+
+### Similitud visual, metadatos y reporte
+
+- Además del SHA-256 (identidad exacta), cada caso guarda un **pHash de 64 bits**
+  (`perceptual.py`, DCT 8×8 sobre 32×32 en grises). La similitud se estima con la
+  distancia de Hamming y tolera recortes, reescalados, recompresión y variaciones
+  menores. Una sola consulta trae las huellas candidatas y la comparación se hace
+  en memoria (sin N+1). Es una señal de priorización: no prueba reutilización.
+- Los metadatos EXIF alimentan el detalle con fecha de captura, resolución,
+  dimensiones, cámara, dispositivo, lente y software. La pestaña de evidencia
+  agrega **alertas forenses** (software de edición, EXIF ausente, inconsistencias y
+  similitud elevada con otros casos) y la lista de **casos similares** con su
+  porcentaje de coincidencia visual.
+- El reporte PDF incluye identificación digital (SHA-256, pHash, fuente, URL y
+  fecha de descarga), metadatos, historial, comentarios y **evidencias
+  relacionadas**. Los casos existentes sin pHash pueden completarse con
+  `uv run python scripts/backfill_phash.py`.
 
 ## 8. Detectores
 
@@ -239,8 +310,9 @@ SPA vanilla sin build step:
 - `web/js/app.js`: router por hash, sesión, navegación por rol.
 - `web/js/api.js`: cliente HTTP y descargas.
 - `web/js/charts.js`: línea, dona, barras y medidor SVG.
+- `web/js/bi.js`: carga diferida de ECharts/ApexCharts/Plotly, filtros globales, exportaciones, pantalla completa y vistas guardadas.
 - `web/js/components.js`: badges, toasts, modales, utilidades.
-- `web/js/views/`: tablero, análisis, casos, auditoría, equipo y sistema.
+- `web/js/views/`: tablero, análisis, casos, auditoría, equipo, sistema, inteligencia, analítica y explorador.
 
 Vistas principales:
 
@@ -251,6 +323,10 @@ Vistas principales:
 4. **Auditoría:** historial global filtrable con enlaces a casos.
 5. **Equipo:** alta y edición de usuarios (solo administración).
 6. **Sistema:** salud, SMTP, roles, detectores y enlaces a Swagger/ReDoc.
+7. **Inteligencia (BI):** Resumen, Operación, Riesgo, Auditoría, Analítica IA, Casos
+   (explorador) y Tendencias; filtros globales persistentes, tema claro/oscuro,
+   drill-through al detalle, exportación PNG, reportes PDF/Excel/CSV y vistas guardadas
+   en el navegador.
 
 ## 11. Despliegue
 
@@ -268,10 +344,11 @@ quedan en `.deteccion/`, ignorado por Git.
 - `tests/test_platform.py`: login, permisos por rol, transiciones, cierre con motivo,
   auditoría, tablero, reporte PDF, exportación y compatibilidad heredada.
 - `tests/test_ui_e2e.py`: QA de la SPA con Chromium/Playwright. Recorre todas las
-  vistas, analiza una imagen, abre el detalle, agrega observaciones, cambia la
-  prioridad, inicia la revisión, descarga el PDF, filtra casos, exporta el CSV, crea
-  un usuario, valida el rol auditor de solo lectura y el menú responsive. Cada prueba
-  falla si el navegador registra errores de JavaScript, consola o respuestas 4xx/5xx.
+  vistas, analiza una imagen con responsable obligatorio, abre el detalle, agrega
+  observaciones, cambia la prioridad, escala por los tres niveles, descarga el PDF,
+  filtra casos, exporta el CSV, crea un usuario, valida el cierre por el auditor y el
+  menú responsive. Cada prueba falla si el navegador registra errores de JavaScript,
+  consola o respuestas 4xx/5xx.
 - `tests/test_http_hardening.py`: cabeceras de seguridad, HSTS condicional, caché
   `no-store` de la API, banderas de la cookie de sesión, límites de ingesta,
   rate limit de acceso y cabeceras de la evidencia.

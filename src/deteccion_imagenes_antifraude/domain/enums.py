@@ -9,6 +9,7 @@ class Role(StrEnum):
     """Rol funcional dentro de la plataforma."""
 
     ADMIN = "admin"
+    SUPPORT = "support"
     SUPERVISOR = "supervisor"
     ANALYST = "analyst"
     AUDITOR = "auditor"
@@ -17,16 +18,27 @@ class Role(StrEnum):
     def label(self) -> str:
         return _ROLE_LABELS[self]
 
+    @property
+    def level(self) -> int:
+        """Nivel en la cadena de revision (0 si el rol no revisa casos)."""
+        return _ROLE_LEVELS[self]
+
 
 class CaseStatus(StrEnum):
-    """Ciclo de vida de un caso antifraude."""
+    """Ciclo de vida de un caso antifraude.
+
+    Flujo vigente: analista -> supervisor -> validacion del auditor.
+    El cierre siempre queda pendiente de validacion del auditor (`closed`);
+    solo su confirmacion produce el cierre definitivo (`definitive`) y su
+    rechazo devuelve el caso a revision (`returned`).
+    """
 
     PENDING = "pending"
     IN_REVIEW = "in_review"
-    AUDIT = "audit"
     ESCALATED = "escalated"
-    CONFIRMED_FRAUD = "confirmed_fraud"
-    DISCARDED = "discarded"
+    CLOSED = "closed"
+    DEFINITIVE = "definitive"
+    RETURNED = "returned"
 
     @property
     def label(self) -> str:
@@ -34,7 +46,48 @@ class CaseStatus(StrEnum):
 
     @property
     def is_closed(self) -> bool:
-        return self in (CaseStatus.CONFIRMED_FRAUD, CaseStatus.DISCARDED)
+        """Cerrado para operar: incluye el cierre pendiente de validacion."""
+        return self in (CaseStatus.CLOSED, CaseStatus.DEFINITIVE)
+
+    @property
+    def is_definitive(self) -> bool:
+        return self is CaseStatus.DEFINITIVE
+
+    @property
+    def awaits_validation(self) -> bool:
+        return self is CaseStatus.CLOSED
+
+    @property
+    def review_level(self) -> int:
+        """Nivel de revision responsable del estado (0 si ya es definitivo)."""
+        return _STATUS_LEVELS[self]
+
+    @property
+    def review_level_label(self) -> str:
+        return _STATUS_LEVEL_LABELS[self]
+
+
+class AuditValidation(StrEnum):
+    """Resultado de la validacion final del auditor sobre un cierre."""
+
+    PENDING = "pending"
+    CONFIRMED = "confirmed"
+    REJECTED = "rejected"
+
+    @property
+    def label(self) -> str:
+        return _VALIDATION_LABELS[self]
+
+
+class EvidenceSource(StrEnum):
+    """Origen de la evidencia cargada al caso."""
+
+    LOCAL = "local"
+    URL = "url"
+
+    @property
+    def label(self) -> str:
+        return _EVIDENCE_SOURCE_LABELS[self]
 
 
 class RiskLevel(StrEnum):
@@ -86,14 +139,19 @@ class AuditAction(StrEnum):
     CASE_CREATED = "case.created"
     CASE_STATUS_CHANGED = "case.status_changed"
     CASE_REVIEW_STARTED = "case.review_started"
-    CASE_AUDIT_REQUESTED = "case.audit_requested"
-    CASE_REOPENED = "case.reopened"
     CASE_ESCALATED = "case.escalated"
+    CASE_CLOSED = "case.closed"
+    CASE_VALIDATED = "case.validated"
+    CASE_RETURNED = "case.returned"
+    CASE_REOPENED = "case.reopened"
+    # Heredados: se conservan para leer el historial anterior al flujo vigente.
+    CASE_AUDIT_REQUESTED = "case.audit_requested"
     CASE_CONFIRMED = "case.confirmed_fraud"
     CASE_DISCARDED = "case.discarded"
     CASE_RISK_CHANGED = "case.risk_changed"
     CASE_ASSIGNED = "case.assigned"
     CASE_NOTE_ADDED = "case.note_added"
+    CASE_NOTE_EDITED = "case.note_edited"
     REPORT_GENERATED = "report.generated"
     REPORT_SENT = "report.sent"
     ANALYSIS_COMPLETED = "analysis.completed"
@@ -111,18 +169,56 @@ class AuditAction(StrEnum):
 
 _ROLE_LABELS = {
     Role.ADMIN: "Administrador",
+    Role.SUPPORT: "Soporte TI",
     Role.SUPERVISOR: "Supervisor",
     Role.ANALYST: "Analista",
     Role.AUDITOR: "Auditor",
 }
 
+_ROLE_LEVELS = {
+    Role.ADMIN: 0,
+    Role.SUPPORT: 0,
+    Role.ANALYST: 1,
+    Role.SUPERVISOR: 2,
+    Role.AUDITOR: 3,
+}
+
 _STATUS_LABELS = {
-    CaseStatus.PENDING: "Pendiente",
-    CaseStatus.IN_REVIEW: "En revisión",
-    CaseStatus.AUDIT: "En auditoría",
-    CaseStatus.ESCALATED: "Escalado",
-    CaseStatus.CONFIRMED_FRAUD: "Confirmado fraude",
-    CaseStatus.DISCARDED: "Descartado",
+    CaseStatus.PENDING: "Pendiente de asignación",
+    CaseStatus.IN_REVIEW: "En análisis · analista",
+    CaseStatus.ESCALATED: "Escalado a supervisor",
+    CaseStatus.CLOSED: "Cerrado · pendiente de auditoría",
+    CaseStatus.DEFINITIVE: "Cierre definitivo",
+    CaseStatus.RETURNED: "Devuelto para revisión",
+}
+
+_STATUS_LEVELS = {
+    CaseStatus.PENDING: 1,
+    CaseStatus.IN_REVIEW: 1,
+    CaseStatus.ESCALATED: 2,
+    CaseStatus.CLOSED: 3,
+    CaseStatus.RETURNED: 1,
+    CaseStatus.DEFINITIVE: 0,
+}
+
+_STATUS_LEVEL_LABELS = {
+    CaseStatus.PENDING: "Nivel 1 · Analista",
+    CaseStatus.IN_REVIEW: "Nivel 1 · Analista",
+    CaseStatus.ESCALATED: "Nivel 2 · Supervisor",
+    CaseStatus.CLOSED: "Validación final · Auditor",
+    CaseStatus.RETURNED: "Nivel 1 · Analista",
+    CaseStatus.DEFINITIVE: "Cierre definitivo",
+}
+
+_VALIDATION_LABELS = {
+    AuditValidation.PENDING: "Pendiente de validación",
+    AuditValidation.CONFIRMED: "Confirmada por auditoría",
+    AuditValidation.REJECTED: "Rechazada por auditoría",
+}
+
+_EVIDENCE_SOURCE_LABELS = {
+    EvidenceSource.LOCAL: "Archivo local",
+    EvidenceSource.URL: "URL externa",
 }
 
 _RISK_LABELS = {
@@ -145,14 +241,19 @@ _ACTION_LABELS = {
     AuditAction.CASE_CREATED: "Caso creado",
     AuditAction.CASE_STATUS_CHANGED: "Estado modificado",
     AuditAction.CASE_REVIEW_STARTED: "Caso revisado",
-    AuditAction.CASE_AUDIT_REQUESTED: "Caso enviado a auditoría",
+    AuditAction.CASE_ESCALATED: "Caso escalado a supervisor",
+    AuditAction.CASE_CLOSED: "Caso cerrado · pendiente de auditoría",
+    AuditAction.CASE_VALIDATED: "Cierre confirmado por auditoría",
+    AuditAction.CASE_RETURNED: "Caso devuelto por auditoría",
     AuditAction.CASE_REOPENED: "Caso reabierto",
-    AuditAction.CASE_ESCALATED: "Caso escalado",
-    AuditAction.CASE_CONFIRMED: "Caso confirmado como fraude",
-    AuditAction.CASE_DISCARDED: "Caso descartado",
+    # Heredados: etiquetas del historial previo al flujo vigente.
+    AuditAction.CASE_AUDIT_REQUESTED: "Caso escalado a auditoría (heredado)",
+    AuditAction.CASE_CONFIRMED: "Fraude confirmado por auditoría (heredado)",
+    AuditAction.CASE_DISCARDED: "Caso descartado por auditoría (heredado)",
     AuditAction.CASE_RISK_CHANGED: "Prioridad modificada",
     AuditAction.CASE_ASSIGNED: "Caso asignado",
     AuditAction.CASE_NOTE_ADDED: "Observación agregada",
+    AuditAction.CASE_NOTE_EDITED: "Observación editada",
     AuditAction.REPORT_GENERATED: "Reporte generado",
     AuditAction.REPORT_SENT: "Reporte enviado",
     AuditAction.ANALYSIS_COMPLETED: "Análisis completado",

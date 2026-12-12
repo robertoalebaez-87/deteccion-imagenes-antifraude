@@ -5,6 +5,7 @@ import {
   badgeRisk,
   badgeStatus,
   esc,
+  fmtDuration,
   fmtMs,
   fmtNumber,
   fmtPct,
@@ -127,28 +128,39 @@ function renderSnapshot(data) {
 
   return `
     <section class="grid grid--kpis" aria-label="Indicadores principales">
-      <article class="kpi kpi--accent">
-        <p class="kpi__label">Casos analizados</p>
-        <p class="kpi__value">${fmtNumber(k.total)}</p>
-        <p class="kpi__hint">${fmtNumber(k.open_cases)} abiertos · ${fmtNumber(
-          k.resolved,
-        )} resueltos</p>
-      </article>
-      <article class="kpi kpi--critical">
-        <p class="kpi__label">Probables falsos</p>
-        <p class="kpi__value">${fmtPct(k.fake_rate)}</p>
-        <p class="kpi__hint">${fmtNumber(k.fake)} de ${fmtNumber(k.total)} casos</p>
-      </article>
-      <article class="kpi kpi--warn">
-        <p class="kpi__label">Riesgo crítico</p>
-        <p class="kpi__value">${fmtNumber(k.critical)}</p>
-        <p class="kpi__hint">${fmtNumber(k.high)} de riesgo alto</p>
-      </article>
-      <article class="kpi kpi--info">
-        <p class="kpi__label">Score promedio</p>
-        <p class="kpi__value">${k.avg_score == null ? "—" : Number(k.avg_score).toFixed(2)}</p>
-        <p class="kpi__hint">Latencia media ${fmtMs(k.avg_latency_ms)}</p>
-      </article>
+      ${kpi(
+        "Casos analizados",
+        fmtNumber(k.total),
+        `${fmtNumber(k.open_cases)} abiertos · ${fmtNumber(k.resolved)} definitivos`,
+        "accent",
+      )}
+      ${kpi("Casos asignados", fmtNumber(k.assigned), "abiertos con responsable", "info")}
+      ${kpi("Casos pendientes", fmtNumber(k.pending), "en revisión o devueltos", "warn")}
+      ${kpi(
+        "Casos cerrados",
+        fmtNumber(k.closed_cases),
+        `${fmtNumber(k.pending_validation)} pendientes de auditoría`,
+        "ok",
+      )}
+      ${kpi(
+        "Casos críticos",
+        fmtNumber(k.critical),
+        `${fmtNumber(k.high)} de riesgo alto`,
+        "critical",
+      )}
+      ${kpi("Casos Fake", fmtNumber(k.fake), `${fmtPct(k.fake_rate)} del total`, "critical")}
+      ${kpi(
+        "Casos Real",
+        fmtNumber(k.real),
+        `${fmtNumber(k.real)} de ${fmtNumber(k.total)} casos`,
+        "ok",
+      )}
+      ${kpi(
+        "Score promedio",
+        k.avg_score == null ? "—" : Number(k.avg_score).toFixed(2),
+        `Latencia media ${fmtMs(k.avg_latency_ms)}`,
+        "info",
+      )}
     </section>
 
     <section class="grid grid--main" style="margin-top:16px">
@@ -205,9 +217,10 @@ function renderSnapshot(data) {
         </div>
         <div class="card__body">
           <dl class="kv">
-            <div><dt>Tasa de resolución</dt><dd>${fmtPct(k.resolution_rate)}</dd></div>
-            <div><dt>Fraude confirmado</dt><dd>${fmtNumber(k.confirmed_fraud)}</dd></div>
-            <div><dt>Descartados</dt><dd>${fmtNumber(k.discarded)}</dd></div>
+            <div><dt>Tasa de cierre definitivo</dt><dd>${fmtPct(k.resolution_rate)}</dd></div>
+            <div><dt>Cierre definitivo</dt><dd>${fmtNumber(k.definitive)}</dd></div>
+            <div><dt>Pendientes de auditoría</dt><dd>${fmtNumber(k.pending_validation)}</dd></div>
+            <div><dt>Devueltos a revisión</dt><dd>${fmtNumber(k.returned)}</dd></div>
             <div><dt>Baja confianza</dt><dd>${fmtNumber(k.low_confidence)}</dd></div>
             <div><dt>Fuente externa</dt><dd>${fmtNumber(k.external)}</dd></div>
             <div><dt>Cierre promedio</dt><dd>${
@@ -222,6 +235,73 @@ function renderSnapshot(data) {
           </div>
         </div>
       </article>
+    </section>
+
+    <section class="card" style="margin-top:16px">
+      <div class="card__head">
+        <div>
+          <h2>Acuerdo de nivel de servicio (SLA)</h2>
+          <p class="muted">Objetivos: asignación ${
+            data.sla.targets.assignment_minutes
+          } min · revisión ${data.sla.targets.review_hours} h · cierre ${
+            data.sla.targets.close_hours
+          } h</p>
+        </div>
+      </div>
+      <div class="card__body">
+        <div class="sla-grid">
+          <div class="sla-tile sla-tile--ok">
+            <span aria-hidden="true">🟢</span>
+            <b>${fmtNumber(data.sla.open.ok)}</b>
+            <span>Dentro del SLA</span>
+          </div>
+          <div class="sla-tile sla-tile--warning">
+            <span aria-hidden="true">🟡</span>
+            <b>${fmtNumber(data.sla.open.warning)}</b>
+            <span>Próximo a vencer</span>
+          </div>
+          <div class="sla-tile sla-tile--overdue">
+            <span aria-hidden="true">🔴</span>
+            <b>${fmtNumber(data.sla.open.overdue)}</b>
+            <span>Vencido</span>
+          </div>
+        </div>
+        <dl class="kv" style="margin-top:16px">
+          <div><dt>Tiempo de asignación</dt><dd>${fmtDuration(
+            data.sla.averages.assignment_seconds,
+          )}</dd></div>
+          <div><dt>Tiempo de revisión</dt><dd>${fmtDuration(
+            data.sla.averages.review_seconds,
+          )}</dd></div>
+          <div><dt>Tiempo de cierre</dt><dd>${fmtDuration(
+            data.sla.averages.close_seconds,
+          )}</dd></div>
+          <div><dt>Cumplimiento en cerrados</dt><dd>${fmtPct(
+            data.sla.compliance_rate,
+          )}</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="card" style="margin-top:16px">
+      <div class="card__head">
+        <div>
+          <h2>Por responsable</h2>
+          <p class="muted">Carga activa, cierres y rendimiento de cada revisor.</p>
+        </div>
+      </div>
+      ${
+        data.by_responsible.length
+          ? `<div class="table-wrap">
+               <table class="table">
+                 <thead>
+                   <tr><th>Responsable</th><th>Activos</th><th>Resueltos</th><th>Críticos</th><th>Rendimiento</th></tr>
+                 </thead>
+                 <tbody>${data.by_responsible.map(responsibleRow).join("")}</tbody>
+               </table>
+             </div>`
+          : '<div class="card__body"><p class="muted">Todavía no hay casos asignados.</p></div>'
+      }
     </section>
 
     <section class="card" style="margin-top:16px">
@@ -250,6 +330,42 @@ function renderSnapshot(data) {
           : `<div class="empty"><div class="empty__icon">◇</div><h3>Aún no hay casos</h3><p>Analiza una imagen para crear el primer caso auditable.</p></div>`
       }
     </section>
+  `;
+}
+
+function kpi(label, value, hint, tone) {
+  return `
+    <article class="kpi kpi--${tone}">
+      <p class="kpi__label">${esc(label)}</p>
+      <p class="kpi__value">${value}</p>
+      <p class="kpi__hint">${hint}</p>
+    </article>
+  `;
+}
+
+function responsibleRow(row) {
+  return `
+    <tr>
+      <td>
+        <div class="table__case">
+          <strong>${esc(row.full_name)}</strong>
+          <small>${esc(row.email)}</small>
+        </div>
+      </td>
+      <td>${fmtNumber(row.active)}</td>
+      <td>${fmtNumber(row.resolved)}</td>
+      <td>${fmtNumber(row.critical)}</td>
+      <td>
+        <div class="score-cell">
+          <div class="score-bar"><i style="width:${Math.min(
+            100,
+            (row.resolution_rate || 0) * 100,
+          )}%"></i></div>
+          <b>${fmtPct(row.resolution_rate)}</b>
+        </div>
+        <small class="muted">cierre medio ${fmtDuration(row.avg_close_seconds)}</small>
+      </td>
+    </tr>
   `;
 }
 

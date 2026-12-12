@@ -175,15 +175,23 @@ def evaluate_and_audit(
 def saliency_overlay(image_path: Path) -> str | None:
     """PNG data-URL con las zonas que mas pesan en la clase dominante del modelo.
 
-    Usa el gradiente de la clase ganadora respecto a los pixeles de entrada.
-    Devuelve None si el modelo local no esta disponible o algo falla: nunca
-    interrumpe una evaluacion.
+    Usa Grad-CAM sobre la ultima capa del encoder visual (activaciones
+    ponderadas por el gradiente medio de la clase ganadora) y, si la
+    arquitectura no lo permite, el gradiente de la clase respecto a los
+    pixeles de entrada. Devuelve None si el modelo local no esta disponible o
+    algo falla: nunca interrumpe una evaluacion.
     """
     try:
-        import base64
-        import io
+        return _gradcam_overlay(image_path) or _gradient_overlay(image_path)
+    except Exception:
+        return None
+    finally:
+        _release_gradients()
 
-        import numpy as np
+
+def _gradient_overlay(image_path: Path) -> str | None:
+    """Respaldo: gradiente de la clase ganadora respecto a los pixeles."""
+    try:
         import torch
         from PIL import Image
 
@@ -208,25 +216,99 @@ def saliency_overlay(image_path: Path) -> str | None:
         if float(heat.max()) <= 0.0:
             return None
 
-        # Se interpola el calor al tamano real antes de colorear: mantiene el
-        # detalle fino y evita mezclar alfa y color por separado.
-        heat_img = Image.fromarray(heat.detach().cpu().numpy(), mode="F").resize(
-            rgb.size, Image.Resampling.BILINEAR
-        )
-        tint = colorize_saliency(np.asarray(heat_img, dtype=np.float32))
-        overlay = Image.alpha_composite(rgb.convert("RGBA"), Image.fromarray(tint, "RGBA"))
-
-        if overlay.width > 1024:
-            ratio = 1024 / overlay.width
-            overlay = overlay.resize((1024, max(1, round(overlay.height * ratio))))
-        buffer = io.BytesIO()
-        overlay.save(buffer, format="PNG", optimize=True)
-        encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
-        return f"data:image/png;base64,{encoded}"
+        return _heatmap_data_url(heat.detach().cpu().numpy(), rgb)
     except Exception:
         return None
+
+
+def _gradcam_overlay(image_path: Path) -> str | None:
+    """Grad-CAM sobre la ultima capa del encoder de la vision transformer."""
+    import numpy as np
+    import torch
+    from PIL import Image
+
+    processor, model = _load_local_model()
+    with Image.open(image_path) as image:
+        rgb = image.convert("RGB")
+
+    layers = _encoder_layers(model)
+    if not layers:
+        return None
+    captured: dict[str, torch.Tensor] = {}
+
+    def capture(_module: object, _inputs: object, output: object) -> None:
+        tensor = output if isinstance(output, torch.Tensor) else output[0]
+        tensor.retain_grad()
+        captured["activation"] = tensor
+
+    handle = layers[-1].register_forward_hook(capture)
+    try:
+        inputs = processor(images=rgb, return_tensors="pt")
+        model.zero_grad(set_to_none=True)
+        with torch.enable_grad():
+            logits = model(**inputs).logits[0]
+            target = int(torch.argmax(logits))
+            logits[target].backward()
+        activation = captured.get("activation")
+        if activation is None or activation.grad is None:
+            return None
+        acts = activation[0].detach().float()
+        grads = activation.grad[0].detach().float()
+        if acts.ndim != 2 or acts.shape[0] < 4:
+            return None
+        weights = grads.mean(dim=0)
+        cam = torch.relu((acts * weights).sum(dim=-1))
+        tokens = int(cam.shape[0])
+        grid = round(tokens**0.5)
+        if grid * grid != tokens:
+            # Algunos modelos anteponen el token CLS a los parches.
+            rest = tokens - 1
+            grid = round(rest**0.5)
+            if rest <= 0 or grid * grid != rest:
+                return None
+            cam = cam[1:]
+        if float(cam.max()) <= 0.0:
+            return None
+        heat = cam.reshape(grid, grid).detach().cpu().numpy()
     finally:
-        _release_gradients()
+        handle.remove()
+
+    return _heatmap_data_url(np.asarray(heat, dtype=np.float32), rgb)
+
+
+def _heatmap_data_url(heat: object, rgb: object) -> str:
+    """Interpola el calor al tamano real, lo colorea y compone el PNG."""
+    import base64
+    import io
+
+    import numpy as np
+    from PIL import Image
+
+    heat_img = Image.fromarray(np.asarray(heat, dtype=np.float32), mode="F").resize(
+        rgb.size, Image.Resampling.BILINEAR
+    )
+    tint = colorize_saliency(np.asarray(heat_img, dtype=np.float32))
+    overlay = Image.alpha_composite(rgb.convert("RGBA"), Image.fromarray(tint, "RGBA"))
+    if overlay.width > 1024:
+        ratio = 1024 / overlay.width
+        overlay = overlay.resize((1024, max(1, round(overlay.height * ratio))))
+    buffer = io.BytesIO()
+    overlay.save(buffer, format="PNG", optimize=True)
+    encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+    return f"data:image/png;base64,{encoded}"
+
+
+def _encoder_layers(model: object) -> list:
+    """Localiza la lista de capas del encoder visual de forma generica."""
+    for path in ("vision_model.encoder.layers", "vit.encoder.layer", "encoder.layers"):
+        current: object = model
+        for part in path.split("."):
+            current = getattr(current, part, None)
+            if current is None:
+                break
+        if current is not None:
+            return list(current)
+    return []
 
 
 def _release_gradients() -> None:

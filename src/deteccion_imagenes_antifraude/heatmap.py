@@ -65,4 +65,46 @@ def colorize_saliency(
     return rgba
 
 
-__all__ = ["PALETTE", "colorize_saliency"]
+def summarize_activation(rgba: np.ndarray, *, top_regions: int = 3) -> dict:
+    """Resume la intensidad de un mapa RGBA por regiones y concentracion.
+
+    El alfa de la colorizacion crece con el peso normalizado de cada pixel, asi
+    que se usa como intensidad de activacion. Devuelve las regiones (rejilla
+    3x3) con mayor participacion, la concentracion de la atencion en el 10 % de
+    pixeles mas activos y el area activa. No emite conclusiones forenses.
+    """
+    values = np.asarray(rgba)
+    if values.ndim != 3 or values.shape[2] < 4:
+        return {"available": False}
+    alpha = values[..., 3].astype(np.float32) / 255.0
+    total = float(alpha.sum())
+    if total <= 0.0:
+        return {"available": False}
+
+    height, width = alpha.shape
+    names = (
+        ("superior izquierda", "superior centro", "superior derecha"),
+        ("media izquierda", "centro", "media derecha"),
+        ("inferior izquierda", "inferior centro", "inferior derecha"),
+    )
+    regions: list[dict] = []
+    row_groups = np.array_split(np.arange(height), 3)
+    col_groups = np.array_split(np.arange(width), 3)
+    for row_index, rows in enumerate(row_groups):
+        for col_index, cols in enumerate(col_groups):
+            share = float(alpha[np.ix_(rows, cols)].sum()) / total
+            regions.append({"position": names[row_index][col_index], "share": round(share, 4)})
+    regions.sort(key=lambda item: item["share"], reverse=True)
+
+    flat = np.sort(alpha.ravel())[::-1]
+    hot = max(1, int(flat.size * 0.1))
+    return {
+        "available": True,
+        "regions": regions[:top_regions],
+        "concentration": round(min(1.0, float(flat[:hot].sum()) / total), 4),
+        "active_area": round(float((alpha > 0.05).sum()) / alpha.size, 4),
+        "peak": round(float(alpha.max()), 4),
+    }
+
+
+__all__ = ["PALETTE", "colorize_saliency", "summarize_activation"]

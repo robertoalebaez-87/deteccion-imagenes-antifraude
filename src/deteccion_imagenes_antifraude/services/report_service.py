@@ -63,6 +63,7 @@ class ReportService:
             detections=case.detections,
             explanation=case.explanation,
             history=[event.as_dict() for event in self._audit.for_case(case.id)],
+            related=self._cases.similar_cases(case.id),
             logo_text="ANTIFRAUDE",
             generated_by=f"{actor.full_name} <{actor.email}>",
         )

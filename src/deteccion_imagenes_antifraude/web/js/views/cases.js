@@ -5,16 +5,18 @@ import {
   badgeResult,
   badgeRisk,
   badgeStatus,
-  confirmDialog,
+  badgeValidation,
   emptyState,
   esc,
   fmtBytes,
   fmtDate,
   fmtDateTime,
+  fmtDuration,
   fmtMs,
   fmtNumber,
   fmtPct,
   hasPermission,
+  heatmapComparison,
   heatmapViewer,
   openModal,
   pageHeader,
@@ -27,20 +29,18 @@ import {
 } from "../components.js";
 
 const TRANSITIONS = {
-  pending: ["in_review"],
-  in_review: ["audit", "escalated", "confirmed_fraud", "discarded"],
-  audit: ["in_review", "escalated", "confirmed_fraud", "discarded"],
-  escalated: ["audit", "confirmed_fraud", "discarded", "in_review"],
-  confirmed_fraud: ["in_review"],
-  discarded: ["in_review"],
+  pending: [],
+  in_review: ["escalated", "closed"],
+  escalated: ["closed"],
+  returned: ["escalated", "closed"],
+  closed: [],
+  definitive: ["in_review"],
 };
 
 const ACTION_LABELS = {
-  in_review: "Iniciar revisión",
-  audit: "Enviar a auditoría",
-  escalated: "Escalar a supervisión",
-  confirmed_fraud: "Confirmar fraude",
-  discarded: "Descartar caso",
+  in_review: "Reabrir caso",
+  escalated: "Escalar a supervisor",
+  closed: "Clasificar y cerrar",
 };
 
 const filters = {
@@ -48,12 +48,88 @@ const filters = {
   status: "",
   risk: "",
   result: "",
+  assigned_to: "",
+  hash: "",
   date_from: "",
   date_to: "",
-  sort: "newest",
+  sort: "queue",
   page: 1,
   page_size: 25,
 };
+
+function hasActiveFilters() {
+  return Boolean(
+    filters.q ||
+      filters.status ||
+      filters.risk ||
+      filters.result ||
+      filters.assigned_to ||
+      filters.hash ||
+      filters.date_from ||
+      filters.date_to,
+  );
+}
+
+async function loadResponsibles() {
+  try {
+    return await api.cases.responsibles();
+  } catch {
+    // El filtro es una ayuda: si falla, la bandeja sigue operando.
+    return [];
+  }
+}
+
+function responsibleFilter(users) {
+  if (!users.length) return "";
+  const options = users
+    .map(
+      (user) =>
+        `<option value="${esc(user.email)}" ${
+          filters.assigned_to === user.email ? "selected" : ""
+        }>${esc(user.full_name)} · ${esc(user.role_label)}</option>`,
+    )
+    .join("");
+  return `
+    ${
+      users.length > 8
+        ? '<input class="input" type="search" data-responsible-search placeholder="Buscar responsable…" aria-label="Buscar responsable" style="max-width:190px" />'
+        : ""
+    }
+    <select class="select" data-filter="assigned_to" aria-label="Responsable">
+      <option value="">Todos los responsables</option>
+      ${options}
+    </select>
+  `;
+}
+
+function wireResponsibleSearch(wrapper, users) {
+  const search = wrapper.querySelector("[data-responsible-search]");
+  const select = wrapper.querySelector("[data-filter='assigned_to']");
+  if (!search || !select || !users.length) return;
+  const option = (user) =>
+    `<option value="${esc(user.email)}">${esc(user.full_name)} · ${esc(
+      user.role_label,
+    )}</option>`;
+  search.addEventListener("input", () => {
+    const needle = search.value.trim().toLowerCase();
+    const matches = users.filter(
+      (user) =>
+        !needle ||
+        user.full_name.toLowerCase().includes(needle) ||
+        user.email.toLowerCase().includes(needle),
+    );
+    const current = filters.assigned_to;
+    const selected = users.find((user) => user.email === current);
+    // La selección aplicada nunca se pierde al escribir en el buscador.
+    if (selected && !matches.some((user) => user.email === current)) {
+      matches.unshift(selected);
+    }
+    select.innerHTML = `<option value="">Todos los responsables</option>${matches
+      .map(option)
+      .join("")}`;
+    select.value = current;
+  });
+}
 
 let lastTotal = 0;
 
@@ -68,6 +144,7 @@ function consumeSearch() {
 
 export async function renderCases(host, ctx) {
   consumeSearch();
+  const responsibles = await loadResponsibles();
   host.innerHTML = pageHeader({
     eyebrow: "Gestión de casos",
     title: "Bandeja de revisión",
@@ -91,18 +168,22 @@ export async function renderCases(host, ctx) {
   wrapper.className = "card";
   wrapper.innerHTML = `
     <div class="toolbar">
-      <input class="input" type="search" placeholder="Buscar caso, archivo o hash…" data-filter="q" value="${esc(
+      <input class="input" type="search" placeholder="Buscar caso, archivo o responsable…" data-filter="q" value="${esc(
         filters.q,
       )}" aria-label="Buscar" />
+      <input class="input" type="search" placeholder="Hash SHA-256…" data-filter="hash"
+        value="${esc(filters.hash)}" aria-label="Buscar por hash"
+        title="Búsqueda exacta con el hash completo o parcial con un fragmento"
+        style="max-width:190px;font-family:var(--mono);font-size:12px" />
       <select class="select" data-filter="status" aria-label="Estado">
         <option value="">Todos los estados</option>
         ${Object.entries({
-          pending: "Pendiente",
-          in_review: "En revisión",
-          audit: "En auditoría",
-          escalated: "Escalado",
-          confirmed_fraud: "Fraude confirmado",
-          discarded: "Descartado",
+          pending: "Pendiente de asignación",
+          in_review: "En análisis · analista",
+          escalated: "Escalado a supervisor",
+          closed: "Cerrado · pendiente de auditoría",
+          definitive: "Cierre definitivo",
+          returned: "Devuelto para revisión",
         })
           .map(
             ([value, label]) =>
@@ -128,6 +209,7 @@ export async function renderCases(host, ctx) {
         <option value="fake" ${filters.result === "fake" ? "selected" : ""}>Fake</option>
         <option value="real" ${filters.result === "real" ? "selected" : ""}>Real</option>
       </select>
+      ${responsibleFilter(responsibles)}
       <input class="input" type="date" data-filter="date_from" value="${esc(
         filters.date_from,
       )}" aria-label="Desde" />
@@ -136,6 +218,7 @@ export async function renderCases(host, ctx) {
       )}" aria-label="Hasta" />
       <span class="toolbar__spacer"></span>
       <select class="select" data-filter="sort" aria-label="Orden">
+        <option value="queue" ${filters.sort === "queue" ? "selected" : ""}>Cola inteligente</option>
         <option value="newest" ${filters.sort === "newest" ? "selected" : ""}>Más recientes</option>
         <option value="oldest" ${filters.sort === "oldest" ? "selected" : ""}>Más antiguos</option>
         <option value="score_desc" ${
@@ -164,6 +247,8 @@ export async function renderCases(host, ctx) {
         status: filters.status,
         risk: filters.risk,
         result: filters.result,
+        assigned_to: filters.assigned_to,
+        hash: filters.hash,
         date_from: filters.date_from,
         date_to: filters.date_to,
         q: filters.q,
@@ -196,6 +281,7 @@ export async function renderCases(host, ctx) {
       });
     }
   });
+  wireResponsibleSearch(wrapper, responsibles);
 
   const tableHost = wrapper.querySelector("[data-table]");
   const pagination = wrapper.querySelector("[data-pagination]");
@@ -207,16 +293,20 @@ export async function renderCases(host, ctx) {
       const data = await api.cases.list(filters);
       lastTotal = data.total;
       if (!data.items.length) {
+        const canAnalyze =
+          hasPermission(ctx.state.user, PERMISSIONS.analysisRun) && !hasActiveFilters();
         tableHost.innerHTML = emptyState({
           title: "No hay casos con estos filtros",
-          message:
-            lastTotal === 0 && !filters.q
-              ? "Analiza una imagen para crear el primer caso auditable."
-              : "Ajusta los filtros o limpia la búsqueda para ver más resultados.",
-          action:
-            hasPermission(ctx.state.user, PERMISSIONS.analysisRun) && lastTotal === 0
-              ? '<button class="btn btn--primary" data-empty-action>Analizar imagen</button>'
-              : '<button class="btn" data-empty-clear>Limpiar filtros</button>',
+          message: filters.hash
+            ? "No hay casos con ese hash (exacto o parcial) y los filtros actuales."
+            : filters.assigned_to
+              ? "No hay casos asignados al responsable seleccionado con los filtros actuales."
+              : lastTotal === 0 && !filters.q
+                ? "Analiza una imagen para crear el primer caso auditable."
+                : "Ajusta los filtros o limpia la búsqueda para ver más resultados.",
+          action: canAnalyze
+            ? '<button class="btn btn--primary" data-empty-action>Analizar imagen</button>'
+            : '<button class="btn" data-empty-clear>Limpiar filtros</button>',
         });
         tableHost.querySelector("[data-empty-action]")?.addEventListener("click", () => {
           ctx.navigate("#/analyze");
@@ -227,6 +317,8 @@ export async function renderCases(host, ctx) {
             status: "",
             risk: "",
             result: "",
+            assigned_to: "",
+            hash: "",
             date_from: "",
             date_to: "",
             page: 1,
@@ -344,10 +436,26 @@ export async function openCaseDetail(caseId, ctx, onChanged) {
       <div>
         <p class="eyebrow">Caso</p>
         <p class="case-hero__id">${esc(data.id)}</p>
+        <p class="muted" style="font-size:12px;margin-top:2px">${esc(
+          data.status_detail_label,
+        )}</p>
         <div class="case-hero__meta">
           <span>${badgeResult(data.result)}</span>
           <span>${badgeRisk(data.risk_level)}</span>
           <span>${badgeStatus(data.status)}</span>
+          ${
+            data.decision
+              ? `<span><b>Clasificación</b> ${badgeResult(data.decision)}</span>`
+              : ""
+          }
+          ${data.audit_validation ? `<span>${badgeValidation(data.audit_validation)}</span>` : ""}
+          ${
+            data.sla
+              ? `<span class="badge badge--${esc(data.sla.state)}">${data.sla.emoji} ${esc(
+                  data.sla.label,
+                )}</span>`
+              : ""
+          }
           <span><b>Score</b> ${Number(data.score).toFixed(4)}</span>
           <span><b>Umbral</b> ${Number(data.threshold).toFixed(2)}</span>
         </div>
@@ -370,7 +478,15 @@ export async function openCaseDetail(caseId, ctx, onChanged) {
 
     <div class="card">
       <div class="tabs" role="tablist">
-        ${["Resumen", "Explicación", "Detectores", "Metadatos", "Observaciones", "Historial"]
+        ${[
+          "Resumen",
+          "Explicación",
+          "Detectores",
+          "Metadatos",
+          "Evidencia digital",
+          "Observaciones",
+          "Historial",
+        ]
           .map(
             (label, index) =>
               `<button class="tab ${index === 0 ? "is-active" : ""}" role="tab"
@@ -385,6 +501,7 @@ export async function openCaseDetail(caseId, ctx, onChanged) {
         ${renderExplanation(data)}
         ${renderDetections(data.detections)}
         ${renderMetadata(data.metadata)}
+        ${renderEvidence(data)}
         ${renderNotes(data, ctx)}
         ${renderHistory(data.history)}
       </div>
@@ -436,6 +553,12 @@ export async function openCaseDetail(caseId, ctx, onChanged) {
     });
   });
 
+  body.querySelectorAll("[data-similar-case]").forEach((button) => {
+    button.addEventListener("click", () => {
+      modal.close();
+      ctx.openCase(button.dataset.similarCase);
+    });
+  });
   wireActions(body, data, ctx, modal, onChanged);
   wireNotes(body, data, ctx, modal, onChanged);
 }
@@ -463,6 +586,42 @@ function renderSummary(data) {
             <div><dt>Resultado (tau)</dt><dd><b>${esc(data.result_label)}</b></dd></div>
             <div><dt>Prioridad</dt><dd>${badgeRisk(data.risk_level)}</dd></div>
             <div><dt>Estado</dt><dd>${badgeStatus(data.status)}</dd></div>
+            <div><dt>Detalle del estado</dt><dd>${esc(data.status_detail_label)}</dd></div>
+            <div><dt>Nivel de revisión</dt><dd>${esc(
+              data.review_level_label || "Nivel 1 · Analista",
+            )}</dd></div>
+            ${
+              data.sla
+                ? `<div><dt>SLA</dt><dd>${data.sla.emoji} ${esc(data.sla.label)}</dd></div>
+                   <div><dt>Tiempo de asignación</dt><dd>${fmtDuration(
+                     data.sla.assignment_seconds,
+                   )}</dd></div>
+                   <div><dt>Tiempo de revisión</dt><dd>${fmtDuration(
+                     data.sla.review_seconds,
+                   )}</dd></div>
+                   <div><dt>Tiempo de cierre</dt><dd>${fmtDuration(
+                     data.sla.close_seconds,
+                   )}</dd></div>`
+                : ""
+            }
+            <div><dt>Clasificación humana</dt><dd>${
+              data.decision ? badgeResult(data.decision) : "Pendiente"
+            }</dd></div>
+            <div><dt>Decidido por</dt><dd>${esc(data.decision_by_name || "—")}</dd></div>
+            <div><dt>Fecha de decisión</dt><dd>${esc(
+              fmtDateTime(data.decision_at),
+            )}</dd></div>
+            <div><dt>Validación del auditor</dt><dd>${
+              data.audit_validation ? badgeValidation(data.audit_validation) : "No aplica"
+            }</dd></div>
+            <div><dt>Validado por</dt><dd>${esc(data.audit_validated_by_name || "—")}</dd></div>
+            ${
+              data.audit_validation_note
+                ? `<div><dt>Nota de validación</dt><dd>${esc(
+                    data.audit_validation_note,
+                  )}</dd></div>`
+                : ""
+            }
             <div><dt>Baja confianza</dt><dd>${data.low_confidence ? "Sí" : "No"}</dd></div>
             <div><dt>Modelo</dt><dd>${esc(data.model_version)}</dd></div>
             <div><dt>Fuente</dt><dd>${esc(data.source)}</dd></div>
@@ -474,7 +633,9 @@ function renderSummary(data) {
             <div><dt>Creado</dt><dd>${esc(fmtDateTime(data.created_at))}</dd></div>
             ${
               data.closed_at
-                ? `<div><dt>Cerrado</dt><dd>${esc(fmtDateTime(data.closed_at))}</dd></div>`
+                ? `<div><dt>Cerrado</dt><dd>${esc(fmtDateTime(data.closed_at))}${
+                    data.closed_by ? ` · ${esc(data.closed_by)}` : ""
+                  }</dd></div>`
                 : ""
             }
             ${
@@ -544,7 +705,66 @@ function renderExplanation(data) {
              </div>`
           : ""
       }
+      ${
+        data.heatmap_url
+          ? `<h3 style="font-size:16px;margin:24px 0 10px">Visualización comparativa</h3>
+             ${heatmapComparison({
+               original: data.image_url || "",
+               heatmap: data.heatmap_url,
+             })}`
+          : ""
+      }
+      ${renderPrioritization(data)}
     </section>
+  `;
+}
+
+function renderPrioritization(data) {
+  const explanation = data.explanation || {};
+  const activation = data.activation || {};
+  const confidence =
+    explanation.confidence != null ? Number(explanation.confidence) : null;
+  const margin = explanation.margin != null ? Number(explanation.margin) : null;
+  const regions = activation.available ? activation.regions || [] : [];
+  const top = regions[0];
+  return `
+    <h3 style="font-size:16px;margin:24px 0 8px">Fundamentos de priorización</h3>
+    <dl class="kv">
+      <div><dt>Score del modelo</dt><dd>${Number(data.score).toFixed(4)}</dd></div>
+      <div><dt>Umbral tau</dt><dd>${Number(data.threshold).toFixed(2)}</dd></div>
+      <div><dt>Margen frente al umbral</dt><dd>${
+        margin == null ? "—" : `${(margin * 100).toFixed(1)} pts`
+      }</dd></div>
+      <div><dt>Nivel de confianza</dt><dd>${
+        confidence == null ? "—" : fmtPct(confidence)
+      }${data.low_confidence ? " · baja" : ""}</dd></div>
+      ${
+        top
+          ? `<div><dt>Región con mayor activación</dt><dd>${esc(top.position)} (${fmtPct(
+              top.share,
+            )})</dd></div>`
+          : ""
+      }
+      ${
+        activation.available
+          ? `<div><dt>Concentración de atención</dt><dd>${fmtPct(
+              activation.concentration,
+            )} en el 10 % de píxeles más activos</dd></div>
+             <div><dt>Área activa del mapa</dt><dd>${fmtPct(activation.active_area)}</dd></div>`
+          : '<div><dt>Mapa de activación</dt><dd>No disponible</dd></div>'
+      }
+    </dl>
+    ${
+      regions.length > 1
+        ? `<p class="muted" style="font-size:12px;margin-top:8px">Regiones: ${regions
+            .map((region) => `${esc(region.position)} ${fmtPct(region.share)}`)
+            .join(" · ")}</p>`
+        : ""
+    }
+    <div class="flag flag--warning" style="margin-top:14px">
+      <strong>Indicadores de priorización</strong>
+      <span>El score, la confianza y el mapa de activación orientan la revisión humana. No son conclusiones forenses ni un veredicto de fraude.</span>
+    </div>
   `;
 }
 
@@ -600,6 +820,9 @@ function renderMetadata(metadata) {
             <div><dt>Tamaño</dt><dd>${fmtBytes(metadata.size_bytes)}</dd></div>
             <div><dt>Formato</dt><dd>${esc(String(metadata.format || "").toUpperCase())}</dd></div>
             <div><dt>Modo de color</dt><dd>${esc(metadata.mode || "—")}</dd></div>
+            <div><dt>Cámara</dt><dd>${esc(metadata.camera_label || "No declarada")}</dd></div>
+            <div><dt>Dispositivo / modelo</dt><dd>${esc(metadata.camera_model || "No declarado")}</dd></div>
+            <div><dt>Lente</dt><dd>${esc(metadata.camera_lens || "No declarada")}</dd></div>
             <div><dt>Fecha EXIF</dt><dd>${esc(metadata.created_at || "No declarada")}</dd></div>
             <div><dt>EXIF</dt><dd>${metadata.exif_present ? "Presente" : "Ausente"}</dd></div>
             <div><dt>GPS</dt><dd>${metadata.gps_present ? "Presente" : "Ausente"}</dd></div>
@@ -638,9 +861,143 @@ function renderMetadata(metadata) {
   `;
 }
 
-function renderNotes(data, ctx) {
+function renderEvidence(data) {
+  const sourceUrl = String(data.source_url || "");
+  const safeUrl = /^https?:\/\//i.test(sourceUrl);
   return `
     <section data-panel="5" class="tab-panel" hidden>
+      <h3 style="font-size:16px;margin:0 0 10px">Evidencia digital</h3>
+      <dl class="kv">
+        <div><dt>Tipo de fuente</dt><dd>${esc(
+          data.evidence_source_label || "Archivo local",
+        )}</dd></div>
+        <div><dt>Hash SHA-256</dt><dd><span style="font-family:var(--mono);font-size:11.5px;overflow-wrap:anywhere">${esc(
+          data.image_hash,
+        )}</span></dd></div>
+        <div><dt>pHash (similitud visual)</dt><dd><span style="font-family:var(--mono);font-size:11.5px">${esc(
+          data.perceptual_hash || "No calculado",
+        )}</span></dd></div>
+        <div><dt>URL original</dt><dd>${
+          sourceUrl
+            ? safeUrl
+              ? `<a href="${esc(sourceUrl)}" target="_blank" rel="noopener noreferrer">${esc(
+                  sourceUrl,
+                )}</a>`
+              : esc(sourceUrl)
+            : "No aplica (archivo local)"
+        }</dd></div>
+        <div><dt>Fecha de descarga</dt><dd>${esc(
+          data.downloaded_at ? fmtDateTime(data.downloaded_at) : "No aplica",
+        )}</dd></div>
+        <div><dt>Nombre del archivo</dt><dd>${esc(data.image_filename)}</dd></div>
+        <div><dt>Tamaño</dt><dd>${fmtBytes(data.image_size_bytes)}</dd></div>
+        <div><dt>Formato</dt><dd>${esc(String(data.image_format || "").toUpperCase())}</dd></div>
+        <div><dt>Dimensiones</dt><dd>${data.image_width}×${data.image_height} px</dd></div>
+      </dl>
+      <p class="muted" style="font-size:11.5px;margin-top:14px">
+        El SHA-256 identifica el contenido exacto de la evidencia y permite detectar duplicados
+        entre distintas fuentes de carga. El pHash resiste recortes, reescalados y
+        recompresión, y solo orienta la revisión de similitud visual.
+      </p>
+      ${renderForensicAlerts(data)}
+      <h3 style="font-size:16px;margin:22px 0 8px">Casos similares</h3>
+      ${renderSimilarCases(data.similar_cases)}
+    </section>
+  `;
+}
+
+function renderSimilarCases(similar) {
+  if (!similar?.length) {
+    return '<p class="muted" style="font-size:12.5px">Sin coincidencias visuales por encima del 90 % de similitud.</p>';
+  }
+  return `
+    <div style="display:grid;gap:8px">
+      ${similar
+        .map(
+          (item) => `
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 10px;border:1px solid var(--line);border-radius:10px">
+            <button class="btn btn--ghost btn--sm" type="button" data-similar-case="${esc(
+              item.case_id,
+            )}" style="font-family:var(--mono);font-size:11px">${esc(item.case_id)}</button>
+            ${badgeStatus(item.status)}
+            ${item.decision ? badgeResult(item.decision) : ""}
+            <span class="muted" style="font-size:11.5px">${esc(
+              item.assigned_to_name || "Sin asignar",
+            )} · ${esc(fmtDateTime(item.created_at))}</span>
+            <span style="margin-left:auto;min-width:150px">
+              <span class="score-cell">
+                <span class="score-bar"><i style="width:${Math.min(
+                  100,
+                  Number(item.similarity) || 0,
+                )}%"></i></span>
+                <b>${Number(item.similarity).toFixed(1)}%</b>
+              </span>
+              <small class="muted" style="display:block;text-align:right">Coincidencia visual</small>
+            </span>
+          </div>`,
+        )
+        .join("")}
+    </div>
+  `;
+}
+
+function renderForensicAlerts(data) {
+  const metadata = data.metadata || {};
+  const alerts = [];
+  const seen = new Set();
+  const push = (alert) => {
+    if (seen.has(alert.label)) return;
+    seen.add(alert.label);
+    alerts.push(alert);
+  };
+  (metadata.flags || []).forEach((flag) => {
+    if (["high", "warning"].includes(flag.severity) || flag.code === "missing_exif") {
+      push({ severity: flag.severity, label: flag.label, detail: flag.detail });
+    }
+  });
+  if (!metadata.exif_present && !seen.has("Sin metadatos EXIF")) {
+    push({
+      severity: "info",
+      label: "Metadatos EXIF ausentes",
+      detail:
+        "La imagen no declara EXIF. Es común tras mensajería o redes sociales; por sí solo no implica manipulación.",
+    });
+  }
+  const top = (data.similar_cases || [])[0];
+  if (top && Number(top.similarity) >= 90) {
+    push({
+      severity: "warning",
+      label: `Similitud elevada con ${top.case_id}`,
+      detail: `Coincidencia visual del ${Number(top.similarity).toFixed(
+        1,
+      )} %; revisa si reutiliza la misma evidencia.`,
+    });
+  }
+  return `
+    <h3 style="font-size:16px;margin:22px 0 8px">Alertas forenses</h3>
+    ${
+      alerts.length
+        ? `<div class="flag-list">
+             ${alerts
+               .map(
+                 (alert) => `
+                 <div class="flag flag--${esc(alert.severity)}">
+                   <strong>${esc(alert.label)}</strong>
+                   <span>${esc(alert.detail)}</span>
+                 </div>`,
+               )
+               .join("")}
+           </div>`
+        : '<p class="muted" style="font-size:12.5px">Sin alertas forenses en los indicios disponibles.</p>'
+    }
+  `;
+}
+
+function renderNotes(data, ctx) {
+  const canEdit = (note) =>
+    note.author === ctx.state.user?.email || ctx.state.user?.role === "admin";
+  return `
+    <section data-panel="6" class="tab-panel" hidden>
       <div data-notes>
         ${
           data.notes?.length
@@ -653,6 +1010,24 @@ function renderNotes(data, ctx) {
                       <time>${esc(fmtDateTime(note.created_at))}</time>
                     </div>
                     <p>${esc(note.note)}</p>
+                    ${
+                      note.is_edited || canEdit(note)
+                        ? `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px">
+                             <small class="muted">${
+                               note.is_edited
+                                 ? `Editada ${esc(fmtDateTime(note.edited_at))} por ${esc(
+                                     note.edited_by,
+                                   )}`
+                                 : ""
+                             }</small>
+                             ${
+                               canEdit(note)
+                                 ? `<button class="btn btn--ghost btn--sm" type="button" data-edit-note="${note.id}">Editar</button>`
+                                 : ""
+                             }
+                           </div>`
+                        : ""
+                    }
                   </article>
                 `,
                 )
@@ -679,7 +1054,7 @@ function renderNotes(data, ctx) {
 
 function renderHistory(history) {
   return `
-    <section data-panel="6" class="tab-panel" hidden>
+    <section data-panel="7" class="tab-panel" hidden>
       ${
         history?.length
           ? `<div class="timeline">${history
@@ -707,34 +1082,49 @@ function renderHistory(history) {
 function wireActions(body, data, ctx, modal, onChanged) {
   const host = body.querySelector("[data-actions]");
   const can = (permission) => hasPermission(ctx.state.user, permission);
+  const role = ctx.state.user?.role;
+  const isAdmin = role === "admin";
   const transitions = TRANSITIONS[data.status] || [];
-  const isClosed = ["confirmed_fraud", "discarded"].includes(data.status);
+  const isDefinitive = data.status === "definitive";
+  const isClosed = ["closed", "definitive"].includes(data.status);
+  const isAssignee = data.assigned_to === ctx.state.user?.email;
+
+  // Cada nivel solo ejecuta lo que le corresponde; administración puede todo.
+  const canTransitionTo = (status) => {
+    if (role === "analyst" && !isAssignee) return false;
+    if (status === "escalated") return isAdmin || role === "analyst";
+    if (status === "closed") {
+      if (isAdmin) return true;
+      if (role === "analyst") return ["in_review", "returned"].includes(data.status);
+      if (role === "supervisor") return data.status === "escalated";
+      return false;
+    }
+    if (status === "in_review") return can(PERMISSIONS.casesReopen);
+    return false;
+  };
 
   const buttons = [];
 
   if (isClosed) {
-    if (can(PERMISSIONS.casesReopen)) {
+    if (data.status === "closed" && can(PERMISSIONS.casesAudit)) {
       buttons.push(
-        '<button class="btn btn--ghost" data-status="in_review" data-reopen>Reabrir caso</button>',
+        '<button class="btn btn--primary" data-validate="confirm">Confirmar decisión</button>',
+      );
+      buttons.push(
+        '<button class="btn btn--warn" data-validate="reject">No confirmar · devolver</button>',
+      );
+    }
+    if (isDefinitive && can(PERMISSIONS.casesReopen)) {
+      buttons.push(
+        '<button class="btn btn--ghost" data-status="in_review">Reabrir caso</button>',
       );
     }
   } else if (can(PERMISSIONS.casesTransition)) {
     transitions.forEach((status) => {
-      if (status === "confirmed_fraud" || status === "discarded") {
-        if (!can(PERMISSIONS.casesDecide)) return;
-      }
-      if (status === "escalated" && !can(PERMISSIONS.casesEscalate)) return;
-      if (status === "audit" && !can(PERMISSIONS.casesAudit)) return;
-      const returning = status === "in_review" && ["audit", "escalated"].includes(data.status);
-      const label = returning ? "Devolver a revisión" : ACTION_LABELS[status];
+      if (!canTransitionTo(status)) return;
+      const label = ACTION_LABELS[status] || statusLabel(status);
       const tone =
-        status === "confirmed_fraud"
-          ? "danger"
-          : status === "discarded"
-            ? "warn"
-            : status === "audit"
-              ? "ghost"
-              : "primary";
+        status === "closed" ? "primary" : status === "escalated" ? "warn" : "ghost";
       buttons.push(
         `<button class="btn btn--${tone}" data-status="${status}">${label}</button>`,
       );
@@ -742,7 +1132,7 @@ function wireActions(body, data, ctx, modal, onChanged) {
   }
 
   if (can(PERMISSIONS.reportsGenerate)) {
-    buttons.push('<button class="btn" data-report>Descargar PDF</button>');
+    buttons.push('<button class="btn" data-report>Descargar reporte PDF</button>');
   }
   if (can(PERMISSIONS.reportsSend)) {
     buttons.push('<button class="btn" data-email>Enviar por correo</button>');
@@ -750,7 +1140,9 @@ function wireActions(body, data, ctx, modal, onChanged) {
   if (can(PERMISSIONS.casesChangeRisk) && !isClosed) {
     buttons.push('<button class="btn btn--ghost" data-risk>Cambiar prioridad</button>');
   }
-  if (can(PERMISSIONS.casesAssign) && !isClosed) {
+  const canAssign =
+    !isClosed && (isAdmin || role === "supervisor" || role === "support");
+  if (can(PERMISSIONS.casesAssign) && canAssign) {
     buttons.push('<button class="btn btn--ghost" data-assign>Asignar responsable</button>');
   }
 
@@ -758,6 +1150,11 @@ function wireActions(body, data, ctx, modal, onChanged) {
 
   host.querySelectorAll("[data-status]").forEach((button) => {
     button.addEventListener("click", () => changeStatus(button, data, ctx, modal, onChanged));
+  });
+  host.querySelectorAll("[data-validate]").forEach((button) => {
+    button.addEventListener("click", () =>
+      validateCase(button.dataset.validate, button, data, ctx, modal, onChanged),
+    );
   });
   host.querySelector("[data-report]")?.addEventListener("click", async (event) => {
     const button = event.currentTarget;
@@ -779,37 +1176,14 @@ function wireActions(body, data, ctx, modal, onChanged) {
 
 async function changeStatus(button, data, ctx, modal, onChanged) {
   const status = button.dataset.status;
-  const isClosedSource = ["confirmed_fraud", "discarded"].includes(data.status);
-  const isReopen = isClosedSource && status === "in_review";
-  const isDecision = ["confirmed_fraud", "discarded"].includes(status);
-  const needsReason = isDecision || status === "escalated" || status === "audit" || isReopen;
-  const returning = status === "in_review" && ["audit", "escalated"].includes(data.status);
-  const label = isReopen
-    ? "Reabrir caso"
-    : returning
-      ? "Devolver a revisión"
-      : ACTION_LABELS[status] || statusLabel(status);
-
-  if (needsReason) {
-    const description = isReopen
-      ? "El caso cerrado vuelve a revisión. Registra el motivo de la reapertura."
-      : status === "audit"
-        ? "Describe la duda sobre la imagen para que el auditor la revise."
-        : status === "confirmed_fraud"
-          ? "Esta acción cierra el caso. Registra el sustento de la decisión."
-          : status === "discarded"
-            ? "Explica por qué el caso no constituye fraude."
-            : "Describe el motivo de la escalación a supervisión.";
+  if (status === "in_review") {
     const reason = await promptDialog({
-      title: label,
-      description,
-      label: status === "audit" ? "Motivo de la duda" : "Motivo de la decisión",
-      placeholder:
-        status === "audit"
-          ? "Ej.: la textura de la piel no es consistente con una foto real…"
-          : "Ej.: peritaje confirmó alteración en el número de documento…",
-      confirmLabel: label,
-      tone: status === "confirmed_fraud" ? "danger" : "warn",
+      title: "Reabrir caso",
+      description: "El caso vuelve a revisión humana. Registra el motivo de la reapertura.",
+      label: "Motivo de la reapertura",
+      placeholder: "Ej.: nueva evidencia aportada por el cliente…",
+      confirmLabel: "Reabrir caso",
+      tone: "warn",
       minLength: 8,
     });
     if (reason === null) return;
@@ -817,31 +1191,131 @@ async function changeStatus(button, data, ctx, modal, onChanged) {
     return;
   }
 
-  const ok = await confirmDialog({
-    title: label,
-    message: `El caso ${data.id} pasará a "${statusLabel(status)}".`,
-    confirmLabel: label,
+  const closing = status === "closed";
+  const body = document.createElement("form");
+  body.innerHTML = `
+    <p class="muted" style="font-size:12.5px;margin-bottom:14px">
+      ${
+        closing
+          ? "Registra la clasificación final (Real o Fake) y las observaciones que sustentan el cierre. El caso quedará pendiente de validación del auditor."
+          : "Explica el motivo del escalamiento, las dudas encontradas y por qué solicitas revisión del supervisor."
+      }
+    </p>
+    <label class="field">
+      <span class="field__label">Clasificación de la imagen${
+        closing ? " (obligatoria)" : " (opcional)"
+      }</span>
+      <select class="select" name="decision" ${closing ? "required" : ""}>
+        ${
+          closing
+            ? '<option value="">Selecciona Real o Fake…</option>'
+            : '<option value="">Sin clasificación preliminar</option>'
+        }
+        <option value="real">Real</option>
+        <option value="fake">Fake</option>
+      </select>
+    </label>
+    <label class="field" style="margin-top:12px">
+      <span class="field__label">${
+        closing ? "Observaciones (obligatorias)" : "Nota de escalamiento (obligatoria)"
+      }</span>
+      <textarea class="textarea" name="reason" maxlength="2000" required
+        placeholder="${
+          closing
+            ? "Ej.: el borde del documento y la textura de la piel no son consistentes…"
+            : "Ej.: la textura no es consistente; dudo entre Real y Fake porque…"
+        }"></textarea>
+    </label>
+    <p class="form-error" data-error hidden></p>
+  `;
+  const dialog = openModal({
+    title: closing ? "Clasificar y cerrar" : "Escalar a supervisor",
+    subtitle: `Caso ${data.id}`,
+    body,
+    footer: `
+      <button class="btn" data-cancel type="button">Cancelar</button>
+      <button class="btn btn--${closing ? "primary" : "warn"}" data-save type="button">${
+        closing ? "Cerrar caso" : "Escalar caso"
+      }</button>
+    `,
   });
-  if (!ok) return;
-  await executeStatus(button, data, status, "", ctx, modal, onChanged);
+  const errorBox = body.querySelector("[data-error]");
+  dialog.element.querySelector("[data-cancel]").addEventListener("click", dialog.close);
+  dialog.element.querySelector("[data-save]").addEventListener("click", async () => {
+    const decision = body.querySelector("[name='decision']").value;
+    const reason = body.querySelector("[name='reason']").value.trim();
+    if (closing && !decision) {
+      errorBox.textContent = "Selecciona la clasificación: Real o Fake.";
+      errorBox.hidden = false;
+      return;
+    }
+    if (reason.length < 8) {
+      errorBox.textContent = "Escribe al menos 8 caracteres justificando la acción.";
+      errorBox.hidden = false;
+      return;
+    }
+    const saveButton = dialog.element.querySelector("[data-save]");
+    setBusy(saveButton, true);
+    try {
+      await api.cases.status(data.id, status, reason, decision || undefined);
+      toast(
+        closing ? "Caso clasificado y cerrado." : "Caso escalado a supervisor.",
+        "ok",
+      );
+      dialog.close();
+      modal.close();
+      onChanged?.();
+    } catch (error) {
+      errorBox.textContent = error.message;
+      errorBox.hidden = false;
+      setBusy(saveButton, false);
+    }
+  });
 }
 
 async function executeStatus(button, data, status, reason, ctx, modal, onChanged) {
   setBusy(button, true);
   try {
     await api.cases.status(data.id, status, reason);
-    const reopened =
-      ["confirmed_fraud", "discarded"].includes(data.status) && status === "in_review";
-    toast(
-      reopened ? "Caso reabierto y en revisión." : `Caso actualizado: ${statusLabel(status)}.`,
-      "ok",
-    );
+    toast("Caso reabierto y en revisión.", "ok");
     modal.close();
     await ctx.refreshUser?.();
     onChanged?.();
   } catch (error) {
     toast(error.message, "error");
   } finally {
+    setBusy(button, false);
+  }
+}
+
+async function validateCase(mode, button, data, ctx, modal, onChanged) {
+  const confirmed = mode === "confirm";
+  const reason = await promptDialog({
+    title: confirmed ? "Confirmar decisión" : "No confirmar · devolver",
+    description: confirmed
+      ? "El caso queda con cierre definitivo. La nota es opcional."
+      : "El caso vuelve a revisión. Registra el motivo del rechazo (obligatorio).",
+    label: confirmed ? "Nota de validación (opcional)" : "Motivo del rechazo",
+    placeholder: confirmed
+      ? "Ej.: la decisión coincide con la evidencia revisada…"
+      : "Ej.: la clasificación no coincide con el metadato ni con la imagen…",
+    required: !confirmed,
+    minLength: confirmed ? 0 : 8,
+    confirmLabel: confirmed ? "Confirmar cierre" : "Devolver a revisión",
+    tone: confirmed ? "primary" : "warn",
+  });
+  if (reason === null) return;
+  setBusy(button, true);
+  try {
+    await api.cases.validate(data.id, confirmed, reason);
+    toast(
+      confirmed ? "Cierre definitivo confirmado." : "Caso devuelto para revisión.",
+      "ok",
+    );
+    modal.close();
+    onChanged?.();
+  } catch (error) {
+    toast(error.message, "error");
     setBusy(button, false);
   }
 }
@@ -907,9 +1381,9 @@ async function assignCase(data, ctx, modal, onChanged) {
   const body = document.createElement("form");
   body.innerHTML = `
     <label class="field">
-      <span class="field__label">Responsable</span>
-      <select class="select" name="email">
-        <option value="">Sin asignar</option>
+      <span class="field__label">Responsable obligatorio</span>
+      <select class="select" name="email" required>
+        <option value="">Selecciona un responsable…</option>
         ${users
           .map(
             (user) =>
@@ -919,7 +1393,9 @@ async function assignCase(data, ctx, modal, onChanged) {
           )
           .join("")}
       </select>
+      <small class="muted">El auditor no puede ser responsable. Un caso sin responsable no puede operarse.</small>
     </label>
+    <p class="form-error" data-error hidden></p>
   `;
   const dialog = openModal({
     title: "Asignar responsable",
@@ -933,15 +1409,23 @@ async function assignCase(data, ctx, modal, onChanged) {
   dialog.element.querySelector("[data-cancel]").addEventListener("click", dialog.close);
   dialog.element.querySelector("[data-save]").addEventListener("click", async () => {
     const button = dialog.element.querySelector("[data-save]");
+    const email = body.querySelector("[name='email']").value;
+    const errorBox = body.querySelector("[data-error]");
+    if (!email) {
+      errorBox.textContent = "Selecciona un responsable para el caso.";
+      errorBox.hidden = false;
+      return;
+    }
     setBusy(button, true);
     try {
-      await api.cases.assign(data.id, body.querySelector("[name='email']").value);
+      await api.cases.assign(data.id, email);
       toast("Asignación actualizada.", "ok");
       dialog.close();
       modal.close();
       onChanged?.();
     } catch (error) {
-      toast(error.message, "error");
+      errorBox.textContent = error.message;
+      errorBox.hidden = false;
       setBusy(button, false);
     }
   });
@@ -1008,6 +1492,11 @@ function sendEmail(data, ctx) {
 }
 
 function wireNotes(body, data, ctx, modal, onChanged) {
+  body.querySelectorAll("[data-edit-note]").forEach((button) => {
+    button.addEventListener("click", () =>
+      editNote(button.dataset.editNote, data, ctx, modal, onChanged),
+    );
+  });
   const form = body.querySelector("[data-note-form]");
   if (!form) return;
   form.addEventListener("submit", async (event) => {
@@ -1027,6 +1516,53 @@ function wireNotes(body, data, ctx, modal, onChanged) {
       onChanged?.();
     } catch (error) {
       toast(error.message, "error");
+      setBusy(button, false);
+    }
+  });
+}
+
+function editNote(noteId, data, ctx, modal, onChanged) {
+  const note = (data.notes || []).find((item) => String(item.id) === String(noteId));
+  if (!note) return;
+  const form = document.createElement("form");
+  form.innerHTML = `
+    <label class="field">
+      <span class="field__label">Observación</span>
+      <textarea class="textarea" name="note" maxlength="2000" required>${esc(note.note)}</textarea>
+      <small class="muted">La edición queda en el historial auditable con el texto anterior y el nuevo.</small>
+    </label>
+    <p class="form-error" data-error hidden></p>
+  `;
+  const dialog = openModal({
+    title: "Editar observación",
+    subtitle: `Caso ${data.id}`,
+    body: form,
+    footer: `
+      <button class="btn" data-cancel type="button">Cancelar</button>
+      <button class="btn btn--primary" data-save type="button">Guardar cambios</button>
+    `,
+  });
+  const errorBox = form.querySelector("[data-error]");
+  dialog.element.querySelector("[data-cancel]").addEventListener("click", dialog.close);
+  dialog.element.querySelector("[data-save]").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    const value = form.querySelector("[name='note']").value.trim();
+    if (value.length < 3) {
+      errorBox.textContent = "La observación es demasiado corta.";
+      errorBox.hidden = false;
+      return;
+    }
+    setBusy(button, true);
+    try {
+      await api.cases.editNote(data.id, noteId, value);
+      toast("Observación actualizada.", "ok");
+      dialog.close();
+      modal.close();
+      openCaseDetail(data.id, ctx, onChanged);
+      onChanged?.();
+    } catch (error) {
+      errorBox.textContent = error.message;
+      errorBox.hidden = false;
       setBusy(button, false);
     }
   });

@@ -25,6 +25,7 @@ from ..domain.errors import PlatformError
 from ..settings import Settings, load_settings
 from .routers import (
     analysis,
+    analytics,
     audit,
     auth,
     cases,
@@ -43,6 +44,10 @@ _TAGS = [
     {"name": "Análisis", "description": "Ingesta de imagenes y creacion de casos."},
     {"name": "Casos", "description": "Ciclo de vida, evidencia y observaciones."},
     {"name": "Tablero", "description": "Indicadores y series ejecutivas."},
+    {
+        "name": "Inteligencia",
+        "description": "Analitica avanzada, riesgo, modelo y reportes ejecutivos.",
+    },
     {"name": "Auditoría", "description": "Historial inmutable de acciones."},
     {"name": "Reportes", "description": "Generacion y envio del paquete de evidencia."},
     {"name": "Usuarios", "description": "Administracion de roles y accesos."},
@@ -136,6 +141,7 @@ def _register_routes(app: FastAPI) -> None:
     app.include_router(analysis.router, prefix="/api")
     app.include_router(cases.router, prefix="/api")
     app.include_router(dashboard.router, prefix="/api")
+    app.include_router(analytics.router, prefix="/api")
     app.include_router(audit.router, prefix="/api")
     app.include_router(reports.router, prefix="/api")
     app.include_router(users.router, prefix="/api")
@@ -156,9 +162,12 @@ def _register_routes(app: FastAPI) -> None:
 def _register_errors(app: FastAPI) -> None:
     @app.exception_handler(PlatformError)
     async def platform_error(_: Request, exc: PlatformError) -> JSONResponse:
+        content: dict = {"error": exc.message, "code": exc.code}
+        if exc.details:
+            content["details"] = exc.details
         return JSONResponse(
             status_code=exc.status_code,
-            content={"error": exc.message, "code": exc.code},
+            content=content,
             headers=_auth_header(exc),
         )
 

@@ -125,12 +125,20 @@ inicial:
 ### Qué incluye
 
 - **Casos:** bandeja filtrable, detalle con evidencia, mapa de calor, notas e historial.
+- **Ingesta de evidencia:** archivo local o URL http(s) con protección anti-SSRF, hash
+  SHA-256, trazabilidad del origen y advertencia de duplicados.
 - **Auditoría:** registro inmutable de análisis, transiciones, comentarios y envíos.
 - **Tablero:** KPIs, actividad diaria, semáforo de riesgo y distribución del score.
+- **Inteligencia operativa (BI):** tableros multipágina (Resumen, Operación, Riesgo,
+  Auditoría, Analítica IA, Casos y Tendencias) con filtros globales, tema claro/oscuro,
+  drill-through, exportación PNG y reportes ejecutivos PDF/Excel/CSV. El score prioriza;
+  la decisión sigue siendo humana.
 - **Explicabilidad:** factores y señales derivados del score, metadatos y forense; nunca
   se inventan hallazgos. Los detectores no disponibles se declaran como tales.
 - **Reportes:** PDF profesional y envío por correo con evidencia adjunta (si hay SMTP).
-- **Roles:** Administrador, Supervisor, Analista y Auditor, con permisos centralizados.
+- **Roles:** Soporte TI (ingesta y asignación a analistas), Analista → Supervisor →
+  Auditor, con asignación obligatoria, clasificación humana Real/Fake al cerrar,
+  validación final del auditor y permisos centralizados.
 - **API REST:** Swagger en `/api/docs`, ReDoc en `/api/redoc` y OpenAPI en
   `/api/openapi.json`.
 - **Compatibilidad:** se conservan `/predict`, `/predict/batch`, `/metrics`, `/cases`,
@@ -186,6 +194,12 @@ Guía completa: [`docs/uso-cli.md`](./docs/uso-cli.md).
 | `make serve` | Levanta la plataforma web (`make serve PORT=8000`). |
 | `make serve-dev` | Igual que `serve`, con recarga automática. |
 | `make build` | Construye el paquete (sdist + wheel). |
+| `make dataset` | Estandariza y divide `Real/Fake` en validación/test (`DATASET=data/raw`). |
+| `make evaluate` | Calibra el umbral en validación y evalúa test (`SCORES=scores.json`). |
+
+> `make dataset` acepta `DATASET` (entrada), `PROCESSED` y `MANIFEST`; `make evaluate`
+> exige `SCORES` (JSON `sha256 → score`) y acepta `THRESHOLD` y `REPORT`. Los argumentos
+> adicionales se pasan con `SPLIT_ARGS` y `EVAL_ARGS`.
 
 > La CI de GitHub Actions valida pre-commit, Ruff y la suite de pruebas, y ejecuta
 > la suite E2E en un job dedicado con Chromium instalado y cacheado.

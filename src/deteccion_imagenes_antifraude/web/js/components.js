@@ -86,12 +86,18 @@ export function fmtDuration(seconds) {
 
 /* --------------------------------------------------------------- badges */
 const STATUS_LABELS = {
-  pending: "Pendiente",
-  in_review: "En revisión",
-  audit: "En auditoría",
-  escalated: "Escalado",
-  confirmed_fraud: "Fraude confirmado",
-  discarded: "Descartado",
+  pending: "Pendiente de asignación",
+  in_review: "En análisis · analista",
+  escalated: "Escalado a supervisor",
+  closed: "Cerrado · pendiente de auditoría",
+  definitive: "Cierre definitivo",
+  returned: "Devuelto para revisión",
+};
+
+const VALIDATION_LABELS = {
+  pending: "Pendiente de validación",
+  confirmed: "Confirmada por auditoría",
+  rejected: "Rechazada por auditoría",
 };
 
 const RISK_LABELS = {
@@ -135,6 +141,13 @@ export function statusLabel(status) {
   return STATUS_LABELS[status] || status;
 }
 
+export function badgeValidation(validation) {
+  if (!validation) return "";
+  return `<span class="badge badge--validation-${esc(validation)}">${
+    VALIDATION_LABELS[validation] || esc(validation)
+  }</span>`;
+}
+
 export function riskLabel(risk) {
   return RISK_LABELS[risk] || risk;
 }
@@ -160,6 +173,14 @@ const ICONS = {
     '<circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3 2.7-5 6-5s6 2 6 5"/><circle cx="17.5" cy="9" r="2.4"/><path d="M16 14.6c2.6.3 4.5 2.1 4.5 4.4"/>',
   settings:
     '<circle cx="12" cy="12" r="3"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6"/>',
+  chart:
+    '<path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/>',
+  risk:
+    '<path d="M12 3l9 16H3z"/><path d="M12 9v5"/><circle cx="12" cy="17" r=".6" fill="currentColor"/>',
+  spark:
+    '<path d="M4 18l4-7 3 3 4-8 5 12"/><path d="M4 21h16"/>',
+  timeline:
+    '<circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><path d="M6 8.2v7.6"/><path d="M10 6h10M10 18h7"/>',
 };
 
 export function icon(name) {
@@ -488,4 +509,46 @@ export function wireHeatmapViewer(scope) {
     input.addEventListener("input", apply);
     apply();
   });
+}
+
+/**
+ * Vista comparativa lado a lado: original, procesada (mapa al 100 %) y el mapa
+ * de calor puro. El mapa solo indica zonas de mayor activacion del modelo; no
+ * es una prueba forense ni un veredicto.
+ */
+export function heatmapComparison({
+  original = "",
+  heatmap,
+  alt = "Mapa de activación del modelo",
+}) {
+  if (!heatmap) return "";
+  return `
+    <figure class="heatmap-compare" data-heatmap-compare>
+      <div class="heatmap-compare__grid">
+        <div class="heatmap-compare__panel">
+          <div class="heatmap-compare__stage">
+            <img src="${esc(original)}" alt="Imagen original del caso" loading="lazy" />
+          </div>
+          <figcaption>Imagen original</figcaption>
+        </div>
+        <div class="heatmap-compare__panel">
+          <div class="heatmap-compare__stage">
+            <img src="${esc(original)}" alt="" loading="lazy" />
+            <img src="${esc(heatmap)}" alt="${esc(alt)}" loading="lazy" />
+          </div>
+          <figcaption>Imagen procesada · mapa al 100 %</figcaption>
+        </div>
+        <div class="heatmap-compare__panel">
+          <div class="heatmap-compare__stage heatmap-compare__stage--dark">
+            <img src="${esc(heatmap)}" alt="${esc(alt)}" loading="lazy" />
+          </div>
+          <figcaption>Mapa de calor</figcaption>
+        </div>
+      </div>
+      <p class="muted" style="font-size:11.5px;margin-top:8px">
+        El mapa resalta las zonas con mayor activación del modelo. No es una prueba
+        forense ni un veredicto de fraude: la decisión final es del analista.
+      </p>
+    </figure>
+  `;
 }

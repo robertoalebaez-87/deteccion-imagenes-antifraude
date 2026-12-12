@@ -15,6 +15,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import json
 import os
 import re
 import socket
@@ -22,8 +23,10 @@ import threading
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import pytest
 import uvicorn
@@ -32,6 +35,7 @@ from PIL import Image
 from deteccion_imagenes_antifraude.api.app import create_app
 from deteccion_imagenes_antifraude.container import Container
 from deteccion_imagenes_antifraude.entities import Configuration, Evaluation, EvaluationOutcome
+from deteccion_imagenes_antifraude.infrastructure.url_fetcher import UrlImageFetcher
 from deteccion_imagenes_antifraude.settings import Settings
 
 pytestmark = pytest.mark.e2e
@@ -52,6 +56,13 @@ _HEADINGS = {
     "audit": "Historial inmutable",
     "team": "Usuarios y roles",
     "system": "Capacidades del despliegue",
+    "bi": "Inteligencia de la operación",
+    "operations": "Operación en tiempo real",
+    "risk": "Mapa de riesgo y priorización",
+    "model": "Analítica del modelo",
+    "trends": "Tendencias y pronóstico",
+    "timeline": "Trazabilidad y auditoría",
+    "explorer": "Explorador avanzado",
 }
 
 
@@ -144,6 +155,14 @@ def base_url(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
         saliency=_fake_saliency,
         metadata_analyzer=_fake_metadata,
         forensics_analyzer=_fake_forensics,
+        # Doble de prueba: el E2E usa un servidor de imágenes en loopback.
+        # La política anti-SSRF real se prueba con el fetcher de producción en
+        # tests/unit/test_url_fetcher.py.
+        url_fetcher=UrlImageFetcher(
+            max_bytes=settings.max_upload_bytes,
+            timeout=5.0,
+            address_allowed=lambda _address: True,
+        ),
     )
     app = create_app(container=container)
     port = _free_port()
@@ -230,6 +249,38 @@ def sample_image(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return path
 
 
+class _ImageHandler(BaseHTTPRequestHandler):
+    """Sirve una única imagen PNG para probar la ingesta por URL."""
+
+    payload: bytes = b""
+
+    def do_GET(self) -> None:
+        if self.path != "/evidencia.png":
+            self.send_response(404)
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "image/png")
+        self.send_header("Content-Length", str(len(self.payload)))
+        self.end_headers()
+        self.wfile.write(self.payload)
+
+    def log_message(self, *args: Any) -> None:
+        return
+
+
+@pytest.fixture(scope="module")
+def image_server_url() -> Iterator[str]:
+    buffer = io.BytesIO()
+    Image.new("RGB", (96, 96), (12, 120, 70)).save(buffer, format="PNG")
+    _ImageHandler.payload = buffer.getvalue()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _ImageHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+
+
 # ------------------------------------------------------------------ helpers
 def _login_user(
     page: Any,
@@ -267,7 +318,14 @@ def _go(page: Any, base_url: str, route: str) -> None:
     if directory := os.environ.get("QA_SCREENSHOTS_DIR"):
         target = Path(directory)
         target.mkdir(parents=True, exist_ok=True)
-        page.screenshot(path=str(target / f"{route}.png"), full_page=True)
+        width = page.viewport_size["width"]
+        # Retira avisos efímeros y congela transiciones para una captura limpia.
+        page.evaluate("() => document.querySelectorAll('.toast').forEach((node) => node.remove())")
+        page.screenshot(
+            path=str(target / f"{route}-{width}.png"),
+            full_page=True,
+            animations="disabled",
+        )
 
 
 def _open_case(page: Any, case_id: str) -> None:
@@ -277,9 +335,26 @@ def _open_case(page: Any, case_id: str) -> None:
     expect(page.get_by_role("dialog", name="Detalle del caso")).to_be_visible()
 
 
+_CASE_IMAGE_COUNTER = 0
+
+
+def _unique_case_image(image: Path) -> Path:
+    """Cada caso E2E usa bytes distintos: el servidor detecta duplicados por SHA-256."""
+    global _CASE_IMAGE_COUNTER
+    _CASE_IMAGE_COUNTER += 1
+    if _CASE_IMAGE_COUNTER == 1:
+        return image
+    with Image.open(image) as source:
+        variant = source.convert("RGB").copy()
+    variant.putpixel((0, 0), (_CASE_IMAGE_COUNTER % 256, 11, 23))
+    target = image.with_name(f"{image.stem}-{_CASE_IMAGE_COUNTER}{image.suffix}")
+    variant.save(target)
+    return target
+
+
 def _create_case(page: Any, base_url: str, image: Path) -> str:
     _go(page, base_url, "analyze")
-    page.set_input_files("[data-file]", str(image))
+    page.set_input_files("[data-file]", str(_unique_case_image(image)))
     expect(page.locator("[data-preview]")).to_be_visible()
     expect(page.locator("[data-result] .result-score")).to_have_count(0)
     with page.expect_response(
@@ -301,7 +376,21 @@ def _close_modal(page: Any) -> None:
 def test_todas_las_vistas_cargan_sin_errores(
     browser_errors: list[str], page: Any, base_url: str
 ) -> None:
-    for route in ("dashboard", "analyze", "cases", "audit", "team", "system"):
+    for route in (
+        "dashboard",
+        "analyze",
+        "cases",
+        "audit",
+        "team",
+        "system",
+        "bi",
+        "operations",
+        "risk",
+        "model",
+        "trends",
+        "timeline",
+        "explorer",
+    ):
         _go(page, base_url, route)
     assert browser_errors == [], "\n".join(browser_errors)
 
@@ -356,8 +445,8 @@ def test_casos_filtra_detalle_y_exporta(
     _go(page, base_url, "cases")
     expect(page.locator("[data-case]").first).to_be_visible()
 
-    with page.expect_response(lambda r: "/api/cases?" in r.url and "status=pending" in r.url):
-        page.select_option("[data-filter='status']", "pending")
+    with page.expect_response(lambda r: "/api/cases?" in r.url and "status=in_review" in r.url):
+        page.select_option("[data-filter='status']", "in_review")
     page.wait_for_function("() => !document.querySelector('#view .skeleton')")
     expect(page.locator("[data-case]").first).to_be_visible()
 
@@ -377,6 +466,439 @@ def test_casos_filtra_detalle_y_exporta(
     assert case_id
 
 
+def test_casos_filtra_por_responsable(
+    browser_errors: list[str], page: Any, base_url: str, sample_image: Path
+) -> None:
+    case_id = _create_case(page, base_url, sample_image)
+
+    # Analista activo sin casos: alimenta el estado vacío del filtro.
+    email = f"sin.casos.{int(time.time())}@empresa.com"
+    created = page.request.post(
+        f"{base_url}/api/users",
+        data={
+            "email": email,
+            "full_name": "Analista Sin Casos",
+            "role": "analyst",
+            "password": "Analista2026!",
+        },
+    )
+    assert created.ok, created.text()
+
+    _go(page, base_url, "cases")
+    responsible = page.locator("[data-filter='assigned_to']")
+    expect(responsible).to_be_visible()
+    expect(responsible.locator("option").first).to_have_text("Todos los responsables")
+
+    # Filtra por el responsable del caso creado.
+    with page.expect_response(
+        lambda response: (
+            "/api/cases?" in response.url
+            and f"assigned_to={quote(ADMIN_EMAIL, safe='')}" in response.url
+        )
+    ):
+        responsible.select_option(ADMIN_EMAIL)
+    page.wait_for_function("() => !document.querySelector('#view .skeleton')")
+    expect(page.locator(f"[data-case='{case_id}']")).to_be_visible()
+
+    # Un responsable sin casos muestra el mensaje informativo.
+    with page.expect_response(
+        lambda response: (
+            "/api/cases?" in response.url and f"assigned_to={quote(email, safe='')}" in response.url
+        )
+    ):
+        responsible.select_option(email)
+    page.wait_for_function("() => !document.querySelector('#view .skeleton')")
+    expect(page.locator("#view")).to_contain_text(
+        "No hay casos asignados al responsable seleccionado"
+    )
+
+    # "Todos los responsables" elimina el filtro.
+    with page.expect_response(
+        lambda response: "/api/cases?" in response.url and "assigned_to=" not in response.url
+    ):
+        responsible.select_option("")
+    page.wait_for_function("() => !document.querySelector('#view .skeleton')")
+    expect(page.locator(f"[data-case='{case_id}']")).to_be_visible()
+
+    assert browser_errors == [], "\n".join(browser_errors)
+
+
+def test_casos_busca_por_hash(
+    browser_errors: list[str], page: Any, base_url: str, sample_image: Path
+) -> None:
+    case_id = _create_case(page, base_url, sample_image)
+    detail = page.request.get(f"{base_url}/api/cases/{case_id}")
+    assert detail.ok, detail.text()
+    digest = detail.json()["image_hash"]
+
+    _go(page, base_url, "cases")
+    field = page.locator("[data-filter='hash']")
+    expect(field).to_be_visible()
+
+    # Hash completo: búsqueda exacta.
+    with page.expect_response(
+        lambda response: "/api/cases?" in response.url and f"hash={digest}" in response.url
+    ):
+        field.fill(digest)
+    page.wait_for_function("() => !document.querySelector('#view .skeleton')")
+    expect(page.locator(f"[data-case='{case_id}']")).to_be_visible()
+
+    # Fragmento del hash: búsqueda parcial.
+    with page.expect_response(
+        lambda response: "/api/cases?" in response.url and f"hash={digest[:12]}" in response.url
+    ):
+        field.fill(digest[:12])
+    page.wait_for_function("() => !document.querySelector('#view .skeleton')")
+    expect(page.locator(f"[data-case='{case_id}']")).to_be_visible()
+
+    # Sin coincidencias: mensaje informativo.
+    with page.expect_response(
+        lambda response: "/api/cases?" in response.url and f"hash={'0' * 64}" in response.url
+    ):
+        field.fill("0" * 64)
+    page.wait_for_function("() => !document.querySelector('#view .skeleton')")
+    expect(page.locator("#view")).to_contain_text("No hay casos con ese hash")
+
+    # Limpia el filtro: la bandeja conserva el estado entre navegaciones.
+    with page.expect_response(
+        lambda response: "/api/cases?" in response.url and "hash=" not in response.url
+    ):
+        field.fill("")
+    page.wait_for_function("() => !document.querySelector('#view .skeleton')")
+
+    assert browser_errors == [], "\n".join(browser_errors)
+
+
+def test_explicabilidad_comparativa_y_fundamentos(
+    browser_errors: list[str], page: Any, base_url: str, sample_image: Path
+) -> None:
+    case_id = _create_case(page, base_url, sample_image)
+    _go(page, base_url, "cases")
+    _open_case(page, case_id)
+
+    modal = page.get_by_role("dialog", name="Detalle del caso")
+    expect(modal).to_contain_text("Dentro del SLA")
+    page.click("[data-tab='2']")
+
+    comparison = page.locator("[data-heatmap-compare]")
+    expect(comparison).to_be_visible()
+    expect(comparison.locator("figcaption")).to_have_count(3)
+    expect(comparison).to_contain_text("Imagen original")
+    expect(comparison).to_contain_text("Imagen procesada")
+    expect(comparison).to_contain_text("Mapa de calor")
+
+    panel = page.locator("[data-panel='2']")
+    expect(panel).to_contain_text("Fundamentos de priorización")
+    expect(panel).to_contain_text("Concentración de atención")
+    expect(panel).to_contain_text("Región con mayor activación")
+    expect(panel).to_contain_text("No son conclusiones forenses")
+
+    # Evidencia digital: pHash, alertas forenses y casos similares.
+    page.click("[data-tab='5']")
+    evidence = page.locator("[data-panel='5']")
+    expect(evidence).to_contain_text("pHash")
+    expect(evidence).to_contain_text("Alertas forenses")
+    expect(evidence).to_contain_text("Casos similares")
+
+    _close_modal(page)
+    assert browser_errors == [], "\n".join(browser_errors)
+
+
+def test_tablero_muestra_sla_y_responsables(page: Any, base_url: str) -> None:
+    _go(page, base_url, "dashboard")
+
+    view = page.locator("#view")
+    expect(view).to_contain_text("Acuerdo de nivel de servicio (SLA)")
+    expect(view).to_contain_text("Por responsable")
+    expect(view).to_contain_text("Dentro del SLA")
+    expect(view).to_contain_text("Próximo a vencer")
+    expect(view).to_contain_text("Vencido")
+
+
+def test_inteligencia_bi_filtros_tema_y_explorador(
+    browser_errors: list[str], page: Any, base_url: str, sample_image: Path
+) -> None:
+    # Arrange: un caso garantiza datos en los tableros.
+    case_id = _create_case(page, base_url, sample_image)
+    _go(page, base_url, "bi")
+
+    # Assert: la página de resumen monta pestañas y una visualización real.
+    expect(page.locator("#view .bi-tabs")).to_be_visible()
+    expect(page.locator("#view [data-chart] canvas").first).to_be_visible(timeout=20_000)
+
+    # Act: el filtro global vuelve a consultar la API con el riesgo elegido.
+    page.select_option("[data-bi-filters] [data-filter='risk']", "critical")
+    with page.expect_response(
+        lambda response: (
+            "/api/analytics/overview" in response.url and "risk=critical" in response.url
+        )
+    ):
+        page.click("[data-bi-filters] button[type='submit']")
+
+    # Act: el tema oscuro se aplica y persiste tras recargar.
+    page.click("#theme-toggle")
+    expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+    page.reload()
+    page.wait_for_selector("#app:not([hidden])")
+    expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+    page.click("#theme-toggle")
+    expect(page.locator("html")).to_have_attribute("data-theme", "light")
+
+    # Assert: el explorador hace drill-through al detalle del caso.
+    _go(page, base_url, "explorer")
+    row = page.locator(f"[data-case='{case_id}']")
+    expect(row).to_be_visible()
+    row.click()
+    expect(page.get_by_role("dialog", name="Detalle del caso")).to_be_visible()
+    _close_modal(page)
+
+    assert browser_errors == [], "\n".join(browser_errors)
+
+
+def _bookmark_id(page: Any, name: str) -> str:
+    option = page.locator("[data-bookmark-select] option", has_text=name).first
+    return option.get_attribute("value")
+
+
+def test_bi_vistas_guardadas_crud(
+    browser_errors: list[str], page: Any, base_url: str, sample_image: Path
+) -> None:
+    # Arrange: un caso y un filtro aplicado que debe capturarse en la vista.
+    _create_case(page, base_url, sample_image)
+    _go(page, base_url, "bi")
+    page.select_option("[data-bi-filters] [data-filter='risk']", "critical")
+    page.select_option("[data-bi-filters] [data-filter='status']", "pending")
+    with page.expect_response(
+        lambda response: (
+            "/api/analytics/overview" in response.url
+            and "risk=critical" in response.url
+            and "status=pending" in response.url
+        )
+    ):
+        page.click("[data-bi-filters] button[type='submit']")
+
+    # Act: sin nombre no se guarda y el error es visible.
+    page.click("[data-bookmark-save]")
+    expect(page.get_by_text("Escribe un nombre para la vista.", exact=True)).to_be_visible()
+
+    # Act: guardar con nombre agrega la opción al selector de inmediato.
+    page.fill("[data-bookmark-name]", "Críticos E2E")
+    page.click("[data-bookmark-save]")
+    expect(page.get_by_text("Vista guardada correctamente.", exact=True)).to_be_visible()
+    expect(page.locator("[data-bookmark-select] option", has_text="Críticos E2E")).to_have_count(1)
+    expect(page).to_have_url(re.compile(r"#/bi$"))
+
+    # Act: un nombre duplicado se rechaza (sin distinguir mayúsculas).
+    page.fill("[data-bookmark-name]", "críticos e2e")
+    page.click("[data-bookmark-save]")
+    expect(
+        page.get_by_text("Ya existe una vista llamada “críticos e2e”.", exact=True)
+    ).to_be_visible()
+
+    # Act: limpiar filtros los restablece también en el formulario.
+    with page.expect_response(
+        lambda response: (
+            "/api/analytics/overview" in response.url and "risk=critical" not in response.url
+        )
+    ):
+        page.click("[data-filter-reset]")
+    expect(page.locator("[data-bi-filters] [data-filter='risk']")).to_have_value("")
+    expect(page.locator("[data-bi-filters] [data-filter='status']")).to_have_value("")
+
+    # Act: abrir la vista restaura los filtros y refresca el tablero.
+    page.select_option("[data-bookmark-select]", value=_bookmark_id(page, "Críticos E2E"))
+    with page.expect_response(
+        lambda response: (
+            "/api/analytics/overview" in response.url
+            and "risk=critical" in response.url
+            and "status=pending" in response.url
+        )
+    ):
+        page.click("[data-bookmark-open]")
+    expect(page.locator("[data-bi-filters] [data-filter='risk']")).to_have_value("critical")
+    expect(page.locator("[data-bi-filters] [data-filter='status']")).to_have_value("pending")
+
+    # Act: editar el nombre actualiza la vista existente.
+    page.select_option("[data-bookmark-select]", value=_bookmark_id(page, "Críticos E2E"))
+    page.click("[data-bookmark-edit]")
+    expect(page.locator("[data-bookmark-name]")).to_have_value("Críticos E2E")
+    expect(page.locator("[data-bookmark-save]")).to_have_text("Actualizar vista")
+    page.fill("[data-bookmark-name]", "Críticos renombrada")
+    page.click("[data-bookmark-save]")
+    expect(page.get_by_text("Vista actualizada.", exact=True)).to_be_visible()
+    expect(
+        page.locator("[data-bookmark-select] option", has_text="Críticos renombrada")
+    ).to_have_count(1)
+    expect(page.locator("[data-bookmark-select] option", has_text="Críticos E2E")).to_have_count(0)
+
+    # Act: eliminar quita la vista del selector.
+    page.select_option("[data-bookmark-select]", value=_bookmark_id(page, "Críticos renombrada"))
+    page.click("[data-bookmark-delete]")
+    expect(page.get_by_text("Vista “Críticos renombrada” eliminada.", exact=True)).to_be_visible()
+    expect(
+        page.locator("[data-bookmark-select] option", has_text="Críticos renombrada")
+    ).to_have_count(0)
+    assert browser_errors == [], "\n".join(browser_errors)
+
+
+def test_bi_vistas_predeterminadas_cubren_tableros(
+    browser_errors: list[str], page: Any, base_url: str, sample_image: Path
+) -> None:
+    # Arrange
+    _create_case(page, base_url, sample_image)
+    _go(page, base_url, "bi")
+    presets = page.locator("[data-bookmark-select] optgroup[label='Predeterminadas'] option")
+    assert presets.count() >= 6
+
+    # Act/Assert: cada tablero abre una vista predeterminada coherente.
+    page.select_option("[data-bookmark-select]", value="preset:bi-year")
+    with page.expect_response(
+        lambda response: "/api/analytics/overview" in response.url and "days=365" in response.url
+    ):
+        page.click("[data-bookmark-open]")
+
+    _go(page, base_url, "operations")
+    page.select_option("[data-bookmark-select]", value="preset:operations-critical")
+    with page.expect_response(
+        lambda response: (
+            "/api/analytics/overview" in response.url
+            and "risk=critical" in response.url
+            and "status=pending" in response.url
+        )
+    ):
+        page.click("[data-bookmark-open]")
+
+    _go(page, base_url, "risk")
+    page.select_option("[data-bookmark-select]", value="preset:risk-quarter")
+    with page.expect_response(
+        lambda response: (
+            "/api/analytics/risk" in response.url
+            and "days=90" in response.url
+            and "risk=critical" in response.url
+        )
+    ):
+        page.click("[data-bookmark-open]")
+
+    _go(page, base_url, "explorer")
+    page.select_option("[data-bookmark-select]", value="preset:explorer-fake")
+    with page.expect_response(
+        lambda response: (
+            "/api/cases?" in response.url
+            and "result=fake" in response.url
+            and "date_from=" in response.url
+        )
+    ):
+        page.click("[data-bookmark-open]")
+    expect(page.locator("[data-filter='result']")).to_have_value("fake")
+    expect(page.locator("[data-filter='date_from']")).not_to_have_value("")
+
+    # Las vistas predeterminadas son de solo lectura.
+    page.select_option("[data-bookmark-select]", value="preset:bi-year")
+    page.click("[data-bookmark-edit]")
+    expect(
+        page.get_by_text("Las vistas predeterminadas no se pueden editar ni eliminar.", exact=True)
+    ).to_be_visible()
+    assert browser_errors == [], "\n".join(browser_errors)
+
+
+def test_bi_guardar_vista_en_operacion_y_riesgo(
+    browser_errors: list[str], page: Any, base_url: str, sample_image: Path
+) -> None:
+    _create_case(page, base_url, sample_image)
+    for route, name in (("operations", "Operación E2E"), ("risk", "Riesgo E2E")):
+        _go(page, base_url, route)
+        page.fill("[data-bookmark-name]", name)
+        page.click("[data-bookmark-save]")
+        # El aviso anterior puede seguir visible: valida el más reciente.
+        expect(page.get_by_text("Vista guardada correctamente.", exact=True).last).to_be_visible()
+        expect(page.locator("[data-bookmark-select] option", has_text=name)).to_have_count(1)
+        # Elimina la vista para no contaminar las demás pruebas.
+        page.select_option("[data-bookmark-select]", value=_bookmark_id(page, name))
+        page.click("[data-bookmark-delete]")
+        expect(page.locator("[data-bookmark-select] option", has_text=name)).to_have_count(0)
+    assert browser_errors == [], "\n".join(browser_errors)
+
+
+def test_analisis_por_url_con_vista_previa(
+    browser_errors: list[str],
+    page: Any,
+    base_url: str,
+    image_server_url: str,
+) -> None:
+    _go(page, base_url, "analyze")
+    page.click("[data-source='url']")
+    expect(page.locator("[data-url-panel]")).to_be_visible()
+
+    # Validaciones amigables que no llegan al servidor.
+    page.click("[data-url-preview]")
+    expect(page.locator("[data-url-error]")).to_contain_text("Indica la URL")
+    page.fill("[data-url]", "file:///etc/passwd")
+    page.click("[data-url-preview]")
+    expect(page.locator("[data-url-error]")).to_contain_text("http o https")
+
+    url = f"{image_server_url}/evidencia.png"
+    page.fill("[data-url]", url)
+    with page.expect_response(lambda response: response.url.endswith("/api/analyze/url-preview")):
+        page.click("[data-url-preview]")
+    expect(page.locator("[data-preview]")).to_be_visible()
+    expect(page.locator("[data-preview-img]")).to_have_attribute("src", re.compile(r"^blob:"))
+
+    with page.expect_response(
+        lambda response: response.url.endswith("/api/analyze") and response.request.method == "POST"
+    ) as response_info:
+        page.click("[data-run]")
+    case = response_info.value.json()["case"]
+    assert case["evidence_source"] == "url"
+    assert case["source_url"] == url
+    assert case["downloaded_at"]
+    expect(page.locator("[data-result] .card__head h2")).to_have_text(case["id"])
+
+    # La sección "Evidencia digital" muestra la procedencia y el hash.
+    _go(page, base_url, "cases")
+    _open_case(page, case["id"])
+    page.click("[data-tab='5']")
+    panel = page.locator("[data-panel='5']")
+    expect(panel).to_contain_text("URL externa")
+    expect(panel).to_contain_text(url)
+    expect(panel).to_contain_text(case["image_hash"])
+    _close_modal(page)
+
+    assert browser_errors == [], "\n".join(browser_errors)
+
+
+def test_analisis_advierte_evidencia_duplicada(page: Any, base_url: str, tmp_path: Path) -> None:
+    image = tmp_path / "duplicada.png"
+    Image.new("RGB", (80, 80), (33, 77, 111)).save(image)
+
+    def upload() -> Any:
+        _go(page, base_url, "analyze")
+        page.set_input_files("[data-file]", str(image))
+        expect(page.locator("[data-preview]")).to_be_visible()
+        with page.expect_response(
+            lambda response: (
+                response.url.endswith("/api/analyze") and response.request.method == "POST"
+            )
+        ) as response_info:
+            page.click("[data-run]")
+        return response_info.value
+
+    first = upload()
+    assert first.status == 200
+    first_case = first.json()["case"]["id"]
+
+    second = upload()
+    assert second.status == 409
+    dialog = page.get_by_role("dialog", name="Evidencia duplicada")
+    expect(dialog).to_contain_text("SHA-256")
+    expect(dialog).to_contain_text(first_case)
+
+    with page.expect_response(
+        lambda response: response.url.endswith("/api/analyze") and response.request.method == "POST"
+    ) as retry_info:
+        dialog.locator("[data-confirm]").click()
+    assert retry_info.value.status == 200
+
+
 def test_equipo_crea_usuario(browser_errors: list[str], page: Any, base_url: str) -> None:
     _go(page, base_url, "team")
     page.click("[data-action='new']")
@@ -386,13 +908,8 @@ def test_equipo_crea_usuario(browser_errors: list[str], page: Any, base_url: str
     page.fill(".modal [name='email']", email)
     page.select_option(".modal [name='role']", "supervisor")
     page.fill(".modal [name='password']", "Supervisor2026!")
-    with page.expect_response(
-        lambda response: response.url.endswith("/api/users") and response.request.method == "POST"
-    ) as response_info:
-        page.click(".modal [data-save]")
-    created = response_info.value
-    assert created.ok, f"{created.status}: {created.text()}"
-    page.wait_for_selector(".modal", state="detached", timeout=10_000)
+    page.click(".modal [data-save]")
+    expect(page.locator(".modal")).to_have_count(0, timeout=20_000)
     expect(page.locator("[data-table]")).to_contain_text(email)
     assert browser_errors == [], "\n".join(browser_errors)
 
@@ -436,11 +953,22 @@ def test_detalle_acciones_nota_prioridad_estado_y_pdf(
     _open_case(page, case_id)
 
     # Observación
-    page.click("[data-tab='5']")
+    page.click("[data-tab='6']")
     page.fill("[data-note-form] textarea", "Observación registrada por la QA E2E.")
     page.click("[data-note-form] button[type='submit']")
     expect(page.locator(".toast--ok").filter(has_text="Observación agregada")).to_be_visible()
     expect(page.locator("[data-notes]")).to_contain_text("Observación registrada por la QA E2E.")
+
+    # Edición de la observación (autor): el detalle se reabrió en Resumen.
+    page.click("[data-tab='6']")
+    page.locator("[data-edit-note]").last.click()
+    editor = page.get_by_role("dialog", name="Editar observación")
+    editor.locator("[name='note']").fill("Observación editada por la QA E2E.")
+    editor.locator("[data-save]").click()
+    expect(page.locator(".toast--ok").filter(has_text="Observación actualizada")).to_be_visible()
+    expect(
+        page.get_by_role("dialog", name="Detalle del caso").locator("[data-notes]")
+    ).to_contain_text("Observación editada por la QA E2E.")
 
     # Prioridad
     page.get_by_role("dialog", name="Detalle del caso").locator("[data-risk]").click()
@@ -453,13 +981,17 @@ def test_detalle_acciones_nota_prioridad_estado_y_pdf(
     _open_case(page, case_id)
     expect(page.get_by_role("dialog", name="Detalle del caso")).to_contain_text("Alto")
 
-    # Transición a revisión
+    # Escalar a supervisor con nota obligatoria
     detail = page.get_by_role("dialog", name="Detalle del caso")
-    detail.locator("[data-status='in_review']").click()
-    page.locator(".modal [data-confirm]").click()
+    detail.locator("[data-status='escalated']").click()
+    prompt = page.get_by_role("dialog", name="Escalar a supervisor")
+    prompt.locator("[name='reason']").fill("La textura no es consistente; requiere supervisión.")
+    prompt.locator("[data-save]").click()
     expect(page.locator(".modal")).to_have_count(0)
     _open_case(page, case_id)
-    expect(page.get_by_role("dialog", name="Detalle del caso")).to_contain_text("En revisión")
+    expect(page.get_by_role("dialog", name="Detalle del caso")).to_contain_text(
+        "Escalado a supervisor"
+    )
 
     # PDF
     with page.expect_download() as download_info:
@@ -470,50 +1002,58 @@ def test_detalle_acciones_nota_prioridad_estado_y_pdf(
     assert browser_errors == [], "\n".join(browser_errors)
 
 
-def test_envia_a_auditoria_y_reabre_caso(
+def test_flujo_clasifica_valida_y_reabre(
     browser_errors: list[str], page: Any, base_url: str, sample_image: Path
 ) -> None:
     case_id = _create_case(page, base_url, sample_image)
     _go(page, base_url, "cases")
 
-    # Iniciar revisión
+    # Nivel 1 -> 2: escalar a supervisor con nota obligatoria.
     _open_case(page, case_id)
     detail = page.get_by_role("dialog", name="Detalle del caso")
+    expect(detail).to_contain_text("Nivel 1 · Analista")
+    detail.locator("[data-status='escalated']").click()
+    prompt = page.get_by_role("dialog", name="Escalar a supervisor")
+    prompt.locator("[name='reason']").fill("La textura no es consistente; requiere supervisión.")
+    prompt.locator("[data-save]").click()
+    expect(page.locator(".toast--ok").filter(has_text="escalado")).to_be_visible()
+    expect(page.locator(".modal")).to_have_count(0)
+
+    # Nivel 2: clasificar (Real/Fake) y cerrar.
+    _open_case(page, case_id)
+    detail = page.get_by_role("dialog", name="Detalle del caso")
+    expect(detail).to_contain_text("Nivel 2 · Supervisor")
+    detail.locator("[data-status='closed']").click()
+    prompt = page.get_by_role("dialog", name="Clasificar y cerrar")
+    prompt.locator("[name='decision']").select_option("fake")
+    prompt.locator("[name='reason']").fill("La manipulación es evidente en el borde del documento.")
+    prompt.locator("[data-save]").click()
+    expect(page.locator(".toast--ok").filter(has_text="clasificado")).to_be_visible()
+    expect(page.locator(".modal")).to_have_count(0)
+
+    # Nivel 3: el auditor confirma el cierre.
+    _open_case(page, case_id)
+    detail = page.get_by_role("dialog", name="Detalle del caso")
+    expect(detail).to_contain_text("Validación final · Auditor")
+    detail.locator("[data-validate='confirm']").click()
+    prompt = page.get_by_role("dialog", name="Confirmar decisión")
+    prompt.locator("[data-input]").fill("La decisión coincide con la evidencia revisada.")
+    prompt.locator("[data-confirm]").click()
+    expect(page.locator(".toast--ok").filter(has_text="Cierre definitivo")).to_be_visible()
+    expect(page.locator(".modal")).to_have_count(0)
+
+    # Reapertura: solo administración.
+    _open_case(page, case_id)
+    detail = page.get_by_role("dialog", name="Detalle del caso")
+    expect(detail).to_contain_text("Cierre definitivo")
     detail.locator("[data-status='in_review']").click()
-    page.locator(".modal [data-confirm]").click()
-    expect(page.locator(".modal")).to_have_count(0)
-
-    # Enviar a auditoría con motivo
-    _open_case(page, case_id)
-    detail = page.get_by_role("dialog", name="Detalle del caso")
-    detail.locator("[data-status='audit']").click()
-    prompt = page.get_by_role("dialog", name="Enviar a auditoría")
-    prompt.locator("[data-input]").fill(
-        "La textura no es consistente; requiere criterio del auditor."
-    )
-    prompt.locator("[data-confirm]").click()
-    expect(page.locator(".toast--ok").filter(has_text="En auditoría")).to_be_visible()
-    expect(page.locator(".modal")).to_have_count(0)
-
-    # Cerrar como fraude y reabrir (administrador)
-    _open_case(page, case_id)
-    detail = page.get_by_role("dialog", name="Detalle del caso")
-    detail.locator("[data-status='confirmed_fraud']").click()
-    prompt = page.get_by_role("dialog", name="Confirmar fraude")
-    prompt.locator("[data-input]").fill("Peritaje confirmó la alteración del documento.")
-    prompt.locator("[data-confirm]").click()
-    expect(page.locator(".modal")).to_have_count(0)
-
-    _open_case(page, case_id)
-    detail = page.get_by_role("dialog", name="Detalle del caso")
-    detail.locator("[data-reopen]").click()
     prompt = page.get_by_role("dialog", name="Reabrir caso")
     prompt.locator("[data-input]").fill("El cliente aportó nueva evidencia del original.")
     prompt.locator("[data-confirm]").click()
     expect(page.locator(".toast--ok").filter(has_text="reabierto")).to_be_visible()
 
     _open_case(page, case_id)
-    expect(page.get_by_role("dialog", name="Detalle del caso")).to_contain_text("En revisión")
+    expect(page.get_by_role("dialog", name="Detalle del caso")).to_contain_text("En análisis")
     _close_modal(page)
 
     assert browser_errors == [], "\n".join(browser_errors)
@@ -533,10 +1073,25 @@ def test_envio_sin_smtp_avisa(page: Any, base_url: str, sample_image: Path) -> N
     expect(page.locator(".modal")).to_have_count(0)
 
 
-def test_auditor_es_solo_lectura(
+def test_auditor_comenta_y_valida(
     browser: Any, page: Any, base_url: str, sample_image: Path
 ) -> None:
     case_id = _create_case(page, base_url, sample_image)
+
+    # El administrador clasifica y cierra el caso por la API.
+    closed = page.request.post(
+        f"{base_url}/api/cases/{case_id}/status",
+        data=json.dumps(
+            {
+                "status": "closed",
+                "reason": "La manipulación es evidente en el documento.",
+                "decision": "fake",
+            }
+        ),
+        headers={"Content-Type": "application/json"},
+    )
+    assert closed.ok, closed.text()
+
     email = f"auditor.{int(time.time())}@empresa.com"
     created = page.request.post(
         f"{base_url}/api/users",
@@ -557,12 +1112,30 @@ def test_auditor_es_solo_lectura(
         auditor.goto(f"{base_url}/#/cases")
         expect(auditor.locator("#view h1")).to_have_text("Bandeja de revisión")
         _open_case(auditor, case_id)
-        expect(auditor.locator(".modal [data-report]")).to_be_visible()
-        expect(auditor.locator(".modal [data-status]")).to_have_count(0)
-        expect(auditor.locator(".modal [data-note-form]")).to_have_count(0)
-        expect(auditor.locator(".modal [data-risk]")).to_have_count(0)
-        expect(auditor.locator(".modal [data-assign]")).to_have_count(0)
-        expect(auditor.locator(".modal [data-email]")).to_have_count(0)
+        modal = auditor.locator(".modal")
+        expect(modal.locator("[data-report]")).to_be_visible()
+        expect(modal.locator("[data-validate='confirm']")).to_be_visible()
+        expect(modal.locator("[data-validate='reject']")).to_be_visible()
+        expect(modal.locator("[data-note-form]")).to_have_count(1)
+        expect(modal.locator("[data-risk]")).to_have_count(0)
+        expect(modal.locator("[data-assign]")).to_have_count(0)
+        expect(modal.locator("[data-email]")).to_have_count(0)
+
+        # El auditor puede registrar una observación antes de validar.
+        auditor.click("[data-tab='6']")
+        auditor.fill("[data-note-form] textarea", "Revisión del auditor: evidencia consistente.")
+        auditor.click("[data-note-form] button[type='submit']")
+        expect(
+            auditor.locator(".toast--ok").filter(has_text="Observación agregada")
+        ).to_be_visible()
+
+        # El auditor confirma la decisión: cierre definitivo.
+        modal.locator("[data-validate='confirm']").click()
+        prompt = auditor.get_by_role("dialog", name="Confirmar decisión")
+        prompt.locator("[data-input]").fill("La decisión coincide con la evidencia revisada.")
+        prompt.locator("[data-confirm]").click()
+        expect(auditor.locator(".toast--ok").filter(has_text="Cierre definitivo")).to_be_visible()
+        expect(auditor.locator(".modal")).to_have_count(0)
     finally:
         context.close()
 
@@ -621,7 +1194,7 @@ def test_pestanas_del_caso_son_accesibles_por_teclado(
     _open_case(page, case_id)
 
     tabs = page.get_by_role("dialog", name="Detalle del caso").get_by_role("tab")
-    expect(tabs).to_have_count(6)
+    expect(tabs).to_have_count(7)
     expect(tabs.nth(0)).to_have_attribute("aria-selected", "true")
     expect(page.locator("[data-panel='1']")).to_have_attribute("role", "tabpanel")
 
@@ -633,8 +1206,8 @@ def test_pestanas_del_caso_son_accesibles_por_teclado(
     expect(page.locator("[data-panel='1']")).to_be_hidden()
 
     page.keyboard.press("End")
-    expect(tabs.nth(5)).to_have_attribute("aria-selected", "true")
-    expect(page.locator("[data-panel='6']")).to_be_visible()
+    expect(tabs.nth(6)).to_have_attribute("aria-selected", "true")
+    expect(page.locator("[data-panel='7']")).to_be_visible()
 
 
 def test_el_foco_no_escapa_del_modal(page: Any, base_url: str, sample_image: Path) -> None:
@@ -661,7 +1234,21 @@ def test_el_foco_no_escapa_del_modal(page: Any, base_url: str, sample_image: Pat
 def test_vistas_sin_desbordamiento_horizontal_movil(page: Any, base_url: str) -> None:
     page.set_viewport_size({"width": 390, "height": 844})
     try:
-        for route in ("dashboard", "analyze", "cases", "audit", "team", "system"):
+        for route in (
+            "dashboard",
+            "analyze",
+            "cases",
+            "audit",
+            "team",
+            "system",
+            "bi",
+            "operations",
+            "risk",
+            "model",
+            "trends",
+            "timeline",
+            "explorer",
+        ):
             _go(page, base_url, route)
             overflow = page.evaluate(
                 "() => document.documentElement.scrollWidth - document.documentElement.clientWidth"

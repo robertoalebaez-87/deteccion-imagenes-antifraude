@@ -54,6 +54,8 @@ make format    # Ruff (formato)
 make test      # pytest
 make test-e2e  # pruebas E2E de la SPA (Chromium/Playwright)
 make serve     # plataforma web en http://127.0.0.1:8000
+make dataset   # estandariza y divide Real/Fake en validación/test
+make evaluate  # calibra el umbral en validación y evalúa test (SCORES=...)
 ```
 
 > ⚠️ **Regla dura:** toda gestión de dependencias y entornos pasa por `uv`. Está
