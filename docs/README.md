@@ -22,6 +22,10 @@ Documentos de referencia:
 - [`dataset-referencia.md`](./dataset-referencia.md): procedencia del dataset.
 - [`inventario_licencias.md`](./inventario_licencias.md): licencias del modelo base y del
   dataset, y cumplimiento de privacidad (Ley 1581 de 2012).
+- [`model-card.md`](./model-card.md): ficha técnica del modelo base (`king1oo1/deepfake-model`)
+  y disponibilidad MaaS.
+- [`qa/check-connectivity.md`](./qa/check-connectivity.md): evidencia de conectividad remota
+  (TST-02).
 
 Reglas:
 
