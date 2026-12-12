@@ -38,6 +38,7 @@ from ..schemas import (
     NoteCreateRequest,
     ResponsibleOption,
     RiskChangeRequest,
+    SimilarCase,
     StatusChangeRequest,
     ValidationRequest,
 )
@@ -341,6 +342,29 @@ def case_heatmap(
     )
 
 
+@router.get(
+    "/{case_id}/similar",
+    response_model=list[SimilarCase],
+    summary="Casos visualmente similares (pHash)",
+    description=(
+        "Compara la huella perceptual del caso con las demas evidencias usando "
+        "la distancia de Hamming. Devuelve el porcentaje de similitud y datos "
+        "básicos de cada caso. Es una señal de priorización, no una prueba."
+    ),
+)
+def similar_cases(
+    case_id: str,
+    threshold: Annotated[float, Query(ge=0.5, le=1.0)] = 0.9,
+    limit: Annotated[int, Query(ge=1, le=20)] = 5,
+    _: User = Depends(require(CASES_READ)),
+    container: Container = Depends(get_container),
+) -> list[SimilarCase]:
+    return [
+        SimilarCase(**item)
+        for item in container.cases.similar_cases(case_id, threshold=threshold, limit=limit)
+    ]
+
+
 @router.post(
     "/{case_id}/status",
     response_model=CaseDetail,
@@ -568,5 +592,6 @@ def _detail(case: Case, container: Container) -> CaseDetail:
             ),
         ),
         "activation": container.analysis.activation_summary(case),
+        "similar_cases": container.cases.similar_cases(case.id),
     }
     return CaseDetail(**detail)

@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -77,6 +78,20 @@ def _image_bytes(
 ) -> bytes:
     buffer = io.BytesIO()
     Image.new("RGB", size, color).save(buffer, format="JPEG")
+    return buffer.getvalue()
+
+
+def _pattern_image_bytes(size: tuple[int, int] = (256, 256), *, stripes: bool = False) -> bytes:
+    """Imagen con estructura estable para comparar pHash entre variantes."""
+    if stripes:
+        grid = np.tile(np.linspace(0, 255, size[0], dtype=np.float32), (size[1], 1))
+    else:
+        x = np.linspace(0, 255, size[0], dtype=np.float32)
+        y = np.linspace(0, 255, size[1], dtype=np.float32)
+        grid = np.add.outer(y, x) / 2
+    image = Image.fromarray(grid.astype("uint8"), mode="L").convert("RGB")
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG", quality=92)
     return buffer.getvalue()
 
 
@@ -922,6 +937,28 @@ def test_cases_search_by_hash_exact_and_partial(client: TestClient) -> None:
     assert [item["id"] for item in combined.json()["items"]] == [first["id"]]
     assert first["id"] in exported.text
     assert second["id"] not in exported.text
+
+
+def test_similar_cases_by_perceptual_hash(client: TestClient) -> None:
+    # Arrange: reescalado conserva estructura (SHA distinto, pHash parecido);
+    # un patrón distinto debe quedar fuera.
+    login(client)
+    base = analyze(client, payload=_pattern_image_bytes())["case"]
+    resized = analyze(client, payload=_pattern_image_bytes(size=(192, 192)))["case"]
+    different = analyze(client, payload=_pattern_image_bytes(stripes=True))["case"]
+
+    # Act
+    similar = client.get(f"/api/cases/{base['id']}/similar")
+    detail = client.get(f"/api/cases/{base['id']}").json()
+
+    # Assert
+    assert len(base["perceptual_hash"]) == 16
+    assert similar.status_code == 200
+    ids = [item["case_id"] for item in similar.json()]
+    assert resized["id"] in ids
+    assert different["id"] not in ids
+    assert similar.json()[0]["similarity"] >= 90
+    assert any(item["case_id"] == resized["id"] for item in detail["similar_cases"])
 
 
 def test_note_can_be_edited_by_author_or_admin(client: TestClient) -> None:

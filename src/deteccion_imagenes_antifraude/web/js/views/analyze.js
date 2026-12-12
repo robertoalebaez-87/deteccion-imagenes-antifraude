@@ -455,7 +455,7 @@ export async function renderAnalyze(host, ctx) {
           }
           ${
             hasPermission(context.state.user, PERMISSIONS.reportsGenerate)
-              ? '<button class="btn" type="button" data-pdf>Descargar PDF</button>'
+              ? '<button class="btn" type="button" data-pdf>Descargar reporte PDF</button>'
               : ""
           }
           <button class="btn btn--ghost" type="button" data-again>Analizar otra</button>

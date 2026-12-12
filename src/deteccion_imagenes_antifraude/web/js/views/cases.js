@@ -553,6 +553,12 @@ export async function openCaseDetail(caseId, ctx, onChanged) {
     });
   });
 
+  body.querySelectorAll("[data-similar-case]").forEach((button) => {
+    button.addEventListener("click", () => {
+      modal.close();
+      ctx.openCase(button.dataset.similarCase);
+    });
+  });
   wireActions(body, data, ctx, modal, onChanged);
   wireNotes(body, data, ctx, modal, onChanged);
 }
@@ -814,6 +820,9 @@ function renderMetadata(metadata) {
             <div><dt>Tamaño</dt><dd>${fmtBytes(metadata.size_bytes)}</dd></div>
             <div><dt>Formato</dt><dd>${esc(String(metadata.format || "").toUpperCase())}</dd></div>
             <div><dt>Modo de color</dt><dd>${esc(metadata.mode || "—")}</dd></div>
+            <div><dt>Cámara</dt><dd>${esc(metadata.camera_label || "No declarada")}</dd></div>
+            <div><dt>Dispositivo / modelo</dt><dd>${esc(metadata.camera_model || "No declarado")}</dd></div>
+            <div><dt>Lente</dt><dd>${esc(metadata.camera_lens || "No declarada")}</dd></div>
             <div><dt>Fecha EXIF</dt><dd>${esc(metadata.created_at || "No declarada")}</dd></div>
             <div><dt>EXIF</dt><dd>${metadata.exif_present ? "Presente" : "Ausente"}</dd></div>
             <div><dt>GPS</dt><dd>${metadata.gps_present ? "Presente" : "Ausente"}</dd></div>
@@ -865,6 +874,9 @@ function renderEvidence(data) {
         <div><dt>Hash SHA-256</dt><dd><span style="font-family:var(--mono);font-size:11.5px;overflow-wrap:anywhere">${esc(
           data.image_hash,
         )}</span></dd></div>
+        <div><dt>pHash (similitud visual)</dt><dd><span style="font-family:var(--mono);font-size:11.5px">${esc(
+          data.perceptual_hash || "No calculado",
+        )}</span></dd></div>
         <div><dt>URL original</dt><dd>${
           sourceUrl
             ? safeUrl
@@ -884,9 +896,100 @@ function renderEvidence(data) {
       </dl>
       <p class="muted" style="font-size:11.5px;margin-top:14px">
         El SHA-256 identifica el contenido exacto de la evidencia y permite detectar duplicados
-        entre distintas fuentes de carga.
+        entre distintas fuentes de carga. El pHash resiste recortes, reescalados y
+        recompresión, y solo orienta la revisión de similitud visual.
       </p>
+      ${renderForensicAlerts(data)}
+      <h3 style="font-size:16px;margin:22px 0 8px">Casos similares</h3>
+      ${renderSimilarCases(data.similar_cases)}
     </section>
+  `;
+}
+
+function renderSimilarCases(similar) {
+  if (!similar?.length) {
+    return '<p class="muted" style="font-size:12.5px">Sin coincidencias visuales por encima del 90 % de similitud.</p>';
+  }
+  return `
+    <div style="display:grid;gap:8px">
+      ${similar
+        .map(
+          (item) => `
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 10px;border:1px solid var(--line);border-radius:10px">
+            <button class="btn btn--ghost btn--sm" type="button" data-similar-case="${esc(
+              item.case_id,
+            )}" style="font-family:var(--mono);font-size:11px">${esc(item.case_id)}</button>
+            ${badgeStatus(item.status)}
+            ${item.decision ? badgeResult(item.decision) : ""}
+            <span class="muted" style="font-size:11.5px">${esc(
+              item.assigned_to_name || "Sin asignar",
+            )} · ${esc(fmtDateTime(item.created_at))}</span>
+            <span style="margin-left:auto;min-width:150px">
+              <span class="score-cell">
+                <span class="score-bar"><i style="width:${Math.min(
+                  100,
+                  Number(item.similarity) || 0,
+                )}%"></i></span>
+                <b>${Number(item.similarity).toFixed(1)}%</b>
+              </span>
+              <small class="muted" style="display:block;text-align:right">Coincidencia visual</small>
+            </span>
+          </div>`,
+        )
+        .join("")}
+    </div>
+  `;
+}
+
+function renderForensicAlerts(data) {
+  const metadata = data.metadata || {};
+  const alerts = [];
+  const seen = new Set();
+  const push = (alert) => {
+    if (seen.has(alert.label)) return;
+    seen.add(alert.label);
+    alerts.push(alert);
+  };
+  (metadata.flags || []).forEach((flag) => {
+    if (["high", "warning"].includes(flag.severity) || flag.code === "missing_exif") {
+      push({ severity: flag.severity, label: flag.label, detail: flag.detail });
+    }
+  });
+  if (!metadata.exif_present && !seen.has("Sin metadatos EXIF")) {
+    push({
+      severity: "info",
+      label: "Metadatos EXIF ausentes",
+      detail:
+        "La imagen no declara EXIF. Es común tras mensajería o redes sociales; por sí solo no implica manipulación.",
+    });
+  }
+  const top = (data.similar_cases || [])[0];
+  if (top && Number(top.similarity) >= 90) {
+    push({
+      severity: "warning",
+      label: `Similitud elevada con ${top.case_id}`,
+      detail: `Coincidencia visual del ${Number(top.similarity).toFixed(
+        1,
+      )} %; revisa si reutiliza la misma evidencia.`,
+    });
+  }
+  return `
+    <h3 style="font-size:16px;margin:22px 0 8px">Alertas forenses</h3>
+    ${
+      alerts.length
+        ? `<div class="flag-list">
+             ${alerts
+               .map(
+                 (alert) => `
+                 <div class="flag flag--${esc(alert.severity)}">
+                   <strong>${esc(alert.label)}</strong>
+                   <span>${esc(alert.detail)}</span>
+                 </div>`,
+               )
+               .join("")}
+           </div>`
+        : '<p class="muted" style="font-size:12.5px">Sin alertas forenses en los indicios disponibles.</p>'
+    }
   `;
 }
 
@@ -1029,7 +1132,7 @@ function wireActions(body, data, ctx, modal, onChanged) {
   }
 
   if (can(PERMISSIONS.reportsGenerate)) {
-    buttons.push('<button class="btn" data-report>Descargar PDF</button>');
+    buttons.push('<button class="btn" data-report>Descargar reporte PDF</button>');
   }
   if (can(PERMISSIONS.reportsSend)) {
     buttons.push('<button class="btn" data-email>Enviar por correo</button>');

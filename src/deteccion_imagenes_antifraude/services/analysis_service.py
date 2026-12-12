@@ -29,6 +29,7 @@ from ..explain import build_case_explanation
 from ..heatmap import summarize_activation
 from ..inference import evaluate_and_audit, saliency_overlay
 from ..infrastructure.storage import CaseStorage
+from ..perceptual import perceptual_hash
 from ..repositories.case_repository import CaseRepository
 from ..repositories.user_repository import UserRepository
 from ..settings import Settings
@@ -101,6 +102,7 @@ class AnalysisService:
         suffix = self._validate(filename, content_type, payload)
         responsible = self._resolve_responsible(assigned_to, actor)
         image_hash = hashlib.sha256(payload).hexdigest()
+        phash = _perceptual_hash(payload)
         if not confirm_duplicate:
             self._ensure_not_duplicate(image_hash)
         config = self._config_loader()
@@ -177,6 +179,7 @@ class AnalysisService:
                 evidence_source=evidence_source,
                 source_url=source_url if evidence_source is EvidenceSource.URL else None,
                 downloaded_at=(downloaded_at if evidence_source is EvidenceSource.URL else None),
+                perceptual_hash=phash,
                 metadata=metadata,
                 detections=detections,
                 explanation=explanation,
@@ -299,6 +302,15 @@ def _ensure_reasonable_pixels(payload: bytes) -> None:
     if width * height > _MAX_PIXELS:
         megapixels = _MAX_PIXELS // 1_000_000
         raise ValidationError(f"la imagen supera el limite de {megapixels} megapixeles")
+
+
+def _perceptual_hash(payload: bytes) -> str | None:
+    """Huella perceptual de la evidencia; su fallo nunca bloquea el caso."""
+    try:
+        with Image.open(io.BytesIO(payload)) as image:
+            return perceptual_hash(image)
+    except Exception:
+        return None
 
 
 def _display_name(filename: str) -> str:

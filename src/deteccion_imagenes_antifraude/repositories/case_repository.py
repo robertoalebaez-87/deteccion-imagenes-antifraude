@@ -61,6 +61,19 @@ _SORT_CLAUSES = {
 
 
 @dataclass(frozen=True, slots=True)
+class HashCandidate:
+    """Proyeccion ligera de un caso para comparar huellas perceptuales."""
+
+    case_id: str
+    perceptual_hash: str
+    created_at: datetime
+    assigned_to_name: str | None
+    status: str
+    result: str
+    decision: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class CaseQuery:
     """Filtros de consulta de casos."""
 
@@ -110,12 +123,12 @@ class CaseRepository:
                     decision_at, audit_validation, audit_validated_by,
                     audit_validated_by_name, audit_validated_at,
                     audit_validation_note, evidence_source, source_url,
-                    downloaded_at, metadata_json, detections_json,
+                    downloaded_at, perceptual_hash, metadata_json, detections_json,
                     explanation_json, original_path, heatmap_path
                 ) VALUES (
                     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                    ?, ?, ?, ?, ?, ?, ?
+                    ?, ?, ?, ?, ?, ?, ?, ?
                 )
                 """,
                 (
@@ -161,6 +174,7 @@ class CaseRepository:
                     case.evidence_source.value,
                     case.source_url,
                     to_iso(case.downloaded_at),
+                    case.perceptual_hash,
                     _dump(case.metadata),
                     _dump(case.detections),
                     _dump(case.explanation),
@@ -197,6 +211,53 @@ class CaseRepository:
                 (image_hash.strip().lower(),),
             ).fetchone()
         return int(row["total"])
+
+    def hash_candidates(self, exclude_case_id: str) -> list[HashCandidate]:
+        """Huellas perceptuales de todos los demas casos en una sola consulta."""
+        with self._database.connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, perceptual_hash, created_at, assigned_to_name,
+                       status, result, decision
+                  FROM cases
+                 WHERE perceptual_hash IS NOT NULL AND id <> ?
+                """,
+                (exclude_case_id,),
+            ).fetchall()
+        return [
+            HashCandidate(
+                case_id=str(row["id"]),
+                perceptual_hash=str(row["perceptual_hash"]),
+                created_at=parse_iso(row["created_at"]) or datetime.min,
+                assigned_to_name=(
+                    str(row["assigned_to_name"]) if row["assigned_to_name"] else None
+                ),
+                status=str(row["status"]),
+                result=str(row["result"]),
+                decision=str(row["decision"]) if row["decision"] else None,
+            )
+            for row in rows
+        ]
+
+    def cases_without_perceptual_hash(self) -> list[tuple[str, str | None]]:
+        """(id, ruta de la imagen original) de los casos sin pHash."""
+        with self._database.connect() as connection:
+            rows = connection.execute(
+                "SELECT id, original_path FROM cases WHERE perceptual_hash IS NULL"
+            ).fetchall()
+        return [
+            (str(row["id"]), str(row["original_path"]) if row["original_path"] else None)
+            for row in rows
+        ]
+
+    def set_perceptual_hash(self, case_id: str, perceptual_hash: str) -> None:
+        """Guarda la huella perceptual de un caso existente (backfill)."""
+        with self._database.connect() as connection:
+            connection.execute(
+                "UPDATE cases SET perceptual_hash = ? WHERE id = ?",
+                (perceptual_hash, case_id),
+            )
+            connection.commit()
 
     def list(self, query: CaseQuery) -> tuple[list[Case], int]:
         where, params = _where(query)
@@ -566,6 +627,7 @@ def _case_from_row(row: sqlite3.Row) -> Case:
         evidence_source=EvidenceSource(str(row["evidence_source"])),
         source_url=str(row["source_url"]) if row["source_url"] else None,
         downloaded_at=parse_iso(row["downloaded_at"]),
+        perceptual_hash=str(row["perceptual_hash"]) if row["perceptual_hash"] else None,
         metadata=_loads(row["metadata_json"]),
         detections=_loads(row["detections_json"]),
         explanation=_loads(row["explanation_json"]),

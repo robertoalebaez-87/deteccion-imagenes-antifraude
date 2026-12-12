@@ -118,9 +118,10 @@ oculta acciones con la misma lista de permisos.
 - El historial es **append-only** desde la aplicación: no se exponen endpoints de edición
   ni borrado.
 - La evidencia binaria no vive en la base: se guarda por caso y se sirve autenticada.
-- `cases` identifica la evidencia con `image_hash` (SHA-256), `evidence_source`,
-  `source_url` y `downloaded_at`, con índices por hash y por URL de origen para
-  búsquedas futuras. `assigned_at` y `closed_at` alimentan el SLA.
+- `cases` identifica la evidencia con `image_hash` (SHA-256), `perceptual_hash`
+  (pHash de similitud visual), `evidence_source`, `source_url` y `downloaded_at`,
+  con índices por hash, pHash y URL de origen. `assigned_at` y `closed_at`
+  alimentan el SLA.
 - `case_notes` conserva `edited_at`/`edited_by`: la edición del texto no borra el
   rastro, y el historial auditable guarda el antes y el después.
 
@@ -162,6 +163,7 @@ Rutas nuevas bajo `/api`:
 | GET | `/cases/{id}` | Detalle con evidencia e historial. |
 | GET | `/cases/{id}/image` | Imagen original autenticada. |
 | GET | `/cases/{id}/heatmap` | Mapa de calor autenticado. |
+| GET | `/cases/{id}/similar` | Casos visualmente similares por pHash (umbral y límite configurables). |
 | GET | `/cases/{id}/notes` | Observaciones. |
 | POST | `/cases/{id}/notes` | Agregar observación. |
 | PATCH | `/cases/{id}/notes/{note_id}` | Editar una observación propia (o cualquiera, administración). |
@@ -215,6 +217,23 @@ respaldo. El detalle del caso ofrece una **vista comparativa** (imagen original,
 imagen procesada con el mapa al 100 % y mapa de calor puro) y, a partir del propio
 mapa, un resumen de **regiones con mayor activación**, **concentración de atención**
 y área activa. Son indicadores de priorización, no conclusiones forenses.
+
+### Similitud visual, metadatos y reporte
+
+- Además del SHA-256 (identidad exacta), cada caso guarda un **pHash de 64 bits**
+  (`perceptual.py`, DCT 8×8 sobre 32×32 en grises). La similitud se estima con la
+  distancia de Hamming y tolera recortes, reescalados, recompresión y variaciones
+  menores. Una sola consulta trae las huellas candidatas y la comparación se hace
+  en memoria (sin N+1). Es una señal de priorización: no prueba reutilización.
+- Los metadatos EXIF alimentan el detalle con fecha de captura, resolución,
+  dimensiones, cámara, dispositivo, lente y software. La pestaña de evidencia
+  agrega **alertas forenses** (software de edición, EXIF ausente, inconsistencias y
+  similitud elevada con otros casos) y la lista de **casos similares** con su
+  porcentaje de coincidencia visual.
+- El reporte PDF incluye identificación digital (SHA-256, pHash, fuente, URL y
+  fecha de descarga), metadatos, historial, comentarios y **evidencias
+  relacionadas**. Los casos existentes sin pHash pueden completarse con
+  `uv run python scripts/backfill_phash.py`.
 
 ## 8. Detectores
 

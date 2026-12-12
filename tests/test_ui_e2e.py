@@ -572,6 +572,13 @@ def test_explicabilidad_comparativa_y_fundamentos(
     expect(panel).to_contain_text("Región con mayor activación")
     expect(panel).to_contain_text("No son conclusiones forenses")
 
+    # Evidencia digital: pHash, alertas forenses y casos similares.
+    page.click("[data-tab='5']")
+    evidence = page.locator("[data-panel='5']")
+    expect(evidence).to_contain_text("pHash")
+    expect(evidence).to_contain_text("Alertas forenses")
+    expect(evidence).to_contain_text("Casos similares")
+
     _close_modal(page)
     assert browser_errors == [], "\n".join(browser_errors)
 

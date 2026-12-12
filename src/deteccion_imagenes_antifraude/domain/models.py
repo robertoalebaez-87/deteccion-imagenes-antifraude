@@ -163,6 +163,7 @@ class Case:
     evidence_source: EvidenceSource = EvidenceSource.LOCAL
     source_url: str | None = None
     downloaded_at: datetime | None = None
+    perceptual_hash: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
     detections: dict[str, Any] = field(default_factory=dict)
     explanation: dict[str, Any] = field(default_factory=dict)
@@ -217,6 +218,7 @@ class Case:
             "evidence_source_label": self.evidence_source.label,
             "source_url": self.source_url,
             "downloaded_at": to_iso(self.downloaded_at),
+            "perceptual_hash": self.perceptual_hash,
             "risk_level": self.risk_level.value,
             "risk_label": self.risk_level.label,
             "result": self.result.value,

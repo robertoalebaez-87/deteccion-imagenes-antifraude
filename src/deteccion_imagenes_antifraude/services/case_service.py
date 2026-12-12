@@ -14,6 +14,8 @@ historial auditable con actor, fecha y motivo.
 
 from __future__ import annotations
 
+from typing import Any
+
 from ..domain.clock import to_iso, utc_now
 from ..domain.enums import AuditAction, AuditValidation, CaseResult, CaseStatus, RiskLevel, Role
 from ..domain.errors import (
@@ -30,12 +32,16 @@ from ..domain.permissions import (
     can_be_responsible,
     has_permission,
 )
+from ..perceptual import similarity
 from ..repositories.case_repository import CaseQuery, CaseRepository
 from ..repositories.user_repository import UserRepository
 from .audit_service import AuditService
 
 MIN_REASON_LENGTH = 8
 MAX_NOTE_LENGTH = 2000
+SIMILARITY_THRESHOLD = 0.9
+SIMILAR_LIMIT = 5
+MAX_SIMILAR_LIMIT = 20
 
 
 class CaseService:
@@ -72,6 +78,7 @@ class CaseService:
                 "result": case.result.value,
                 "model_version": case.model_version,
                 "image_hash": case.image_hash,
+                "perceptual_hash": case.perceptual_hash,
                 "audit_line": case.audit_line,
                 "evidence_source": case.evidence_source.value,
                 "source_url": case.source_url,
@@ -118,6 +125,50 @@ class CaseService:
     def history(self, case_id: str) -> list[AuditEvent]:
         self.get(case_id)
         return self._audit.for_case(case_id)
+
+    def similar_cases(
+        self,
+        case_id: str,
+        *,
+        threshold: float = SIMILARITY_THRESHOLD,
+        limit: int = SIMILAR_LIMIT,
+    ) -> list[dict[str, Any]]:
+        """Casos visualmente parecidos segun la distancia de Hamming del pHash.
+
+        Una sola consulta trae las huellas candidatas (sin N+1) y la
+        comparacion se hace en memoria. La similitud es una senal de
+        priorizacion: no prueba reutilizacion ni fraude.
+        """
+        case = self.get(case_id)
+        if not case.perceptual_hash:
+            return []
+        threshold = max(0.0, min(1.0, threshold))
+        limit = max(1, min(limit, MAX_SIMILAR_LIMIT))
+        scored = [
+            (similarity(case.perceptual_hash, candidate.perceptual_hash), candidate)
+            for candidate in self._repository.hash_candidates(case_id)
+        ]
+        ranked = sorted(
+            (item for item in scored if item[0] >= threshold),
+            key=lambda item: (-item[0], -item[1].created_at.timestamp()),
+        )
+        return [
+            {
+                "case_id": candidate.case_id,
+                "created_at": to_iso(candidate.created_at),
+                "assigned_to_name": candidate.assigned_to_name,
+                "status": candidate.status,
+                "status_label": CaseStatus(candidate.status).label,
+                "result": candidate.result,
+                "result_label": CaseResult(candidate.result).label,
+                "decision": candidate.decision,
+                "decision_label": (
+                    CaseResult(candidate.decision).label if candidate.decision else None
+                ),
+                "similarity": round(score * 100, 1),
+            }
+            for score, candidate in ranked[:limit]
+        ]
 
     # ------------------------------------------------------------ acciones
     def transition(

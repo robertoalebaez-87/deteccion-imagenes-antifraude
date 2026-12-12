@@ -122,6 +122,7 @@ def build_report_pdf(
     detections: dict[str, Any] | None = None,
     explanation: dict[str, Any] | None = None,
     history: list[dict[str, Any]] | None = None,
+    related: list[dict[str, Any]] | None = None,
     logo_text: str = "ANTIFRAUDE",
     generated_by: str | None = None,
 ) -> bytes:
@@ -152,6 +153,23 @@ def build_report_pdf(
             ("Linea del registro", f"#{record.get('audit_line', '-')} (audit.jsonl)"),
             ("Retencion", f"{record.get('retention_days', '-')} dias"),
             ("Latencia", _latency(record.get("latency_ms"))),
+        ],
+    )
+
+    _section(pdf, "Identificacion digital")
+    _hash_line(pdf, "SHA-256", str(record.get("image_hash") or "-"))
+    _hash_line(
+        pdf, "pHash (similitud visual)", str(record.get("perceptual_hash") or "no calculado")
+    )
+    _two_column(
+        pdf,
+        [
+            ("Tipo de fuente", str(record.get("evidence_source_label") or "Archivo local")),
+            ("URL original", str(record.get("source_url") or "no aplica")),
+            ("Fecha de descarga", str(record.get("downloaded_at") or "no aplica")),
+            ("Nombre del archivo", str(record.get("image_filename") or "-")),
+            ("Tamano", _human_size(record.get("image_size_bytes"))),
+            ("Formato", str(record.get("image_format") or "-").upper()),
         ],
     )
 
@@ -223,6 +241,10 @@ def build_report_pdf(
     if history:
         _section(pdf, "Historial del caso")
         _history_block(pdf, history)
+
+    if related:
+        _section(pdf, "Evidencias relacionadas (similitud visual)")
+        _related_block(pdf, related)
 
     pdf.ln(3)
     pdf.set_draw_color(*RULE)
@@ -476,6 +498,8 @@ def _metadata_block(pdf: ReportPDF, metadata: dict[str, Any]) -> None:
             ("Tamano", _human_size(metadata.get("size_bytes"))),
             ("Formato", str(metadata.get("format", "-")).upper()),
             ("Modo de color", str(metadata.get("mode", "-"))),
+            ("Camara", str(metadata.get("camera_label") or "no declarada")),
+            ("Dispositivo", str(metadata.get("camera_model") or "no declarado")),
             ("Fecha de creacion", str(metadata.get("created_at") or "no declarada")),
             ("EXIF", "presente" if metadata.get("exif_present") else "ausente"),
             ("GPS", "presente" if metadata.get("gps_present") else "ausente"),
@@ -535,6 +559,39 @@ def _history_block(pdf: ReportPDF, history: list[dict[str, Any]]) -> None:
             CONTENT_WIDTH - 33,
             3.8,
             _text(f"{label} - {description} ({actor})"),
+        )
+
+
+def _hash_line(pdf: ReportPDF, label: str, value: str) -> None:
+    """Hash completo en monoespaciada (no se trunca como en la rejilla)."""
+    pdf.set_font("Helvetica", "", 6.8)
+    pdf.set_text_color(*MUTED)
+    pdf.cell(0, 3.4, _text(label.upper()), new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("Courier", "", 7.6)
+    pdf.set_text_color(*INK)
+    pdf.multi_cell(CONTENT_WIDTH, 4.0, _text(value))
+    pdf.ln(1)
+
+
+def _related_block(pdf: ReportPDF, related: list[dict[str, Any]]) -> None:
+    for item in related[:8]:
+        similarity = float(item.get("similarity") or 0)
+        pdf.set_font("Helvetica", "B", 8)
+        pdf.set_text_color(*ACCENT)
+        pdf.cell(34, 4.2, _text(str(item.get("case_id", "-"))))
+        pdf.set_font("Helvetica", "B", 8)
+        pdf.set_text_color(*INK)
+        pdf.cell(18, 4.2, f"{similarity:.1f}%")
+        pdf.set_font("Helvetica", "", 7.6)
+        pdf.set_text_color(*MUTED)
+        pdf.multi_cell(
+            CONTENT_WIDTH - 52,
+            4.2,
+            _text(
+                f"{item.get('status_label', '')} - "
+                f"{item.get('assigned_to_name') or 'sin asignar'} - "
+                f"resultado {item.get('result_label', '')}"
+            ),
         )
 
 

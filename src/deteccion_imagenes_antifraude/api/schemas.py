@@ -112,6 +112,7 @@ class CaseSummary(BaseModel):
     evidence_source_label: str = "Archivo local"
     source_url: str | None = None
     downloaded_at: str | None = None
+    perceptual_hash: str | None = None
     risk_level: RiskName
     risk_label: str
     result: ResultName
@@ -142,6 +143,21 @@ class ResponsibleOption(BaseModel):
     full_name: str
     role: RoleName
     role_label: str
+
+
+class SimilarCase(BaseModel):
+    """Coincidencia visual por pHash con su porcentaje de similitud."""
+
+    case_id: str
+    created_at: str
+    assigned_to_name: str | None = None
+    status: CaseStatusName
+    status_label: str
+    result: ResultName
+    result_label: str
+    decision: ResultName | None = None
+    decision_label: str | None = None
+    similarity: float
 
 
 class CaseNoteResponse(BaseModel):
@@ -205,6 +221,7 @@ class CaseDetail(CaseSummary):
     heatmap_url: str | None = None
     sla: dict[str, Any] = Field(default_factory=dict)
     activation: dict[str, Any] = Field(default_factory=dict)
+    similar_cases: list[SimilarCase] = Field(default_factory=list)
 
 
 class CaseListResponse(BaseModel):
