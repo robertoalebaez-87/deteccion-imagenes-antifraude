@@ -18,19 +18,15 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import sys
 import urllib.request
 from pathlib import Path
 
-from deteccion_imagenes_antifraude import inference
-
-_VERDICT_RE = re.compile(r"Verdict:\s*(\w+)", re.IGNORECASE)
-_CONFIDENCE_RE = re.compile(r"Confidence:\**\s*([\d.]+)\s*%", re.IGNORECASE)
+from deteccion_imagenes_antifraude import maas
 
 
 def _info_url() -> str:
-    host = inference.EXTERNAL_SPACE_NAME.replace("/", "-")
+    host = maas.EXTERNAL_SPACE_NAME.replace("/", "-")
     return f"https://{host}.hf.space/gradio_api/info"
 
 
@@ -44,18 +40,9 @@ def check_connectivity() -> bool:
 
 
 def extract_score(image_path: str, token: str | None) -> float:
-    from gradio_client import Client, handle_file
-
-    client = Client(inference.EXTERNAL_SPACE_NAME, token=token)
-    raw = str(client.predict(handle_file(str(image_path)), api_name=inference.EXTERNAL_API_NAME))
-    verdict = _VERDICT_RE.search(raw)
-    confidence = _CONFIDENCE_RE.search(raw)
-    if verdict is None or confidence is None:
-        raise RuntimeError(f"respuesta inesperada del Space: {raw!r}")
-    label = verdict.group(1).upper()
-    conf = float(confidence.group(1)) / 100.0
-    fake = conf if label == "FAKE" else 1.0 - conf
-    print(f"[OK] Verdict={label} Confidence={confidence.group(1)}% -> fake_score={fake:.4f}")
+    remote = maas.MaasClient().predict(Path(image_path), token)
+    fake = remote.probabilities[1]
+    print(f"[OK] fake_score={fake:.4f} (source={remote.model_version})")
     return fake
 
 
