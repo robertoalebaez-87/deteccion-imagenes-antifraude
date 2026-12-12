@@ -68,6 +68,11 @@ automáticos) derivadas del score sin intervención humana explícita.
 - Gestión de casos con **clasificación humana obligatoria (Real/Fake)** al cerrar y
   **validación final del auditor** (confirmación con cierre definitivo o devolución
   motivada).
+- **Inteligencia operativa tipo Power BI/Fabric:** tableros multipágina (Resumen,
+  Operación, Riesgo, Auditoría, Analítica IA, Casos y Tendencias) con filtros globales,
+  drill-through al caso, exportación de visualizaciones, vistas guardadas y reportes
+  ejecutivos en PDF, Excel y CSV. El score solo prioriza la revisión; las métricas
+  supervisadas usan la clasificación humana como referencia.
 
 ### Fuera del alcance (por ahora)
 
@@ -89,8 +94,9 @@ automáticos) derivadas del score sin intervención humana explícita.
 | **API** | [FastAPI](https://fastapi.tiangolo.com/) + Uvicorn (ASGI, OpenAPI) |
 | **Persistencia** | SQLite (stdlib `sqlite3`) con migraciones SQL versionadas en `db/migrations/` |
 | **Autenticación** | PyJWT (HS256) + cookie HttpOnly; contraseñas con `scrypt` |
-| **Reportes** | `fpdf2` (PDF) + `smtplib` (correo) |
+| **Reportes** | `fpdf2` (PDF), `openpyxl` (Excel) + `smtplib` (correo) |
 | **Frontend** | SPA vanilla (ES modules, SVG, CSS) servida por FastAPI |
+| **Visualización BI** | ECharts, ApexCharts y Plotly servidos localmente desde `web/vendor/` (CSP `script-src 'self'`) |
 | **Testing** | [`pytest`](https://docs.pytest.org/) |
 | **E2E de interfaz** | [Playwright](https://playwright.dev/) + Chromium |
 | **Linting / Formato** | [Ruff](https://docs.astral.sh/ruff/) |
@@ -110,11 +116,11 @@ deteccion-imagenes-antifraude/
 ├── src/deteccion_imagenes_antifraude/  # código del paquete (src-layout)
 │   ├── api/                 # FastAPI: app, routers, DTOs y dependencias
 │   ├── domain/              # entidades, enums, permisos y errores (sin I/O)
-│   ├── repositories/        # acceso a datos (SQLite)
-│   ├── services/            # casos de uso: análisis, auth, casos, reportes, tablero
+│   ├── repositories/        # acceso a datos (SQLite), incluido analytics_repository
+│   ├── services/            # casos de uso: análisis, auth, casos, reportes, tablero y analítica
 │   ├── infrastructure/      # storage de evidencia y correo SMTP
 │   ├── db/                  # conexión y migraciones SQL versionadas
-│   ├── web/                 # SPA vanilla (HTML, CSS, JS)
+│   ├── web/                 # SPA vanilla (HTML, CSS, JS y vendor de visualización)
 │   ├── container.py         # raíz de composición (inyección manual)
 │   ├── heatmap.py           # colorización del mapa de saliencia
 │   ├── settings.py          # configuración de la plataforma
@@ -264,6 +270,7 @@ git push
 | 2026-12-11 | Ingesta de evidencia por URL con defensa SSRF (solo http/https, bloqueo de loopback/redes privadas/reservadas, conexión fijada a la IP validada, timeout y límite), hash SHA-256 y detección de duplicados con confirmación explícita | Evita descargar evidencias a mano y fortalece la trazabilidad antifraude sin abrir superficies de red internas |
 | 2026-12-12 | Observaciones editables con rastro auditable (autor o administración), SLA configurable con semáforo y tablero por responsable, cola inteligente (riesgo → antigüedad → score) y Grad-CAM con vista comparativa original/procesada/mapa | La operación necesita medir tiempos, ordenar el trabajo y explicar la priorización sin afirmar fraude |
 | 2026-12-12 | pHash de 64 bits para similitud visual (distancia de Hamming, sin N+1), metadatos de cámara/dispositivo, alertas forenses agregadas y reporte PDF con identificación digital y evidencias relacionadas | Detectar reutilización y cambios menores sin depender de la igualdad exacta del SHA-256, manteniendo la decisión en el analista |
+| 2026-12-12 | Capa de inteligencia operativa (`/api/analytics/*`) con agregados SQL, filtros compartidos y exportación PDF/Excel/CSV; ECharts, ApexCharts y Plotly alojados en `web/vendor/` | Dashboards multipágina tipo Power BI/Fabric sin CDNs (CSP `script-src 'self'`), sin build step y sin ceder la decisión al modelo |
 
 ## 10. Notas y tareas pendientes
 

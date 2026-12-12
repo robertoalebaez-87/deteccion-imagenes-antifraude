@@ -56,6 +56,13 @@ _HEADINGS = {
     "audit": "Historial inmutable",
     "team": "Usuarios y roles",
     "system": "Capacidades del despliegue",
+    "bi": "Inteligencia de la operación",
+    "operations": "Operación en tiempo real",
+    "risk": "Mapa de riesgo y priorización",
+    "model": "Analítica del modelo",
+    "trends": "Tendencias y pronóstico",
+    "timeline": "Trazabilidad y auditoría",
+    "explorer": "Explorador avanzado",
 }
 
 
@@ -369,7 +376,21 @@ def _close_modal(page: Any) -> None:
 def test_todas_las_vistas_cargan_sin_errores(
     browser_errors: list[str], page: Any, base_url: str
 ) -> None:
-    for route in ("dashboard", "analyze", "cases", "audit", "team", "system"):
+    for route in (
+        "dashboard",
+        "analyze",
+        "cases",
+        "audit",
+        "team",
+        "system",
+        "bi",
+        "operations",
+        "risk",
+        "model",
+        "trends",
+        "timeline",
+        "explorer",
+    ):
         _go(page, base_url, route)
     assert browser_errors == [], "\n".join(browser_errors)
 
@@ -592,6 +613,46 @@ def test_tablero_muestra_sla_y_responsables(page: Any, base_url: str) -> None:
     expect(view).to_contain_text("Dentro del SLA")
     expect(view).to_contain_text("Próximo a vencer")
     expect(view).to_contain_text("Vencido")
+
+
+def test_inteligencia_bi_filtros_tema_y_explorador(
+    browser_errors: list[str], page: Any, base_url: str, sample_image: Path
+) -> None:
+    # Arrange: un caso garantiza datos en los tableros.
+    case_id = _create_case(page, base_url, sample_image)
+    _go(page, base_url, "bi")
+
+    # Assert: la página de resumen monta pestañas y una visualización real.
+    expect(page.locator("#view .bi-tabs")).to_be_visible()
+    expect(page.locator("#view [data-chart] canvas").first).to_be_visible(timeout=20_000)
+
+    # Act: el filtro global vuelve a consultar la API con el riesgo elegido.
+    page.select_option("[data-bi-filters] [data-filter='risk']", "critical")
+    with page.expect_response(
+        lambda response: (
+            "/api/analytics/overview" in response.url and "risk=critical" in response.url
+        )
+    ):
+        page.click("[data-bi-filters] button[type='submit']")
+
+    # Act: el tema oscuro se aplica y persiste tras recargar.
+    page.click("#theme-toggle")
+    expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+    page.reload()
+    page.wait_for_selector("#app:not([hidden])")
+    expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+    page.click("#theme-toggle")
+    expect(page.locator("html")).to_have_attribute("data-theme", "light")
+
+    # Assert: el explorador hace drill-through al detalle del caso.
+    _go(page, base_url, "explorer")
+    row = page.locator(f"[data-case='{case_id}']")
+    expect(row).to_be_visible()
+    row.click()
+    expect(page.get_by_role("dialog", name="Detalle del caso")).to_be_visible()
+    _close_modal(page)
+
+    assert browser_errors == [], "\n".join(browser_errors)
 
 
 def test_analisis_por_url_con_vista_previa(
@@ -1009,7 +1070,21 @@ def test_el_foco_no_escapa_del_modal(page: Any, base_url: str, sample_image: Pat
 def test_vistas_sin_desbordamiento_horizontal_movil(page: Any, base_url: str) -> None:
     page.set_viewport_size({"width": 390, "height": 844})
     try:
-        for route in ("dashboard", "analyze", "cases", "audit", "team", "system"):
+        for route in (
+            "dashboard",
+            "analyze",
+            "cases",
+            "audit",
+            "team",
+            "system",
+            "bi",
+            "operations",
+            "risk",
+            "model",
+            "trends",
+            "timeline",
+            "explorer",
+        ):
             _go(page, base_url, route)
             overflow = page.evaluate(
                 "() => document.documentElement.scrollWidth - document.documentElement.clientWidth"

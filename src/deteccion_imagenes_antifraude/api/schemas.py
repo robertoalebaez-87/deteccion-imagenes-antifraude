@@ -365,6 +365,82 @@ class DashboardResponse(BaseModel):
     recent_cases: list[CaseSummary]
 
 
+class AnalyticsOverviewResponse(BaseModel):
+    """KPIs y distribuciones del tablero de inteligencia."""
+
+    generated_at: str
+    filters: dict[str, Any]
+    kpis: dict[str, Any]
+    risk_distribution: dict[str, Any]
+    status_distribution: dict[str, Any]
+    label_distribution: dict[str, int]
+    source_distribution: list[dict[str, Any]] = Field(default_factory=list)
+    format_distribution: list[dict[str, Any]] = Field(default_factory=list)
+    responsible_distribution: list[dict[str, Any]] = Field(default_factory=list)
+    score: dict[str, Any]
+    coverage: dict[str, Any]
+    attention: dict[str, list[CaseSummary]]
+    daily: list[dict[str, Any]] = Field(default_factory=list)
+    threshold: float
+
+
+class AnalyticsTrendsResponse(BaseModel):
+    """Series temporales, comparación y pronóstico."""
+
+    generated_at: str
+    filters: dict[str, Any]
+    period: str
+    series: dict[str, list[dict[str, Any]]]
+    daily: list[dict[str, Any]]
+    comparison: dict[str, Any]
+    anomalies: list[dict[str, Any]]
+    forecast: list[dict[str, Any]]
+    insights: list[str]
+
+
+class AnalyticsRiskResponse(BaseModel):
+    """Concentración de riesgo, incertidumbre y colas de trabajo."""
+
+    generated_at: str
+    filters: dict[str, Any]
+    totals: dict[str, Any]
+    risk_distribution: dict[str, Any]
+    status_distribution: dict[str, Any]
+    matrix: dict[str, Any]
+    score: dict[str, Any]
+    responsible: list[dict[str, Any]]
+    reassignments: list[dict[str, Any]]
+    reassignment_cases: list[CaseSummary]
+    queues: dict[str, list[CaseSummary]]
+
+
+class AnalyticsModelResponse(BaseModel):
+    """Calidad supervisada del modelo y cobertura de etiquetas."""
+
+    generated_at: str
+    filters: dict[str, Any]
+    coverage: dict[str, Any]
+    confusion: dict[str, Any]
+    calibration: list[dict[str, Any]]
+    disagreements: list[CaseSummary]
+    low_confidence: list[CaseSummary]
+    insights: list[str]
+
+
+class AnalyticsAuditResponse(BaseModel):
+    """Actividad del historial inmutable."""
+
+    generated_at: str
+    range: dict[str, Any]
+    total: int
+    by_action: list[dict[str, Any]]
+    by_actor: list[dict[str, Any]]
+    by_day: list[dict[str, Any]]
+    by_hour: list[dict[str, Any]]
+    activity_heatmap: dict[str, Any]
+    recent: list[dict[str, Any]]
+
+
 class CapabilitiesResponse(BaseModel):
     """Capacidades del despliegue."""
 

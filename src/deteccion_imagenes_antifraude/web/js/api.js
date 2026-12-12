@@ -233,6 +233,28 @@ export const api = {
     return request(`/api/dashboard${query(params)}`);
   },
 
+  // -------------------------------------------------- inteligencia / BI
+  analytics: {
+    overview(params) {
+      return request(`/api/analytics/overview${query(params)}`);
+    },
+    trends(params) {
+      return request(`/api/analytics/trends${query(params)}`);
+    },
+    risk(params) {
+      return request(`/api/analytics/risk${query(params)}`);
+    },
+    model(params) {
+      return request(`/api/analytics/model${query(params)}`);
+    },
+    audit(params) {
+      return request(`/api/analytics/audit${query(params)}`);
+    },
+    exportReport(format, params) {
+      return request(`/api/analytics/export/${format}${query(params)}`, { as: "blob" });
+    },
+  },
+
   // ---------------------------------------------------------- auditoría
   audit: {
     list(params) {

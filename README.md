@@ -129,6 +129,10 @@ inicial:
   SHA-256, trazabilidad del origen y advertencia de duplicados.
 - **Auditoría:** registro inmutable de análisis, transiciones, comentarios y envíos.
 - **Tablero:** KPIs, actividad diaria, semáforo de riesgo y distribución del score.
+- **Inteligencia operativa (BI):** tableros multipágina (Resumen, Operación, Riesgo,
+  Auditoría, Analítica IA, Casos y Tendencias) con filtros globales, tema claro/oscuro,
+  drill-through, exportación PNG y reportes ejecutivos PDF/Excel/CSV. El score prioriza;
+  la decisión sigue siendo humana.
 - **Explicabilidad:** factores y señales derivados del score, metadatos y forense; nunca
   se inventan hallazgos. Los detectores no disponibles se declaran como tales.
 - **Reportes:** PDF profesional y envío por correo con evidencia adjunta (si hay SMTP).

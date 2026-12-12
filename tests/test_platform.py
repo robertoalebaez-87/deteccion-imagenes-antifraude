@@ -1140,3 +1140,83 @@ def test_case_export_csv(client: TestClient) -> None:
     assert response.headers["content-type"].startswith("text/csv")
     assert "caso" in response.text
     assert "hash_sha256" in response.text
+
+
+# ------------------------------------------------------------ inteligencia
+def test_analytics_endpoints_and_executive_exports(client: TestClient) -> None:
+    # Arrange: un caso cerrado y clasificado alimenta la matriz de confusion.
+    login(client)
+    _team(client)
+    case_id = analyze(client, assigned_to=ANALYST)["case"]["id"]
+    _switch(client, ANALYST)
+    _close(client, case_id)
+    _switch(client, ADMIN_EMAIL, ADMIN_PASSWORD)
+
+    # Act
+    overview = client.get("/api/analytics/overview?days=30")
+    trends = client.get("/api/analytics/trends?days=30&period=week")
+    risk = client.get("/api/analytics/risk?days=30")
+    model = client.get("/api/analytics/model?days=30")
+    audit = client.get("/api/analytics/audit?days=30")
+
+    # Assert
+    assert overview.status_code == 200, overview.text
+    body = overview.json()
+    assert body["kpis"]["total"] >= 1
+    assert body["kpis"]["labeled"] == 1
+    assert set(body["risk_distribution"]) >= {"critical", "high", "medium", "low"}
+    assert body["score"]["histogram"]["bins"] == 20
+    assert body["daily"]
+    assert "critical" in body["attention"]
+
+    assert trends.status_code == 200, trends.text
+    assert trends.json()["period"] == "week"
+    assert trends.json()["series"]["day"]
+
+    assert risk.status_code == 200, risk.text
+    assert risk.json()["matrix"]["cells"]
+
+    assert model.status_code == 200, model.text
+    assert model.json()["confusion"]["total"] == 1
+    assert model.json()["confusion"]["metrics"]["agreement_rate"] == 1.0
+
+    assert audit.status_code == 200, audit.text
+    assert audit.json()["total"] >= 1
+    assert len(audit.json()["activity_heatmap"]["values"]) == 7
+
+    csv_export = client.get("/api/analytics/export/csv?days=30")
+    xlsx_export = client.get("/api/analytics/export/xlsx?days=30")
+    pdf_export = client.get("/api/analytics/export/pdf?days=30")
+    assert csv_export.status_code == 200
+    assert csv_export.headers["content-type"].startswith("text/csv")
+    assert "clasificacion_humana" in csv_export.text
+    assert xlsx_export.status_code == 200
+    assert xlsx_export.content[:2] == b"PK"
+    assert pdf_export.status_code == 200
+    assert pdf_export.content[:4] == b"%PDF"
+
+
+def test_analytics_requires_dashboard_permission(client: TestClient) -> None:
+    # Arrange
+    login(client)
+    _team(client)
+
+    # Act
+    _switch(client, SUPPORT)
+    response = client.get("/api/analytics/overview?days=30")
+
+    # Assert
+    assert response.status_code == 403
+
+
+def test_analytics_rejects_invalid_filters(client: TestClient) -> None:
+    # Arrange
+    login(client)
+
+    # Act
+    inverted = client.get("/api/analytics/overview?date_from=2026-02-01&date_to=2026-01-01")
+    invalid_risk = client.get("/api/analytics/overview?risk=unknown")
+
+    # Assert
+    assert inverted.status_code == 422
+    assert invalid_risk.status_code == 422

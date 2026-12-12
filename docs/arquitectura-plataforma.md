@@ -175,6 +175,12 @@ Rutas nuevas bajo `/api`:
 | GET | `/cases/{id}/report` | PDF del caso. |
 | POST | `/send-report` | Enviar PDF + evidencia por correo. |
 | GET | `/dashboard` | KPIs, series, semáforo de SLA y rendimiento por responsable. |
+| GET | `/analytics/overview` | KPIs, distribuciones, histograma de score y colas de atención del periodo. |
+| GET | `/analytics/trends` | Series por día/semana/mes/trimestre, comparación, anomalías y pronóstico simple. |
+| GET | `/analytics/risk` | Matriz de riesgo, colas de incertidumbre y reasignaciones. |
+| GET | `/analytics/model` | Matriz de confusión contra la clasificación humana, calibración y desacuerdos. |
+| GET | `/analytics/audit` | Actividad del historial inmutable, mapa horario y eventos recientes. |
+| GET | `/analytics/export/{formato}` | Reporte ejecutivo en `pdf`, `xlsx` o `csv` con los filtros activos. |
 | GET | `/audit` | Historial global filtrable. |
 | GET | `/audit/actions` | Catálogo de acciones. |
 | GET/POST | `/users` | Administración de usuarios. |
@@ -304,8 +310,9 @@ SPA vanilla sin build step:
 - `web/js/app.js`: router por hash, sesión, navegación por rol.
 - `web/js/api.js`: cliente HTTP y descargas.
 - `web/js/charts.js`: línea, dona, barras y medidor SVG.
+- `web/js/bi.js`: carga diferida de ECharts/ApexCharts/Plotly, filtros globales, exportaciones, pantalla completa y vistas guardadas.
 - `web/js/components.js`: badges, toasts, modales, utilidades.
-- `web/js/views/`: tablero, análisis, casos, auditoría, equipo y sistema.
+- `web/js/views/`: tablero, análisis, casos, auditoría, equipo, sistema, inteligencia, analítica y explorador.
 
 Vistas principales:
 
@@ -316,6 +323,10 @@ Vistas principales:
 4. **Auditoría:** historial global filtrable con enlaces a casos.
 5. **Equipo:** alta y edición de usuarios (solo administración).
 6. **Sistema:** salud, SMTP, roles, detectores y enlaces a Swagger/ReDoc.
+7. **Inteligencia (BI):** Resumen, Operación, Riesgo, Auditoría, Analítica IA, Casos
+   (explorador) y Tendencias; filtros globales persistentes, tema claro/oscuro,
+   drill-through al detalle, exportación PNG, reportes PDF/Excel/CSV y vistas guardadas
+   en el navegador.
 
 ## 11. Despliegue
 
