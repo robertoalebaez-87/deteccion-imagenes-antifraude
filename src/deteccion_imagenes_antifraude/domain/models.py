@@ -59,6 +59,12 @@ class CaseNote:
     author_name: str
     note: str
     created_at: datetime
+    edited_at: datetime | None = None
+    edited_by: str | None = None
+
+    @property
+    def is_edited(self) -> bool:
+        return self.edited_at is not None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -68,6 +74,9 @@ class CaseNote:
             "author_name": self.author_name,
             "note": self.note,
             "created_at": to_iso(self.created_at),
+            "edited_at": to_iso(self.edited_at),
+            "edited_by": self.edited_by,
+            "is_edited": self.is_edited,
         }
 
 
@@ -133,6 +142,7 @@ class Case:
     created_by_name: str
     assigned_to: str | None = None
     assigned_to_name: str | None = None
+    assigned_at: datetime | None = None
     latency_ms: float | None = None
     resolution: str | None = None
     closed_at: datetime | None = None
@@ -223,6 +233,7 @@ class Case:
             "low_confidence": self.low_confidence,
             "assigned_to": self.assigned_to,
             "assigned_to_name": self.assigned_to_name,
+            "assigned_at": to_iso(self.assigned_at),
             "review_level": self.status.review_level,
             "review_level_label": self.status.review_level_label,
             "created_by": self.created_by,

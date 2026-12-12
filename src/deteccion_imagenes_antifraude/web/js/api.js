@@ -204,6 +204,12 @@ export const api = {
         body: { note },
       });
     },
+    editNote(caseId, noteId, note) {
+      return request(
+        `/api/cases/${encodeURIComponent(caseId)}/notes/${encodeURIComponent(noteId)}`,
+        { method: "PATCH", body: { note } },
+      );
+    },
     audit(caseId) {
       return request(`/api/cases/${encodeURIComponent(caseId)}/audit`);
     },

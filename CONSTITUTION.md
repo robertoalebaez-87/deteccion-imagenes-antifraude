@@ -262,6 +262,7 @@ git push
 | 2026-12-11 | Cadena de revisión de tres niveles (analista → supervisor → auditor), asignación obligatoria y nota obligatoria en cada escalación | El caso nace asignado y solo avanza en orden; el auditor cierra y solo administración reabre |
 | 2026-12-11 | Flujo de gestión de casos: clasificación humana obligatoria (Real/Fake) al cerrar, validación final del auditor (confirmar = cierre definitivo; rechazar = devolución motivada) y rol Soporte TI limitado a ingesta y asignación de analistas | El requerimiento funcional separa la decisión de revisión de la autoridad final del auditor y ordena la participación por roles |
 | 2026-12-11 | Ingesta de evidencia por URL con defensa SSRF (solo http/https, bloqueo de loopback/redes privadas/reservadas, conexión fijada a la IP validada, timeout y límite), hash SHA-256 y detección de duplicados con confirmación explícita | Evita descargar evidencias a mano y fortalece la trazabilidad antifraude sin abrir superficies de red internas |
+| 2026-12-12 | Observaciones editables con rastro auditable (autor o administración), SLA configurable con semáforo y tablero por responsable, cola inteligente (riesgo → antigüedad → score) y Grad-CAM con vista comparativa original/procesada/mapa | La operación necesita medir tiempos, ordenar el trabajo y explicar la priorización sin afirmar fraude |
 
 ## 10. Notas y tareas pendientes
 

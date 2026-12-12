@@ -11,10 +11,12 @@ import {
   fmtBytes,
   fmtDate,
   fmtDateTime,
+  fmtDuration,
   fmtMs,
   fmtNumber,
   fmtPct,
   hasPermission,
+  heatmapComparison,
   heatmapViewer,
   openModal,
   pageHeader,
@@ -47,9 +49,10 @@ const filters = {
   risk: "",
   result: "",
   assigned_to: "",
+  hash: "",
   date_from: "",
   date_to: "",
-  sort: "newest",
+  sort: "queue",
   page: 1,
   page_size: 25,
 };
@@ -61,6 +64,7 @@ function hasActiveFilters() {
       filters.risk ||
       filters.result ||
       filters.assigned_to ||
+      filters.hash ||
       filters.date_from ||
       filters.date_to,
   );
@@ -164,9 +168,13 @@ export async function renderCases(host, ctx) {
   wrapper.className = "card";
   wrapper.innerHTML = `
     <div class="toolbar">
-      <input class="input" type="search" placeholder="Buscar caso, archivo o hash…" data-filter="q" value="${esc(
+      <input class="input" type="search" placeholder="Buscar caso, archivo o responsable…" data-filter="q" value="${esc(
         filters.q,
       )}" aria-label="Buscar" />
+      <input class="input" type="search" placeholder="Hash SHA-256…" data-filter="hash"
+        value="${esc(filters.hash)}" aria-label="Buscar por hash"
+        title="Búsqueda exacta con el hash completo o parcial con un fragmento"
+        style="max-width:190px;font-family:var(--mono);font-size:12px" />
       <select class="select" data-filter="status" aria-label="Estado">
         <option value="">Todos los estados</option>
         ${Object.entries({
@@ -210,6 +218,7 @@ export async function renderCases(host, ctx) {
       )}" aria-label="Hasta" />
       <span class="toolbar__spacer"></span>
       <select class="select" data-filter="sort" aria-label="Orden">
+        <option value="queue" ${filters.sort === "queue" ? "selected" : ""}>Cola inteligente</option>
         <option value="newest" ${filters.sort === "newest" ? "selected" : ""}>Más recientes</option>
         <option value="oldest" ${filters.sort === "oldest" ? "selected" : ""}>Más antiguos</option>
         <option value="score_desc" ${
@@ -239,6 +248,7 @@ export async function renderCases(host, ctx) {
         risk: filters.risk,
         result: filters.result,
         assigned_to: filters.assigned_to,
+        hash: filters.hash,
         date_from: filters.date_from,
         date_to: filters.date_to,
         q: filters.q,
@@ -287,11 +297,13 @@ export async function renderCases(host, ctx) {
           hasPermission(ctx.state.user, PERMISSIONS.analysisRun) && !hasActiveFilters();
         tableHost.innerHTML = emptyState({
           title: "No hay casos con estos filtros",
-          message: filters.assigned_to
-            ? "No hay casos asignados al responsable seleccionado con los filtros actuales."
-            : lastTotal === 0 && !filters.q
-              ? "Analiza una imagen para crear el primer caso auditable."
-              : "Ajusta los filtros o limpia la búsqueda para ver más resultados.",
+          message: filters.hash
+            ? "No hay casos con ese hash (exacto o parcial) y los filtros actuales."
+            : filters.assigned_to
+              ? "No hay casos asignados al responsable seleccionado con los filtros actuales."
+              : lastTotal === 0 && !filters.q
+                ? "Analiza una imagen para crear el primer caso auditable."
+                : "Ajusta los filtros o limpia la búsqueda para ver más resultados.",
           action: canAnalyze
             ? '<button class="btn btn--primary" data-empty-action>Analizar imagen</button>'
             : '<button class="btn" data-empty-clear>Limpiar filtros</button>',
@@ -306,6 +318,7 @@ export async function renderCases(host, ctx) {
             risk: "",
             result: "",
             assigned_to: "",
+            hash: "",
             date_from: "",
             date_to: "",
             page: 1,
@@ -436,6 +449,13 @@ export async function openCaseDetail(caseId, ctx, onChanged) {
               : ""
           }
           ${data.audit_validation ? `<span>${badgeValidation(data.audit_validation)}</span>` : ""}
+          ${
+            data.sla
+              ? `<span class="badge badge--${esc(data.sla.state)}">${data.sla.emoji} ${esc(
+                  data.sla.label,
+                )}</span>`
+              : ""
+          }
           <span><b>Score</b> ${Number(data.score).toFixed(4)}</span>
           <span><b>Umbral</b> ${Number(data.threshold).toFixed(2)}</span>
         </div>
@@ -564,6 +584,20 @@ function renderSummary(data) {
             <div><dt>Nivel de revisión</dt><dd>${esc(
               data.review_level_label || "Nivel 1 · Analista",
             )}</dd></div>
+            ${
+              data.sla
+                ? `<div><dt>SLA</dt><dd>${data.sla.emoji} ${esc(data.sla.label)}</dd></div>
+                   <div><dt>Tiempo de asignación</dt><dd>${fmtDuration(
+                     data.sla.assignment_seconds,
+                   )}</dd></div>
+                   <div><dt>Tiempo de revisión</dt><dd>${fmtDuration(
+                     data.sla.review_seconds,
+                   )}</dd></div>
+                   <div><dt>Tiempo de cierre</dt><dd>${fmtDuration(
+                     data.sla.close_seconds,
+                   )}</dd></div>`
+                : ""
+            }
             <div><dt>Clasificación humana</dt><dd>${
               data.decision ? badgeResult(data.decision) : "Pendiente"
             }</dd></div>
@@ -665,7 +699,66 @@ function renderExplanation(data) {
              </div>`
           : ""
       }
+      ${
+        data.heatmap_url
+          ? `<h3 style="font-size:16px;margin:24px 0 10px">Visualización comparativa</h3>
+             ${heatmapComparison({
+               original: data.image_url || "",
+               heatmap: data.heatmap_url,
+             })}`
+          : ""
+      }
+      ${renderPrioritization(data)}
     </section>
+  `;
+}
+
+function renderPrioritization(data) {
+  const explanation = data.explanation || {};
+  const activation = data.activation || {};
+  const confidence =
+    explanation.confidence != null ? Number(explanation.confidence) : null;
+  const margin = explanation.margin != null ? Number(explanation.margin) : null;
+  const regions = activation.available ? activation.regions || [] : [];
+  const top = regions[0];
+  return `
+    <h3 style="font-size:16px;margin:24px 0 8px">Fundamentos de priorización</h3>
+    <dl class="kv">
+      <div><dt>Score del modelo</dt><dd>${Number(data.score).toFixed(4)}</dd></div>
+      <div><dt>Umbral tau</dt><dd>${Number(data.threshold).toFixed(2)}</dd></div>
+      <div><dt>Margen frente al umbral</dt><dd>${
+        margin == null ? "—" : `${(margin * 100).toFixed(1)} pts`
+      }</dd></div>
+      <div><dt>Nivel de confianza</dt><dd>${
+        confidence == null ? "—" : fmtPct(confidence)
+      }${data.low_confidence ? " · baja" : ""}</dd></div>
+      ${
+        top
+          ? `<div><dt>Región con mayor activación</dt><dd>${esc(top.position)} (${fmtPct(
+              top.share,
+            )})</dd></div>`
+          : ""
+      }
+      ${
+        activation.available
+          ? `<div><dt>Concentración de atención</dt><dd>${fmtPct(
+              activation.concentration,
+            )} en el 10 % de píxeles más activos</dd></div>
+             <div><dt>Área activa del mapa</dt><dd>${fmtPct(activation.active_area)}</dd></div>`
+          : '<div><dt>Mapa de activación</dt><dd>No disponible</dd></div>'
+      }
+    </dl>
+    ${
+      regions.length > 1
+        ? `<p class="muted" style="font-size:12px;margin-top:8px">Regiones: ${regions
+            .map((region) => `${esc(region.position)} ${fmtPct(region.share)}`)
+            .join(" · ")}</p>`
+        : ""
+    }
+    <div class="flag flag--warning" style="margin-top:14px">
+      <strong>Indicadores de priorización</strong>
+      <span>El score, la confianza y el mapa de activación orientan la revisión humana. No son conclusiones forenses ni un veredicto de fraude.</span>
+    </div>
   `;
 }
 
@@ -798,6 +891,8 @@ function renderEvidence(data) {
 }
 
 function renderNotes(data, ctx) {
+  const canEdit = (note) =>
+    note.author === ctx.state.user?.email || ctx.state.user?.role === "admin";
   return `
     <section data-panel="6" class="tab-panel" hidden>
       <div data-notes>
@@ -812,6 +907,24 @@ function renderNotes(data, ctx) {
                       <time>${esc(fmtDateTime(note.created_at))}</time>
                     </div>
                     <p>${esc(note.note)}</p>
+                    ${
+                      note.is_edited || canEdit(note)
+                        ? `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px">
+                             <small class="muted">${
+                               note.is_edited
+                                 ? `Editada ${esc(fmtDateTime(note.edited_at))} por ${esc(
+                                     note.edited_by,
+                                   )}`
+                                 : ""
+                             }</small>
+                             ${
+                               canEdit(note)
+                                 ? `<button class="btn btn--ghost btn--sm" type="button" data-edit-note="${note.id}">Editar</button>`
+                                 : ""
+                             }
+                           </div>`
+                        : ""
+                    }
                   </article>
                 `,
                 )
@@ -1276,6 +1389,11 @@ function sendEmail(data, ctx) {
 }
 
 function wireNotes(body, data, ctx, modal, onChanged) {
+  body.querySelectorAll("[data-edit-note]").forEach((button) => {
+    button.addEventListener("click", () =>
+      editNote(button.dataset.editNote, data, ctx, modal, onChanged),
+    );
+  });
   const form = body.querySelector("[data-note-form]");
   if (!form) return;
   form.addEventListener("submit", async (event) => {
@@ -1295,6 +1413,53 @@ function wireNotes(body, data, ctx, modal, onChanged) {
       onChanged?.();
     } catch (error) {
       toast(error.message, "error");
+      setBusy(button, false);
+    }
+  });
+}
+
+function editNote(noteId, data, ctx, modal, onChanged) {
+  const note = (data.notes || []).find((item) => String(item.id) === String(noteId));
+  if (!note) return;
+  const form = document.createElement("form");
+  form.innerHTML = `
+    <label class="field">
+      <span class="field__label">Observación</span>
+      <textarea class="textarea" name="note" maxlength="2000" required>${esc(note.note)}</textarea>
+      <small class="muted">La edición queda en el historial auditable con el texto anterior y el nuevo.</small>
+    </label>
+    <p class="form-error" data-error hidden></p>
+  `;
+  const dialog = openModal({
+    title: "Editar observación",
+    subtitle: `Caso ${data.id}`,
+    body: form,
+    footer: `
+      <button class="btn" data-cancel type="button">Cancelar</button>
+      <button class="btn btn--primary" data-save type="button">Guardar cambios</button>
+    `,
+  });
+  const errorBox = form.querySelector("[data-error]");
+  dialog.element.querySelector("[data-cancel]").addEventListener("click", dialog.close);
+  dialog.element.querySelector("[data-save]").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    const value = form.querySelector("[name='note']").value.trim();
+    if (value.length < 3) {
+      errorBox.textContent = "La observación es demasiado corta.";
+      errorBox.hidden = false;
+      return;
+    }
+    setBusy(button, true);
+    try {
+      await api.cases.editNote(data.id, noteId, value);
+      toast("Observación actualizada.", "ok");
+      dialog.close();
+      modal.close();
+      openCaseDetail(data.id, ctx, onChanged);
+      onChanged?.();
+    } catch (error) {
+      errorBox.textContent = error.message;
+      errorBox.hidden = false;
       setBusy(button, false);
     }
   });

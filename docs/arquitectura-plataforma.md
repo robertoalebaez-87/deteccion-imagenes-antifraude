@@ -120,7 +120,9 @@ oculta acciones con la misma lista de permisos.
 - La evidencia binaria no vive en la base: se guarda por caso y se sirve autenticada.
 - `cases` identifica la evidencia con `image_hash` (SHA-256), `evidence_source`,
   `source_url` y `downloaded_at`, con índices por hash y por URL de origen para
-  búsquedas futuras.
+  búsquedas futuras. `assigned_at` y `closed_at` alimentan el SLA.
+- `case_notes` conserva `edited_at`/`edited_by`: la edición del texto no borra el
+  rastro, y el historial auditable guarda el antes y el después.
 
 Variables relevantes:
 
@@ -154,7 +156,7 @@ Rutas nuevas bajo `/api`:
 | POST | `/analyze` | Analizar una imagen (archivo o URL http(s)) y crear el caso con responsable obligatorio; 409 si el SHA-256 ya existe. |
 | POST | `/analyze/url-preview` | Descargar una URL con las mismas validaciones y devolver la vista previa. |
 | POST | `/analyze/batch` | Analizar un lote con responsable obligatorio y errores por archivo. |
-| GET | `/cases` | Listar/filtrar/paginar casos (incluye filtro por responsable `assigned_to`, alias `responsable`). |
+| GET | `/cases` | Listar/filtrar/paginar casos (responsable `assigned_to`, alias `responsable`; hash `hash` exacto o parcial). |
 | GET | `/cases/export` | Exportar CSV con los mismos filtros. |
 | GET | `/cases/responsibles` | Responsables disponibles para el filtro de la bandeja. |
 | GET | `/cases/{id}` | Detalle con evidencia e historial. |
@@ -162,6 +164,7 @@ Rutas nuevas bajo `/api`:
 | GET | `/cases/{id}/heatmap` | Mapa de calor autenticado. |
 | GET | `/cases/{id}/notes` | Observaciones. |
 | POST | `/cases/{id}/notes` | Agregar observación. |
+| PATCH | `/cases/{id}/notes/{note_id}` | Editar una observación propia (o cualquiera, administración). |
 | POST | `/cases/{id}/status` | Transición: escalar, clasificar/cerrar o reabrir (motivo y clasificación auditables). |
 | POST | `/cases/{id}/validate` | Validación final del auditor: confirma el cierre o lo devuelve con motivo. |
 | POST | `/cases/{id}/risk` | Ajustar prioridad. |
@@ -169,7 +172,7 @@ Rutas nuevas bajo `/api`:
 | GET | `/cases/{id}/audit` | Historial del caso. |
 | GET | `/cases/{id}/report` | PDF del caso. |
 | POST | `/send-report` | Enviar PDF + evidencia por correo. |
-| GET | `/dashboard` | KPIs y series ejecutivas. |
+| GET | `/dashboard` | KPIs, series, semáforo de SLA y rendimiento por responsable. |
 | GET | `/audit` | Historial global filtrable. |
 | GET | `/audit/actions` | Catálogo de acciones. |
 | GET/POST | `/users` | Administración de usuarios. |
@@ -195,7 +198,7 @@ señales no lo respaldan. Los detectores no disponibles se muestran como `not_av
 
 ### Mapa de calor
 
-`heatmap.colorize_saliency` convierte el mapa de saliencia en RGBA: normaliza contra el
+`heatmap.colorize_saliency` convierte el mapa de activación en RGBA: normaliza contra el
 percentil 99, realza las zonas tibias con gamma y aplica una paleta de paradas múltiples
 (burdeos → ámbar → marfil) que deja transparente el ruido de fondo. La SPA muestra
 la imagen original **limpia por defecto** y superpone el mapa con un control de
@@ -203,6 +206,15 @@ intensidad que arranca en 0 %, de modo que la foto no queda tapada; la leyenda y
 enlace al mapa completo quedan fuera de la imagen. El visor se usa tanto en el
 resultado del análisis como en el detalle del caso. El módulo solo depende de
 `numpy`, así que se prueba sin torch ni PIL.
+
+El mapa se calcula con **Grad-CAM** sobre la última capa del encoder visual
+(SigLIP ViT): se ponderan las activaciones por el gradiente medio de la clase
+ganadora y se remuestrea la rejilla de parches a la resolución real. Si la
+arquitectura no expone una capa compatible, se usa el gradiente de la entrada como
+respaldo. El detalle del caso ofrece una **vista comparativa** (imagen original,
+imagen procesada con el mapa al 100 % y mapa de calor puro) y, a partir del propio
+mapa, un resumen de **regiones con mayor activación**, **concentración de atención**
+y área activa. Son indicadores de priorización, no conclusiones forenses.
 
 ## 8. Detectores
 

@@ -502,3 +502,45 @@ export function wireHeatmapViewer(scope) {
     apply();
   });
 }
+
+/**
+ * Vista comparativa lado a lado: original, procesada (mapa al 100 %) y el mapa
+ * de calor puro. El mapa solo indica zonas de mayor activacion del modelo; no
+ * es una prueba forense ni un veredicto.
+ */
+export function heatmapComparison({
+  original = "",
+  heatmap,
+  alt = "Mapa de activación del modelo",
+}) {
+  if (!heatmap) return "";
+  return `
+    <figure class="heatmap-compare" data-heatmap-compare>
+      <div class="heatmap-compare__grid">
+        <div class="heatmap-compare__panel">
+          <div class="heatmap-compare__stage">
+            <img src="${esc(original)}" alt="Imagen original del caso" loading="lazy" />
+          </div>
+          <figcaption>Imagen original</figcaption>
+        </div>
+        <div class="heatmap-compare__panel">
+          <div class="heatmap-compare__stage">
+            <img src="${esc(original)}" alt="" loading="lazy" />
+            <img src="${esc(heatmap)}" alt="${esc(alt)}" loading="lazy" />
+          </div>
+          <figcaption>Imagen procesada · mapa al 100 %</figcaption>
+        </div>
+        <div class="heatmap-compare__panel">
+          <div class="heatmap-compare__stage heatmap-compare__stage--dark">
+            <img src="${esc(heatmap)}" alt="${esc(alt)}" loading="lazy" />
+          </div>
+          <figcaption>Mapa de calor</figcaption>
+        </div>
+      </div>
+      <p class="muted" style="font-size:11.5px;margin-top:8px">
+        El mapa resalta las zonas con mayor activación del modelo. No es una prueba
+        forense ni un veredicto de fraude: la decisión final es del analista.
+      </p>
+    </figure>
+  `;
+}

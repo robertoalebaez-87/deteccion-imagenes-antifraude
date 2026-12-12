@@ -45,6 +45,9 @@ _ENV_KEYS = {
     "max_upload_bytes": "DETECCION_MAX_UPLOAD_BYTES",
     "max_batch_files": "DETECCION_MAX_BATCH_FILES",
     "url_fetch_timeout_seconds": "DETECCION_URL_FETCH_TIMEOUT_SECONDS",
+    "sla_assignment_minutes": "DETECCION_SLA_ASSIGNMENT_MINUTES",
+    "sla_review_hours": "DETECCION_SLA_REVIEW_HOURS",
+    "sla_close_hours": "DETECCION_SLA_CLOSE_HOURS",
     "smtp_host": "DETECCION_SMTP_HOST",
     "smtp_port": "DETECCION_SMTP_PORT",
     "smtp_username": "DETECCION_SMTP_USERNAME",
@@ -56,7 +59,17 @@ _ENV_KEYS = {
     "admin_password": "DETECCION_ADMIN_PASSWORD",
 }
 
-_INT_KEYS = frozenset({"jwt_ttl_minutes", "max_upload_bytes", "max_batch_files", "smtp_port"})
+_INT_KEYS = frozenset(
+    {
+        "jwt_ttl_minutes",
+        "max_upload_bytes",
+        "max_batch_files",
+        "smtp_port",
+        "sla_assignment_minutes",
+        "sla_review_hours",
+        "sla_close_hours",
+    }
+)
 _FLOAT_KEYS = frozenset({"url_fetch_timeout_seconds"})
 _BOOL_KEYS = frozenset({"cookie_secure", "smtp_starttls", "smtp_ssl"})
 
@@ -77,6 +90,9 @@ class Settings:
     max_upload_bytes: int = 10 * 1024 * 1024
     max_batch_files: int = 20
     url_fetch_timeout_seconds: float = 10.0
+    sla_assignment_minutes: int = 60
+    sla_review_hours: int = 24
+    sla_close_hours: int = 72
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_username: str = ""
@@ -100,6 +116,8 @@ class Settings:
             raise ValueError("max_batch_files debe ser mayor que 0")
         if self.url_fetch_timeout_seconds <= 0:
             raise ValueError("url_fetch_timeout_seconds debe ser mayor que 0")
+        if min(self.sla_assignment_minutes, self.sla_review_hours, self.sla_close_hours) <= 0:
+            raise ValueError("los objetivos de SLA deben ser mayores que 0")
         if any(origin.strip() == "*" for origin in self.cors_origins):
             raise ValueError("cors_origins no puede contener '*' con credenciales")
         if any(
@@ -146,6 +164,9 @@ def load_settings(
         "max_upload_bytes": 10 * 1024 * 1024,
         "max_batch_files": 20,
         "url_fetch_timeout_seconds": 10.0,
+        "sla_assignment_minutes": 60,
+        "sla_review_hours": 24,
+        "sla_close_hours": 72,
         "smtp_host": "",
         "smtp_port": 587,
         "smtp_username": "",
@@ -173,6 +194,9 @@ def load_settings(
             max_upload_bytes=int(values["max_upload_bytes"]),
             max_batch_files=int(values["max_batch_files"]),
             url_fetch_timeout_seconds=float(values["url_fetch_timeout_seconds"]),
+            sla_assignment_minutes=int(values["sla_assignment_minutes"]),
+            sla_review_hours=int(values["sla_review_hours"]),
+            sla_close_hours=int(values["sla_close_hours"]),
             smtp_host=str(values["smtp_host"]),
             smtp_port=int(values["smtp_port"]),
             smtp_username=str(values["smtp_username"]),

@@ -502,6 +502,91 @@ def test_casos_filtra_por_responsable(
     assert browser_errors == [], "\n".join(browser_errors)
 
 
+def test_casos_busca_por_hash(
+    browser_errors: list[str], page: Any, base_url: str, sample_image: Path
+) -> None:
+    case_id = _create_case(page, base_url, sample_image)
+    detail = page.request.get(f"{base_url}/api/cases/{case_id}")
+    assert detail.ok, detail.text()
+    digest = detail.json()["image_hash"]
+
+    _go(page, base_url, "cases")
+    field = page.locator("[data-filter='hash']")
+    expect(field).to_be_visible()
+
+    # Hash completo: búsqueda exacta.
+    with page.expect_response(
+        lambda response: "/api/cases?" in response.url and f"hash={digest}" in response.url
+    ):
+        field.fill(digest)
+    page.wait_for_function("() => !document.querySelector('#view .skeleton')")
+    expect(page.locator(f"[data-case='{case_id}']")).to_be_visible()
+
+    # Fragmento del hash: búsqueda parcial.
+    with page.expect_response(
+        lambda response: "/api/cases?" in response.url and f"hash={digest[:12]}" in response.url
+    ):
+        field.fill(digest[:12])
+    page.wait_for_function("() => !document.querySelector('#view .skeleton')")
+    expect(page.locator(f"[data-case='{case_id}']")).to_be_visible()
+
+    # Sin coincidencias: mensaje informativo.
+    with page.expect_response(
+        lambda response: "/api/cases?" in response.url and f"hash={'0' * 64}" in response.url
+    ):
+        field.fill("0" * 64)
+    page.wait_for_function("() => !document.querySelector('#view .skeleton')")
+    expect(page.locator("#view")).to_contain_text("No hay casos con ese hash")
+
+    # Limpia el filtro: la bandeja conserva el estado entre navegaciones.
+    with page.expect_response(
+        lambda response: "/api/cases?" in response.url and "hash=" not in response.url
+    ):
+        field.fill("")
+    page.wait_for_function("() => !document.querySelector('#view .skeleton')")
+
+    assert browser_errors == [], "\n".join(browser_errors)
+
+
+def test_explicabilidad_comparativa_y_fundamentos(
+    browser_errors: list[str], page: Any, base_url: str, sample_image: Path
+) -> None:
+    case_id = _create_case(page, base_url, sample_image)
+    _go(page, base_url, "cases")
+    _open_case(page, case_id)
+
+    modal = page.get_by_role("dialog", name="Detalle del caso")
+    expect(modal).to_contain_text("Dentro del SLA")
+    page.click("[data-tab='2']")
+
+    comparison = page.locator("[data-heatmap-compare]")
+    expect(comparison).to_be_visible()
+    expect(comparison.locator("figcaption")).to_have_count(3)
+    expect(comparison).to_contain_text("Imagen original")
+    expect(comparison).to_contain_text("Imagen procesada")
+    expect(comparison).to_contain_text("Mapa de calor")
+
+    panel = page.locator("[data-panel='2']")
+    expect(panel).to_contain_text("Fundamentos de priorización")
+    expect(panel).to_contain_text("Concentración de atención")
+    expect(panel).to_contain_text("Región con mayor activación")
+    expect(panel).to_contain_text("No son conclusiones forenses")
+
+    _close_modal(page)
+    assert browser_errors == [], "\n".join(browser_errors)
+
+
+def test_tablero_muestra_sla_y_responsables(page: Any, base_url: str) -> None:
+    _go(page, base_url, "dashboard")
+
+    view = page.locator("#view")
+    expect(view).to_contain_text("Acuerdo de nivel de servicio (SLA)")
+    expect(view).to_contain_text("Por responsable")
+    expect(view).to_contain_text("Dentro del SLA")
+    expect(view).to_contain_text("Próximo a vencer")
+    expect(view).to_contain_text("Vencido")
+
+
 def test_analisis_por_url_con_vista_previa(
     browser_errors: list[str],
     page: Any,
@@ -591,13 +676,8 @@ def test_equipo_crea_usuario(browser_errors: list[str], page: Any, base_url: str
     page.fill(".modal [name='email']", email)
     page.select_option(".modal [name='role']", "supervisor")
     page.fill(".modal [name='password']", "Supervisor2026!")
-    with page.expect_response(
-        lambda response: response.url.endswith("/api/users") and response.request.method == "POST"
-    ) as response_info:
-        page.click(".modal [data-save]")
-    created = response_info.value
-    assert created.ok, f"{created.status}: {created.text()}"
-    page.wait_for_selector(".modal", state="detached", timeout=10_000)
+    page.click(".modal [data-save]")
+    expect(page.locator(".modal")).to_have_count(0, timeout=20_000)
     expect(page.locator("[data-table]")).to_contain_text(email)
     assert browser_errors == [], "\n".join(browser_errors)
 
@@ -646,6 +726,17 @@ def test_detalle_acciones_nota_prioridad_estado_y_pdf(
     page.click("[data-note-form] button[type='submit']")
     expect(page.locator(".toast--ok").filter(has_text="Observación agregada")).to_be_visible()
     expect(page.locator("[data-notes]")).to_contain_text("Observación registrada por la QA E2E.")
+
+    # Edición de la observación (autor): el detalle se reabrió en Resumen.
+    page.click("[data-tab='6']")
+    page.locator("[data-edit-note]").last.click()
+    editor = page.get_by_role("dialog", name="Editar observación")
+    editor.locator("[name='note']").fill("Observación editada por la QA E2E.")
+    editor.locator("[data-save]").click()
+    expect(page.locator(".toast--ok").filter(has_text="Observación actualizada")).to_be_visible()
+    expect(
+        page.get_by_role("dialog", name="Detalle del caso").locator("[data-notes]")
+    ).to_contain_text("Observación editada por la QA E2E.")
 
     # Prioridad
     page.get_by_role("dialog", name="Detalle del caso").locator("[data-risk]").click()

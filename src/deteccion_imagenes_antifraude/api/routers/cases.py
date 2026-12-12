@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import StreamingResponse
 
 from ...container import Container
+from ...domain.clock import utc_now
 from ...domain.enums import AuditAction, Role
 from ...domain.errors import NotFoundError, ValidationError
 from ...domain.models import Case, User
@@ -24,6 +25,7 @@ from ...domain.permissions import (
     EXPORT_RUN,
     REPORTS_GENERATE,
 )
+from ...domain.sla import evaluate_sla, targets_from
 from ...repositories.case_repository import CaseQuery
 from ..deps import client_meta, get_container, require
 from ..schemas import (
@@ -59,6 +61,7 @@ def _query(
     date_to: str | None,
     q: str | None,
     assigned_to: str | None,
+    image_hash: str | None,
     min_score: float | None,
     max_score: float | None,
     sort: str,
@@ -73,6 +76,7 @@ def _query(
         date_to=date_to,
         search=q,
         assigned_to=assigned_to,
+        image_hash=image_hash,
         min_score=min_score,
         max_score=max_score,
         sort=sort,
@@ -111,11 +115,22 @@ def list_cases(
             description="Alias en espanol de assigned_to",
         ),
     ] = None,
+    hash_value: Annotated[
+        str | None,
+        Query(
+            alias="hash",
+            max_length=128,
+            description=(
+                "Hash SHA-256 de la evidencia: completo (busqueda exacta) o "
+                "parcial (busqueda por contenido)"
+            ),
+        ),
+    ] = None,
     min_score: Annotated[float | None, Query(ge=0, le=1)] = None,
     max_score: Annotated[float | None, Query(ge=0, le=1)] = None,
     sort: Annotated[
-        Literal["newest", "oldest", "score_desc", "score_asc", "risk", "updated"],
-        Query(),
+        Literal["newest", "oldest", "score_desc", "score_asc", "risk", "queue", "updated"],
+        Query(description="`queue` ordena por riesgo, antiguedad y score"),
     ] = "newest",
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 25,
@@ -132,6 +147,7 @@ def list_cases(
         date_to=date_to,
         q=q,
         assigned_to=assigned_to or responsable,
+        image_hash=hash_value,
         min_score=min_score,
         max_score=max_score,
         sort=sort,
@@ -161,6 +177,9 @@ def export_cases(
     date_to: Annotated[str | None, Query(pattern=r"^\d{4}-\d{2}-\d{2}$")] = None,
     q: Annotated[str | None, Query(max_length=120)] = None,
     assigned_to: Annotated[str | None, Query(max_length=254)] = None,
+    hash_value: Annotated[
+        str | None, Query(alias="hash", max_length=128, description="Hash SHA-256 exacto o parcial")
+    ] = None,
     sort: Annotated[str, Query()] = "newest",
     user: User = Depends(require(EXPORT_RUN)),
     container: Container = Depends(get_container),
@@ -173,6 +192,7 @@ def export_cases(
         date_to=date_to,
         q=q,
         assigned_to=assigned_to,
+        image_hash=hash_value,
         min_score=None,
         max_score=None,
         sort=sort,
@@ -466,6 +486,36 @@ def create_note(
     return CaseNoteResponse(**note.as_dict())
 
 
+@router.patch(
+    "/{case_id}/notes/{note_id}",
+    response_model=CaseNoteResponse,
+    summary="Editar una observacion",
+    description=(
+        "Solo el autor de la observacion o administracion pueden editarla. La "
+        "edicion queda registrada en el historial auditable con el texto anterior "
+        "y el nuevo."
+    ),
+)
+def update_note(
+    case_id: str,
+    note_id: int,
+    payload: NoteCreateRequest,
+    request: Request,
+    user: User = Depends(require(CASES_COMMENT)),
+    container: Container = Depends(get_container),
+) -> CaseNoteResponse:
+    ip, agent = client_meta(request)
+    note = container.cases.edit_note(
+        case_id,
+        note_id,
+        payload.note,
+        user,
+        ip_address=ip,
+        user_agent=agent,
+    )
+    return CaseNoteResponse(**note.as_dict())
+
+
 @router.get(
     "/{case_id}/audit",
     response_model=list[AuditEventResponse],
@@ -499,11 +549,24 @@ def case_report(
 
 
 def _detail(case: Case, container: Container) -> CaseDetail:
+    settings = container.settings
     detail = {
         **case.as_detail(),
         "notes": [note.as_dict() for note in container.cases.notes(case.id)],
         "history": [event.as_dict() for event in container.cases.history(case.id)],
         "image_url": f"/api/cases/{case.id}/image" if case.original_path else None,
         "heatmap_url": f"/api/cases/{case.id}/heatmap" if case.heatmap_path else None,
+        "sla": evaluate_sla(
+            created_at=case.created_at,
+            assigned_at=case.assigned_at,
+            closed_at=case.closed_at,
+            now=utc_now(),
+            targets=targets_from(
+                assignment_minutes=settings.sla_assignment_minutes,
+                review_hours=settings.sla_review_hours,
+                close_hours=settings.sla_close_hours,
+            ),
+        ),
+        "activation": container.analysis.activation_summary(case),
     }
     return CaseDetail(**detail)

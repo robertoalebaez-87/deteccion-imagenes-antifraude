@@ -14,6 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 from PIL import Image, UnidentifiedImageError
 
 from ..cases import case_id, priority_for
@@ -25,6 +26,7 @@ from ..domain.models import Case, User
 from ..domain.permissions import can_be_responsible
 from ..entities import Configuration, EvaluationOutcome
 from ..explain import build_case_explanation
+from ..heatmap import summarize_activation
 from ..inference import evaluate_and_audit, saliency_overlay
 from ..infrastructure.storage import CaseStorage
 from ..repositories.case_repository import CaseRepository
@@ -170,6 +172,7 @@ class AnalysisService:
                 created_by_name=actor.full_name,
                 assigned_to=responsible.email,
                 assigned_to_name=responsible.full_name,
+                assigned_at=utc_now(),
                 latency_ms=latency_ms,
                 evidence_source=evidence_source,
                 source_url=source_url if evidence_source is EvidenceSource.URL else None,
@@ -213,6 +216,22 @@ class AnalysisService:
             raise ValidationError(f"la imagen supera el limite de {limit_mb} MB")
         _ensure_reasonable_pixels(payload)
         return ".jpg" if suffix == ".jpeg" else suffix
+
+    def activation_summary(self, case: Case) -> dict[str, Any]:
+        """Regiones y concentracion del mapa de calor ya almacenado.
+
+        Solo describe la activacion del modelo para priorizar la revision: no
+        emite conclusiones forenses.
+        """
+        payload = self._storage.read(case.heatmap_path)
+        if not payload:
+            return {"available": False}
+        try:
+            with Image.open(io.BytesIO(payload)) as image:
+                rgba = np.asarray(image.convert("RGBA"))
+        except Exception:
+            return {"available": False}
+        return summarize_activation(rgba)
 
     def _ensure_not_duplicate(self, image_hash: str) -> None:
         """Bloquea el alta si el SHA-256 ya existe, salvo confirmacion explicita."""

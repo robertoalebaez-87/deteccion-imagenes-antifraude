@@ -86,7 +86,7 @@ class Container:
             saliency=saliency,
             **analysis_kwargs,
         )
-        dashboard = DashboardService(cases_repository)
+        dashboard = DashboardService(cases_repository, resolved)
         mailer = SmtpMailer(resolved)
         reports = ReportService(
             cases=cases,

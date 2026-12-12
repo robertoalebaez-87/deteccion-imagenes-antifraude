@@ -71,9 +71,12 @@ def _fake_saliency(path: Path) -> None:
     return None
 
 
-def _image_bytes() -> bytes:
+def _image_bytes(
+    size: tuple[int, int] = (512, 512),
+    color: tuple[int, int, int] = (118, 92, 74),
+) -> bytes:
     buffer = io.BytesIO()
-    Image.new("RGB", (512, 512), (118, 92, 74)).save(buffer, format="JPEG")
+    Image.new("RGB", size, color).save(buffer, format="JPEG")
     return buffer.getvalue()
 
 
@@ -200,13 +203,15 @@ def analyze(
     name: str = "evidencia.jpg",
     assigned_to: str = ADMIN_EMAIL,
     confirm_duplicate: bool = False,
+    payload: bytes | None = None,
 ) -> dict:
+    content = payload if payload is not None else _image_bytes()
     data = {"assigned_to": assigned_to}
     if confirm_duplicate:
         data["confirm_duplicate"] = "true"
     response = client.post(
         "/api/analyze",
-        files={"image": (name, _image_bytes(), "image/jpeg")},
+        files={"image": (name, content, "image/jpeg")},
         data=data,
     )
     if response.status_code == 409 and not confirm_duplicate:
@@ -214,7 +219,7 @@ def analyze(
         data["confirm_duplicate"] = "true"
         response = client.post(
             "/api/analyze",
-            files={"image": (name, _image_bytes(), "image/jpeg")},
+            files={"image": (name, content, "image/jpeg")},
             data=data,
         )
     assert response.status_code == 200, response.text
@@ -886,6 +891,122 @@ def test_cases_filter_by_responsible(client: TestClient) -> None:
     assert {ANALYST, SUPERVISOR, ADMIN_EMAIL} <= emails
     assert AUDITOR not in emails
     assert SUPPORT not in emails
+
+
+def test_cases_search_by_hash_exact_and_partial(client: TestClient) -> None:
+    # Arrange: dos evidencias distintas generan hashes distintos.
+    login(client)
+    first = analyze(client)["case"]
+    second = analyze(client, payload=_image_bytes(size=(64, 64)))["case"]
+    digest = first["image_hash"]
+    assert digest != second["image_hash"]
+
+    # Act
+    exact = client.get("/api/cases", params={"hash": digest})
+    prefix = client.get("/api/cases", params={"hash": digest[:12]})
+    middle = client.get("/api/cases", params={"hash": digest[20:40]})
+    prefixed = client.get("/api/cases", params={"hash": f"sha256:{digest[:12]}"})
+    unknown = client.get("/api/cases", params={"hash": "0" * 64})
+    combined = client.get(
+        "/api/cases",
+        params={"hash": digest[:12], "assigned_to": ADMIN_EMAIL, "status": "in_review"},
+    )
+    exported = client.get("/api/cases/export", params={"hash": digest[:12]})
+
+    # Assert: el hash completo es exacto; los fragmentos son parciales.
+    assert [item["id"] for item in exact.json()["items"]] == [first["id"]]
+    assert [item["id"] for item in prefix.json()["items"]] == [first["id"]]
+    assert [item["id"] for item in middle.json()["items"]] == [first["id"]]
+    assert [item["id"] for item in prefixed.json()["items"]] == [first["id"]]
+    assert unknown.json()["total"] == 0
+    assert [item["id"] for item in combined.json()["items"]] == [first["id"]]
+    assert first["id"] in exported.text
+    assert second["id"] not in exported.text
+
+
+def test_note_can_be_edited_by_author_or_admin(client: TestClient) -> None:
+    # Arrange
+    login(client)
+    _team(client)
+    case_id = analyze(client, assigned_to=ANALYST)["case"]["id"]
+    _switch(client, ANALYST)
+    created = client.post(
+        f"/api/cases/{case_id}/notes", json={"note": "Primera version del hallazgo."}
+    )
+    assert created.status_code == 201
+    note_id = created.json()["id"]
+
+    # Act: el autor corrige su observacion.
+    edited = client.patch(
+        f"/api/cases/{case_id}/notes/{note_id}",
+        json={"note": "Version corregida del hallazgo."},
+    )
+
+    # Assert
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["note"] == "Version corregida del hallazgo."
+    assert edited.json()["is_edited"] is True
+    assert edited.json()["edited_by"] == ANALYST
+
+    # Otra persona sin ser administracion no puede editarla.
+    _switch(client, SUPERVISOR)
+    denied = client.patch(f"/api/cases/{case_id}/notes/{note_id}", json={"note": "Intento ajeno."})
+    assert denied.status_code == 403
+
+    # Administracion puede corregir cualquier observacion.
+    _switch(client, ADMIN_EMAIL, ADMIN_PASSWORD)
+    admin_edit = client.patch(
+        f"/api/cases/{case_id}/notes/{note_id}", json={"note": "Ajuste de administracion."}
+    )
+    assert admin_edit.status_code == 200
+    assert admin_edit.json()["edited_by"] == ADMIN_EMAIL
+
+    history = client.get(f"/api/cases/{case_id}/audit").json()
+    assert any(event["action"] == "case.note_edited" for event in history)
+
+
+def test_dashboard_operativo_con_sla_y_por_responsable(client: TestClient) -> None:
+    # Arrange
+    login(client)
+    _team(client)
+    case_id = analyze(client, assigned_to=ANALYST)["case"]["id"]
+
+    # Act
+    body = client.get("/api/dashboard").json()
+
+    # Assert
+    assert body["kpis"]["assigned"] == 1
+    assert body["kpis"]["pending"] == 1
+    assert body["sla"]["targets"]["assignment_minutes"] == 60
+    assert body["sla"]["targets"]["review_hours"] == 24
+    assert body["sla"]["targets"]["close_hours"] == 72
+    assert body["sla"]["open"]["ok"] == 1
+    assert body["by_responsible"][0]["email"] == ANALYST
+    assert body["by_responsible"][0]["active"] == 1
+    assert body["by_responsible"][0]["resolved"] == 0
+
+    # Cierre validado: el responsable acumula un caso resuelto.
+    _switch(client, ANALYST)
+    _close(client, case_id)
+    _switch(client, AUDITOR)
+    validated = client.post(f"/api/cases/{case_id}/validate", json={"confirmed": True})
+    assert validated.status_code == 200
+    body = client.get("/api/dashboard").json()
+    assert body["kpis"]["definitive"] == 1
+    assert body["by_responsible"][0]["resolved"] == 1
+    assert body["by_responsible"][0]["resolution_rate"] == 1.0
+
+
+def test_queue_sort_orders_by_risk_and_age(client: TestClient) -> None:
+    # Arrange: mismo riesgo y score; la antigüedad define el orden.
+    login(client)
+    ids = [analyze(client)["case"]["id"] for _ in range(3)]
+
+    # Act
+    queue = client.get("/api/cases", params={"sort": "queue"}).json()["items"]
+
+    # Assert
+    assert [item["id"] for item in queue] == ids
 
 
 def test_only_admin_manages_users(client: TestClient) -> None:

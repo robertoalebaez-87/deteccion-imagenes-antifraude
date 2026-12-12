@@ -153,6 +153,9 @@ class CaseNoteResponse(BaseModel):
     author_name: str
     note: str
     created_at: str
+    edited_at: str | None = None
+    edited_by: str | None = None
+    is_edited: bool = False
 
 
 class AuditEventResponse(BaseModel):
@@ -200,6 +203,8 @@ class CaseDetail(CaseSummary):
     history: list[AuditEventResponse] = Field(default_factory=list)
     image_url: str | None = None
     heatmap_url: str | None = None
+    sla: dict[str, Any] = Field(default_factory=dict)
+    activation: dict[str, Any] = Field(default_factory=dict)
 
 
 class CaseListResponse(BaseModel):
@@ -338,6 +343,8 @@ class DashboardResponse(BaseModel):
     score_bin_labels: list[str]
     daily: list[dict[str, Any]]
     monthly: list[dict[str, Any]]
+    sla: dict[str, Any] = Field(default_factory=dict)
+    by_responsible: list[dict[str, Any]] = Field(default_factory=list)
     recent_cases: list[CaseSummary]
 
 

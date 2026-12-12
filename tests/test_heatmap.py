@@ -9,7 +9,11 @@ from __future__ import annotations
 
 import numpy as np
 
-from deteccion_imagenes_antifraude.heatmap import PALETTE, colorize_saliency
+from deteccion_imagenes_antifraude.heatmap import (
+    PALETTE,
+    colorize_saliency,
+    summarize_activation,
+)
 
 
 def test_sin_senal_devuelve_transparencia() -> None:
@@ -71,3 +75,22 @@ def test_la_paleta_termina_en_marfil_opaco() -> None:
     assert position == 1.0
     assert color[3] >= 220
     assert color[0] >= 240 and color[1] >= 230 and color[2] >= 200
+
+
+def test_resumen_de_activacion_identifica_region_y_concentracion() -> None:
+    heat = np.zeros((30, 30), dtype=np.float32)
+    heat[2:10, 2:10] = 1.0  # esquina superior izquierda
+
+    summary = summarize_activation(colorize_saliency(heat))
+
+    assert summary["available"] is True
+    assert summary["regions"][0]["position"] == "superior izquierda"
+    assert summary["regions"][0]["share"] > 0.5
+    assert 0 < summary["concentration"] <= 1
+    assert 0 < summary["active_area"] < 1
+
+
+def test_resumen_de_activacion_sin_senal() -> None:
+    summary = summarize_activation(np.zeros((4, 4, 4), dtype=np.uint8))
+
+    assert summary == {"available": False}

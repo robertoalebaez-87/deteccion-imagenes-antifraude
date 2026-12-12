@@ -51,6 +51,11 @@ _SORT_CLAUSES = {
         "CASE risk_level WHEN 'critical' THEN 0 WHEN 'high' THEN 1 "
         "WHEN 'medium' THEN 2 ELSE 3 END ASC, created_at DESC"
     ),
+    # Cola inteligente: prioridad por riesgo, luego antiguedad y score.
+    "queue": (
+        "CASE risk_level WHEN 'critical' THEN 0 WHEN 'high' THEN 1 "
+        "WHEN 'medium' THEN 2 ELSE 3 END ASC, created_at ASC, score DESC"
+    ),
     "updated": "updated_at DESC",
 }
 
@@ -66,6 +71,7 @@ class CaseQuery:
     date_to: str | None = None
     search: str | None = None
     assigned_to: str | None = None
+    image_hash: str | None = None
     min_score: float | None = None
     max_score: float | None = None
     sort: str = "newest"
@@ -99,8 +105,8 @@ class CaseRepository:
                     image_size_bytes, image_width, image_height, model_version,
                     source, low_confidence, recommendation, audit_line,
                     retention_days, created_by, created_by_name, assigned_to,
-                    assigned_to_name, latency_ms, resolution, closed_at, closed_by,
-                    closed_by_role, decision, decision_by, decision_by_name,
+                    assigned_to_name, assigned_at, latency_ms, resolution, closed_at,
+                    closed_by, closed_by_role, decision, decision_by, decision_by_name,
                     decision_at, audit_validation, audit_validated_by,
                     audit_validated_by_name, audit_validated_at,
                     audit_validation_note, evidence_source, source_url,
@@ -109,7 +115,7 @@ class CaseRepository:
                 ) VALUES (
                     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                    ?, ?, ?, ?, ?, ?
+                    ?, ?, ?, ?, ?, ?, ?
                 )
                 """,
                 (
@@ -137,6 +143,7 @@ class CaseRepository:
                     case.created_by_name,
                     case.assigned_to,
                     case.assigned_to_name,
+                    to_iso(case.assigned_at),
                     case.latency_ms,
                     case.resolution,
                     to_iso(case.closed_at),
@@ -251,10 +258,11 @@ class CaseRepository:
             connection.execute(
                 """
                 UPDATE cases
-                   SET assigned_to = ?, assigned_to_name = ?, updated_at = ?
+                   SET assigned_to = ?, assigned_to_name = ?, updated_at = ?,
+                       assigned_at = COALESCE(assigned_at, ?)
                  WHERE id = ?
                 """,
-                (email, full_name, to_iso(updated_at), case_id),
+                (email, full_name, to_iso(updated_at), to_iso(updated_at), case_id),
             )
             connection.commit()
         return self.get(case_id)
@@ -294,17 +302,33 @@ class CaseRepository:
                 "SELECT * FROM case_notes WHERE case_id = ? ORDER BY created_at ASC",
                 (case_id,),
             ).fetchall()
-        return [
-            CaseNote(
-                id=int(row["id"]),
-                case_id=str(row["case_id"]),
-                author=str(row["author"]),
-                author_name=str(row["author_name"]),
-                note=str(row["note"]),
-                created_at=parse_iso(row["created_at"]) or datetime.min,
+        return [_note_from_row(row) for row in rows]
+
+    def get_note(self, note_id: int) -> CaseNote | None:
+        with self._database.connect() as connection:
+            row = connection.execute("SELECT * FROM case_notes WHERE id = ?", (note_id,)).fetchone()
+        return _note_from_row(row) if row else None
+
+    def update_note(
+        self,
+        note_id: int,
+        *,
+        note: str,
+        edited_by: str,
+        edited_at: datetime,
+    ) -> CaseNote | None:
+        """Actualiza el texto de una observacion dejando rastro de la edicion."""
+        with self._database.connect() as connection:
+            connection.execute(
+                """
+                UPDATE case_notes
+                   SET note = ?, edited_by = ?, edited_at = ?
+                 WHERE id = ?
+                """,
+                (note, edited_by, to_iso(edited_at), note_id),
             )
-            for row in rows
-        ]
+            connection.commit()
+        return self.get_note(note_id)
 
     # ----------------------------------------------------------- agregados
     def aggregates(self, query: CaseQuery) -> dict[str, Any]:
@@ -421,12 +445,22 @@ def _where(query: CaseQuery) -> tuple[str, list[Any]]:
         clauses.append("score <= ?")
         params.append(query.max_score)
     if query.search:
-        needle = f"%{query.search.strip().lower()}%"
+        needle = _like_needle(query.search)
         clauses.append(
-            "(lower(id) LIKE ? OR lower(image_filename) LIKE ? OR "
-            "lower(COALESCE(assigned_to, '')) LIKE ? OR lower(image_hash) LIKE ?)"
+            "(lower(id) LIKE ? ESCAPE '!' OR lower(image_filename) LIKE ? ESCAPE '!' "
+            "OR lower(COALESCE(assigned_to, '')) LIKE ? ESCAPE '!' "
+            "OR lower(image_hash) LIKE ? ESCAPE '!')"
         )
         params.extend([needle, needle, needle, needle])
+    if query.image_hash:
+        needle = _normalize_hash(query.image_hash)
+        if len(needle) == 64:
+            # Hash completo: igualdad exacta y uso del indice idx_cases_image_hash.
+            clauses.append("image_hash = ?")
+            params.append(needle)
+        elif needle:
+            clauses.append("image_hash LIKE ? ESCAPE '!'")
+            params.append(_like_needle(needle))
     if not clauses:
         return "", params
     return " WHERE " + " AND ".join(clauses), params
@@ -434,6 +468,20 @@ def _where(query: CaseQuery) -> tuple[str, list[Any]]:
 
 def _dump(value: dict[str, Any] | None) -> str:
     return json.dumps(value or {}, ensure_ascii=False, sort_keys=True)
+
+
+def _like_needle(value: str) -> str:
+    """Patron LIKE literal (escapa comodines) para busquedas parciales."""
+    escaped = value.strip().lower().replace("!", "!!").replace("%", "!%").replace("_", "!_")
+    return f"%{escaped}%"
+
+
+def _normalize_hash(value: str) -> str:
+    """Normaliza un hash pegado: espacios, mayusculas y prefijo `sha256:`."""
+    raw = "".join(value.split()).lower()
+    if raw.startswith("sha256:"):
+        raw = raw[len("sha256:") :]
+    return raw
 
 
 def _serialize(value: Any) -> Any:
@@ -453,6 +501,19 @@ def _loads(value: object) -> dict[str, Any]:
     except (TypeError, json.JSONDecodeError):
         return {}
     return parsed if isinstance(parsed, dict) else {}
+
+
+def _note_from_row(row: sqlite3.Row) -> CaseNote:
+    return CaseNote(
+        id=int(row["id"]),
+        case_id=str(row["case_id"]),
+        author=str(row["author"]),
+        author_name=str(row["author_name"]),
+        note=str(row["note"]),
+        created_at=parse_iso(row["created_at"]) or datetime.min,
+        edited_at=parse_iso(row["edited_at"]),
+        edited_by=str(row["edited_by"]) if row["edited_by"] else None,
+    )
 
 
 def _case_from_row(row: sqlite3.Row) -> Case:
@@ -481,6 +542,7 @@ def _case_from_row(row: sqlite3.Row) -> Case:
         created_by_name=str(row["created_by_name"]),
         assigned_to=str(row["assigned_to"]) if row["assigned_to"] else None,
         assigned_to_name=str(row["assigned_to_name"]) if row["assigned_to_name"] else None,
+        assigned_at=parse_iso(row["assigned_at"]),
         latency_ms=float(row["latency_ms"]) if row["latency_ms"] is not None else None,
         resolution=str(row["resolution"]) if row["resolution"] else None,
         closed_at=parse_iso(row["closed_at"]),

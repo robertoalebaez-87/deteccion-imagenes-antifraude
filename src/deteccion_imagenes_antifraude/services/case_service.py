@@ -410,6 +410,52 @@ class CaseService:
         )
         return created
 
+    def edit_note(
+        self,
+        case_id: str,
+        note_id: int,
+        note: str,
+        actor: User,
+        *,
+        ip_address: str | None = None,
+        user_agent: str | None = None,
+    ) -> CaseNote:
+        """Edita una observacion propia; administracion puede corregir cualquiera."""
+        self.get(case_id)
+        current = self._repository.get_note(note_id)
+        if current is None or current.case_id != case_id:
+            raise NotFoundError(f"observacion no encontrada: {note_id}")
+        if current.author != actor.email and actor.role is not Role.ADMIN:
+            raise PermissionDeniedError(
+                "solo el autor o administracion puede editar la observacion"
+            )
+        clean = " ".join(note.split())
+        if len(clean) < 3:
+            raise ValidationError("la observacion esta vacia o es demasiado corta")
+        if len(clean) > MAX_NOTE_LENGTH:
+            raise ValidationError(f"la observacion supera {MAX_NOTE_LENGTH} caracteres")
+        if clean == current.note:
+            raise ConflictError("la observacion no cambio")
+        updated = self._repository.update_note(
+            note_id,
+            note=clean,
+            edited_by=actor.email,
+            edited_at=utc_now(),
+        )
+        if updated is None:  # pragma: no cover - defensa
+            raise NotFoundError(f"observacion no encontrada: {note_id}")
+        self._audit.record(
+            AuditAction.CASE_NOTE_EDITED,
+            actor=actor,
+            case_id=case_id,
+            result="ok",
+            description="Observacion editada",
+            detail={"note_id": note_id, "before": current.note, "after": clean},
+            ip_address=ip_address,
+            user_agent=user_agent,
+        )
+        return updated
+
     def export(self, query: CaseQuery) -> list[Case]:
         return self._repository.iter_all(query)
 

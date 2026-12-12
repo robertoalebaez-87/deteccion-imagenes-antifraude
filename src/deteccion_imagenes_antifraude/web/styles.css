@@ -1011,6 +1011,45 @@ code {
   --kpi-color: var(--critical);
 }
 
+.sla-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.sla-tile {
+  display: grid;
+  gap: 2px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-left-width: 3px;
+  border-radius: 10px;
+  background: var(--paper);
+}
+
+.sla-tile b {
+  font-family: var(--serif);
+  font-size: 28px;
+  line-height: 1.1;
+}
+
+.sla-tile span:last-child {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.sla-tile--ok {
+  border-left-color: var(--ok);
+}
+
+.sla-tile--warning {
+  border-left-color: var(--warn);
+}
+
+.sla-tile--overdue {
+  border-left-color: var(--critical);
+}
+
 /* --------------------------------------------------------------- charts */
 .chart {
   width: 100%;
@@ -1256,6 +1295,23 @@ code {
   color: var(--accent);
   background: var(--accent-soft);
   border-color: #e7c3c7;
+}
+
+.badge--ok {
+  color: #255b43;
+  background: var(--ok-soft);
+  border-color: #c4ddcf;
+}
+
+.badge--warning {
+  color: #6b5307;
+  background: #f7e9bd;
+  border-color: #ecd9a1;
+}
+
+.badge--overdue {
+  color: #fff;
+  background: var(--critical);
 }
 
 .badge--confirmed_fraud {
@@ -1619,6 +1675,48 @@ code {
 
 .heatmap--compact .heatmap__base {
   max-height: 280px;
+}
+
+.heatmap-compare {
+  margin: 0;
+}
+
+.heatmap-compare__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.heatmap-compare__panel {
+  display: grid;
+  gap: 6px;
+}
+
+.heatmap-compare__stage {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #15181d;
+}
+
+.heatmap-compare__stage img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.heatmap-compare__stage--dark {
+  background: #0d0f12;
+}
+
+.heatmap-compare__panel figcaption {
+  font-size: 11.5px;
+  color: var(--muted);
+  text-align: center;
 }
 
 .heatmap__legend {
@@ -2151,7 +2249,9 @@ code {
 }
 
 @media (max-width: 720px) {
-  .grid--kpis {
+  .grid--kpis,
+  .sla-grid,
+  .heatmap-compare__grid {
     grid-template-columns: 1fr;
   }
   .user__meta,
