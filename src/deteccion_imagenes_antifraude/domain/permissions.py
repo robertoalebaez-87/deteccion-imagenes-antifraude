@@ -48,20 +48,25 @@ ALL_PERMISSIONS: frozenset[str] = frozenset(
     }
 )
 
-READ_ONLY: frozenset[str] = frozenset({CASES_READ, AUDIT_READ, DASHBOARD_READ})
-
 ROLE_PERMISSIONS: dict[Role, frozenset[str]] = {
+    # Administracion: gestion completa, incluida la clasificacion y el cierre.
     Role.ADMIN: ALL_PERMISSIONS,
-    Role.SUPERVISOR: frozenset(
+    # Soporte TI: ingesta, creacion y asignacion (solo a analistas), consulta.
+    # No cierra casos ni valida decisiones.
+    Role.SUPPORT: frozenset(
         {
             ANALYSIS_RUN,
             CASES_READ,
+            CASES_ASSIGN,
+        }
+    ),
+    # Supervisión: recibe la escalación, clasifica, cierra y reasigna.
+    Role.SUPERVISOR: frozenset(
+        {
+            CASES_READ,
             CASES_COMMENT,
             CASES_TRANSITION,
-            CASES_ESCALATE,
             CASES_DECIDE,
-            CASES_AUDIT,
-            CASES_REOPEN,
             CASES_ASSIGN,
             CASES_CHANGE_RISK,
             REPORTS_GENERATE,
@@ -71,13 +76,14 @@ ROLE_PERMISSIONS: dict[Role, frozenset[str]] = {
             EXPORT_RUN,
         }
     ),
+    # Analista: revisa, clasifica, cierra o escala con nota obligatoria.
     Role.ANALYST: frozenset(
         {
-            ANALYSIS_RUN,
             CASES_READ,
             CASES_COMMENT,
             CASES_TRANSITION,
-            CASES_AUDIT,
+            CASES_ESCALATE,
+            CASES_DECIDE,
             REPORTS_GENERATE,
             REPORTS_SEND,
             AUDIT_READ,
@@ -85,25 +91,36 @@ ROLE_PERMISSIONS: dict[Role, frozenset[str]] = {
             EXPORT_RUN,
         }
     ),
-    Role.AUDITOR: READ_ONLY | {REPORTS_GENERATE},
+    # Auditor: autoridad final; valida (confirma o rechaza) los cierres.
+    Role.AUDITOR: frozenset(
+        {
+            CASES_READ,
+            CASES_COMMENT,
+            CASES_AUDIT,
+            REPORTS_GENERATE,
+            AUDIT_READ,
+            DASHBOARD_READ,
+            EXPORT_RUN,
+        }
+    ),
 }
 
-# Transiciones permitidas por estado destino. La autorizacion fina por rol se
-# valida ademas en `CaseService.transition`.
+# Flujo vigente: el caso nace asignado a un analista (in_review).
+#   in_review -> escalated | closed      (analista decide o escala)
+#   escalated -> closed                 (supervisor decide y cierra)
+#   returned  -> escalated | closed     (nueva revisión tras rechazo del auditor)
+#   definitive -> in_review             (reapertura, solo administración)
 ALLOWED_TRANSITIONS: dict[str, tuple[str, ...]] = {
-    "pending": ("in_review",),
-    "in_review": ("audit", "escalated", "confirmed_fraud", "discarded"),
-    "audit": ("in_review", "escalated", "confirmed_fraud", "discarded"),
-    "escalated": ("audit", "confirmed_fraud", "discarded", "in_review"),
-    # Reapertura: un caso cerrado vuelve a revision humana.
-    "confirmed_fraud": ("in_review",),
-    "discarded": ("in_review",),
+    # La asignación obligatoria es la que inicia la revisión (pending -> in_review).
+    "pending": (),
+    "in_review": ("escalated", "closed"),
+    "escalated": ("closed",),
+    "returned": ("escalated", "closed"),
+    # Un cierre espera la validación del auditor (endpoint /validate).
+    "closed": (),
+    # La reapertura se valida por permiso `cases:reopen` (solo administración).
+    "definitive": ("in_review",),
 }
-
-# El analista puede iniciar la revision, devolver un caso escalado a revision y
-# solicitar auditoria cuando duda de la imagen; escalar, decidir y reabrir son
-# actos de supervision.
-ANALYST_TRANSITIONS: frozenset[str] = frozenset({"in_review", "audit"})
 
 
 def permissions_for(role: Role | str) -> frozenset[str]:
@@ -114,3 +131,12 @@ def permissions_for(role: Role | str) -> frozenset[str]:
 def has_permission(role: Role | str, permission: str) -> bool:
     """Indica si un rol posee un permiso concreto."""
     return permission in permissions_for(role)
+
+
+def can_be_responsible(actor_role: Role, target_role: Role) -> bool:
+    """Regla unica de responsables: Soporte TI solo asigna a analistas."""
+    if target_role in (Role.AUDITOR, Role.SUPPORT):
+        return False
+    if actor_role is Role.SUPPORT:
+        return target_role is Role.ANALYST
+    return True

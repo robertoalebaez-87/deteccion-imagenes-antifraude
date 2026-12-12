@@ -241,7 +241,9 @@ def test_login_is_rate_limited_after_five_failures(client: TestClient) -> None:
 def test_case_image_is_private_and_not_sniffable(client: TestClient) -> None:
     _login(client)
     analyzed = client.post(
-        "/api/analyze", files={"image": ("evidencia.jpg", _image_bytes(), "image/jpeg")}
+        "/api/analyze",
+        files={"image": ("evidencia.jpg", _image_bytes(), "image/jpeg")},
+        data={"assigned_to": ADMIN_EMAIL},
     )
     assert analyzed.status_code == 200, analyzed.text
     case_id = analyzed.json()["case"]["id"]

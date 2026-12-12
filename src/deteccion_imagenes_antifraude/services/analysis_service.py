@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import secrets
 import tempfile
@@ -9,22 +10,28 @@ import time
 import warnings
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 from PIL import Image, UnidentifiedImageError
 
 from ..cases import case_id, priority_for
 from ..config import load_config
-from ..domain.clock import utc_now
-from ..domain.enums import CaseResult, CaseStatus, RiskLevel
-from ..domain.errors import ValidationError
+from ..domain.clock import to_iso, utc_now
+from ..domain.enums import CaseResult, CaseStatus, EvidenceSource, RiskLevel, Role
+from ..domain.errors import ConflictError, ValidationError
 from ..domain.models import Case, User
+from ..domain.permissions import can_be_responsible
 from ..entities import Configuration, EvaluationOutcome
 from ..explain import build_case_explanation
+from ..heatmap import summarize_activation
 from ..inference import evaluate_and_audit, saliency_overlay
 from ..infrastructure.storage import CaseStorage
+from ..perceptual import perceptual_hash
 from ..repositories.case_repository import CaseRepository
+from ..repositories.user_repository import UserRepository
 from ..settings import Settings
 from .case_service import CaseService
 from .detection_service import DetectionService
@@ -50,6 +57,7 @@ class AnalysisService:
         settings: Settings,
         cases: CaseService,
         case_repository: CaseRepository,
+        users: UserRepository,
         storage: CaseStorage,
         detection: DetectionService | None = None,
         evaluator: Evaluator | None = None,
@@ -61,6 +69,7 @@ class AnalysisService:
         self._settings = settings
         self._cases = cases
         self._case_repository = case_repository
+        self._users = users
         self._storage = storage
         self._detection = detection or DetectionService()
         self._evaluator = evaluator or evaluate_and_audit
@@ -76,12 +85,26 @@ class AnalysisService:
         filename: str,
         content_type: str,
         actor: User,
+        assigned_to: str | None = None,
         tau: float | None = None,
+        evidence_source: EvidenceSource = EvidenceSource.LOCAL,
+        source_url: str | None = None,
+        downloaded_at: datetime | None = None,
+        confirm_duplicate: bool = False,
         ip_address: str | None = None,
         user_agent: str | None = None,
     ) -> dict[str, Any]:
-        """Valida, evalua, persiste evidencia y crea el caso."""
+        """Valida, evalua, persiste evidencia y crea el caso asignado.
+
+        El SHA-256 se calcula antes de invocar al modelo: si la evidencia ya
+        existe y el usuario no confirmo explicitamente, se rechaza el alta.
+        """
         suffix = self._validate(filename, content_type, payload)
+        responsible = self._resolve_responsible(assigned_to, actor)
+        image_hash = hashlib.sha256(payload).hexdigest()
+        phash = _perceptual_hash(payload)
+        if not confirm_duplicate:
+            self._ensure_not_duplicate(image_hash)
         config = self._config_loader()
         if tau is not None:
             if not 0.0 <= tau <= 1.0:
@@ -130,7 +153,7 @@ class AnalysisService:
                 id=resolved_id,
                 created_at=evaluation.created_at,
                 updated_at=utc_now(),
-                status=CaseStatus.PENDING,
+                status=CaseStatus.IN_REVIEW,
                 risk_level=risk,
                 result=CaseResult(evaluation.label),
                 score=evaluation.score,
@@ -149,7 +172,14 @@ class AnalysisService:
                 retention_days=evaluation.retention_days,
                 created_by=actor.email,
                 created_by_name=actor.full_name,
+                assigned_to=responsible.email,
+                assigned_to_name=responsible.full_name,
+                assigned_at=utc_now(),
                 latency_ms=latency_ms,
+                evidence_source=evidence_source,
+                source_url=source_url if evidence_source is EvidenceSource.URL else None,
+                downloaded_at=(downloaded_at if evidence_source is EvidenceSource.URL else None),
+                perceptual_hash=phash,
                 metadata=metadata,
                 detections=detections,
                 explanation=explanation,
@@ -190,6 +220,66 @@ class AnalysisService:
         _ensure_reasonable_pixels(payload)
         return ".jpg" if suffix == ".jpeg" else suffix
 
+    def activation_summary(self, case: Case) -> dict[str, Any]:
+        """Regiones y concentracion del mapa de calor ya almacenado.
+
+        Solo describe la activacion del modelo para priorizar la revision: no
+        emite conclusiones forenses.
+        """
+        payload = self._storage.read(case.heatmap_path)
+        if not payload:
+            return {"available": False}
+        try:
+            with Image.open(io.BytesIO(payload)) as image:
+                rgba = np.asarray(image.convert("RGBA"))
+        except Exception:
+            return {"available": False}
+        return summarize_activation(rgba)
+
+    def _ensure_not_duplicate(self, image_hash: str) -> None:
+        """Bloquea el alta si el SHA-256 ya existe, salvo confirmacion explicita."""
+        duplicate = self._case_repository.find_by_hash(image_hash)
+        if duplicate is None:
+            return
+        matches = self._case_repository.count_by_hash(image_hash)
+        raise ConflictError(
+            "ya existe un caso con la misma evidencia (SHA-256); confirma para crear otro caso",
+            details={
+                "duplicate": {
+                    "case_id": duplicate.id,
+                    "created_at": to_iso(duplicate.created_at),
+                    "assigned_to": duplicate.assigned_to,
+                    "assigned_to_name": duplicate.assigned_to_name,
+                    "result": duplicate.result.value,
+                    "result_label": duplicate.result.label,
+                    "status": duplicate.status.value,
+                    "status_label": duplicate.status.label,
+                },
+                "matches": matches,
+            },
+        )
+
+    def _resolve_responsible(self, assigned_to: str | None, actor: User) -> User:
+        """Resuelve el responsable obligatorio del caso recien analizado.
+
+        Soporte TI solo puede asignar casos a analistas; el resto de roles que
+        crean casos (administracion y supervision) no pueden dejar el caso en
+        manos de un auditor ni de soporte, que no revisan casos.
+        """
+        email = (assigned_to or "").strip().lower()
+        if not email:
+            raise ValidationError("debes asignar un responsable antes de crear el caso")
+        target = self._users.get_by_email(email)
+        if target is None or not target.is_active:
+            raise ValidationError("el responsable asignado no existe o esta inactivo")
+        if not can_be_responsible(actor.role, target.role):
+            if actor.role is Role.SUPPORT:
+                raise ValidationError("soporte TI solo puede asignar casos a analistas")
+            raise ValidationError(
+                f"el rol {target.role.label.lower()} no puede ser responsable de un caso"
+            )
+        return target
+
     def _unique_case_id(self, base: str) -> str:
         if not self._case_repository.exists(base):
             return base
@@ -212,6 +302,15 @@ def _ensure_reasonable_pixels(payload: bytes) -> None:
     if width * height > _MAX_PIXELS:
         megapixels = _MAX_PIXELS // 1_000_000
         raise ValidationError(f"la imagen supera el limite de {megapixels} megapixeles")
+
+
+def _perceptual_hash(payload: bytes) -> str | None:
+    """Huella perceptual de la evidencia; su fallo nunca bloquea el caso."""
+    try:
+        with Image.open(io.BytesIO(payload)) as image:
+            return perceptual_hash(image)
+    except Exception:
+        return None
 
 
 def _display_name(filename: str) -> str:

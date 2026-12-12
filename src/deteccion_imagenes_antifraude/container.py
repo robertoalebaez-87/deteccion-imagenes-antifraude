@@ -10,10 +10,14 @@ from typing import Any
 from .db.database import Database
 from .infrastructure.mailer import SmtpMailer
 from .infrastructure.storage import CaseStorage
+from .infrastructure.url_fetcher import UrlImageFetcher
+from .repositories.analytics_repository import AnalyticsRepository
 from .repositories.audit_repository import AuditRepository
 from .repositories.case_repository import CaseRepository
 from .repositories.user_repository import UserRepository
 from .services.analysis_service import AnalysisService, Evaluator, Saliency
+from .services.analytics_export_service import AnalyticsExportService
+from .services.analytics_service import AnalyticsService
 from .services.audit_service import AuditService
 from .services.auth_service import AuthService
 from .services.case_service import CaseService
@@ -32,13 +36,17 @@ class Container:
     users: UserRepository
     cases_repository: CaseRepository
     audit_repository: AuditRepository
+    analytics_repository: AnalyticsRepository
     audit: AuditService
     auth: AuthService
     cases: CaseService
     storage: CaseStorage
+    url_fetcher: UrlImageFetcher
     detection: DetectionService
     analysis: AnalysisService
     dashboard: DashboardService
+    analytics: AnalyticsService
+    analytics_export: AnalyticsExportService
     mailer: SmtpMailer
     reports: ReportService
 
@@ -51,6 +59,7 @@ class Container:
         saliency: Saliency | None = None,
         metadata_analyzer: Callable[[Path], dict[str, Any]] | None = None,
         forensics_analyzer: Callable[[Path], dict[str, Any]] | None = None,
+        url_fetcher: UrlImageFetcher | None = None,
     ) -> Container:
         resolved = settings or load_settings()
         resolved.ensure_directories()
@@ -58,10 +67,15 @@ class Container:
         users = UserRepository(database)
         cases_repository = CaseRepository(database)
         audit_repository = AuditRepository(database)
+        analytics_repository = AnalyticsRepository(database)
         audit = AuditService(audit_repository)
         auth = AuthService(users, audit, resolved)
         cases = CaseService(cases_repository, users, audit)
         storage = CaseStorage(resolved.storage_dir)
+        fetcher = url_fetcher or UrlImageFetcher(
+            max_bytes=resolved.max_upload_bytes,
+            timeout=resolved.url_fetch_timeout_seconds,
+        )
         detection = DetectionService()
         analysis_kwargs: dict[str, Any] = {}
         if metadata_analyzer is not None:
@@ -72,13 +86,16 @@ class Container:
             settings=resolved,
             cases=cases,
             case_repository=cases_repository,
+            users=users,
             storage=storage,
             detection=detection,
             evaluator=evaluator,
             saliency=saliency,
             **analysis_kwargs,
         )
-        dashboard = DashboardService(cases_repository)
+        dashboard = DashboardService(cases_repository, resolved)
+        analytics = AnalyticsService(analytics_repository, cases_repository, resolved)
+        analytics_export = AnalyticsExportService()
         mailer = SmtpMailer(resolved)
         reports = ReportService(
             cases=cases,
@@ -93,13 +110,17 @@ class Container:
             users=users,
             cases_repository=cases_repository,
             audit_repository=audit_repository,
+            analytics_repository=analytics_repository,
             audit=audit,
             auth=auth,
             cases=cases,
             storage=storage,
+            url_fetcher=fetcher,
             detection=detection,
             analysis=analysis,
             dashboard=dashboard,
+            analytics=analytics,
+            analytics_export=analytics_export,
             mailer=mailer,
             reports=reports,
         )

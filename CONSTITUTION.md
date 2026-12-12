@@ -48,7 +48,12 @@ automáticos) derivadas del score sin intervención humana explícita.
 
 ### Dentro del alcance
 
-- Ingesta y preprocesamiento básico de imágenes.
+- Ingesta y preprocesamiento básico de imágenes, por archivo local o por **URL http(s)**
+  con protección anti-SSRF (sin redes privadas ni direcciones reservadas), timeout y
+  límite de tamaño.
+- **Trazabilidad de evidencia:** hash SHA-256 en base de datos, tipo de fuente
+  (archivo local / URL externa), URL original, fecha de descarga, nombre y tamaño, con
+  **detección de duplicados** que exige confirmación explícita para continuar.
 - Clasificación Real/Fake con **score calibrado en [0, 1]** y umbrales configurables.
 - Registro **auditable** por inferencia: hash de la imagen, versión del modelo, umbral y
   marca de tiempo.
@@ -58,8 +63,16 @@ automáticos) derivadas del score sin intervención humana explícita.
 - **No retención de imágenes en disco:** el motor de scoring procesa la imagen en memoria
   y **no persiste la imagen original**; solo se conserva su hash SHA-256 y los metadatos
   auditables en el registro (`audit.jsonl`).
-- Autenticación por roles (Administrador, Supervisor, Analista, Auditor) y API REST
-  documentada con OpenAPI.
+- Autenticación por roles (Administrador, Soporte TI, Supervisor, Analista, Auditor) y
+  API REST documentada con OpenAPI.
+- Gestión de casos con **clasificación humana obligatoria (Real/Fake)** al cerrar y
+  **validación final del auditor** (confirmación con cierre definitivo o devolución
+  motivada).
+- **Inteligencia operativa tipo Power BI/Fabric:** tableros multipágina (Resumen,
+  Operación, Riesgo, Auditoría, Analítica IA, Casos y Tendencias) con filtros globales,
+  drill-through al caso, exportación de visualizaciones, vistas guardadas y reportes
+  ejecutivos en PDF, Excel y CSV. El score solo prioriza la revisión; las métricas
+  supervisadas usan la clasificación humana como referencia.
 
 ### Fuera del alcance (por ahora)
 
@@ -81,8 +94,9 @@ automáticos) derivadas del score sin intervención humana explícita.
 | **API** | [FastAPI](https://fastapi.tiangolo.com/) + Uvicorn (ASGI, OpenAPI) |
 | **Persistencia** | SQLite (stdlib `sqlite3`) con migraciones SQL versionadas en `db/migrations/` |
 | **Autenticación** | PyJWT (HS256) + cookie HttpOnly; contraseñas con `scrypt` |
-| **Reportes** | `fpdf2` (PDF) + `smtplib` (correo) |
+| **Reportes** | `fpdf2` (PDF), `openpyxl` (Excel) + `smtplib` (correo) |
 | **Frontend** | SPA vanilla (ES modules, SVG, CSS) servida por FastAPI |
+| **Visualización BI** | ECharts, ApexCharts y Plotly servidos localmente desde `web/vendor/` (CSP `script-src 'self'`) |
 | **Testing** | [`pytest`](https://docs.pytest.org/) |
 | **E2E de interfaz** | [Playwright](https://playwright.dev/) + Chromium |
 | **Linting / Formato** | [Ruff](https://docs.astral.sh/ruff/) |
@@ -102,11 +116,11 @@ deteccion-imagenes-antifraude/
 ├── src/deteccion_imagenes_antifraude/  # código del paquete (src-layout)
 │   ├── api/                 # FastAPI: app, routers, DTOs y dependencias
 │   ├── domain/              # entidades, enums, permisos y errores (sin I/O)
-│   ├── repositories/        # acceso a datos (SQLite)
-│   ├── services/            # casos de uso: análisis, auth, casos, reportes, tablero
+│   ├── repositories/        # acceso a datos (SQLite), incluido analytics_repository
+│   ├── services/            # casos de uso: análisis, auth, casos, reportes, tablero y analítica
 │   ├── infrastructure/      # storage de evidencia y correo SMTP
 │   ├── db/                  # conexión y migraciones SQL versionadas
-│   ├── web/                 # SPA vanilla (HTML, CSS, JS)
+│   ├── web/                 # SPA vanilla (HTML, CSS, JS y vendor de visualización)
 │   ├── container.py         # raíz de composición (inyección manual)
 │   ├── heatmap.py           # colorización del mapa de saliencia
 │   ├── settings.py          # configuración de la plataforma
@@ -160,6 +174,10 @@ externa importa `api`; el dominio no importa FastAPI ni SQLite. La raíz de comp
     sintéticas) que las señales no respalden.
   - **Autorización centralizada:** los permisos viven en `domain/permissions.py`; la API
     los aplica con `require(...)` y la UI los oculta con la misma matriz.
+  - **Flujo de casos:** analista clasifica y cierra o escala con nota; supervisor
+    clasifica y cierra; todo cierre queda pendiente de validación del auditor, quien
+    confirma (cierre definitivo) o devuelve con motivo. Soporte TI solo ingesta y
+    asigna a analistas. Cada acción se registra con actor, fecha y detalle.
   - **Seguridad verificable:** ingesta (bytes, formato real y tope de 40 MP), sesión,
     evidencia (`private, no-store`), secretos (`0600`) y CORS tienen prueba; los
     hallazgos y riesgos residuales viven en `docs/seguridad/`.
@@ -186,6 +204,7 @@ Comandos disponibles (`make`):
 | `make dev` | Sincroniza el entorno e instala hooks de pre-commit. |
 | `make check` | Lint + formato + pruebas. |
 | `make test-e2e` | Pruebas E2E de la SPA con Chromium/Playwright. |
+| `make shots` | Capturas E2E de todas las vistas (escritorio y móvil) en `.deteccion/qa/`. |
 | `make serve` | Levanta la plataforma en `http://127.0.0.1:8000`. |
 | `make serve PORT=8080` | Levanta la plataforma en otro puerto. |
 | `make run IMAGEN=...` | Evalúa una imagen por CLI. |
@@ -246,6 +265,12 @@ git push
 | 2026-12-08 | Estados `audit` y reapertura con permisos `cases:audit`/`cases:reopen`, motivo obligatorio y evento auditable | Permite escalar dudas al auditor y corregir cierres sin perder trazabilidad |
 | 2026-12-08 | Visor de evidencia con la foto limpia y mapa de calor a demanda (0 % inicial) | La imagen original no queda tapada; el calor se revela con el control de intensidad |
 | 2026-12-08 | Adoptar `kingloo1/deepfake-model` (Apache-2.0) como modelo base Real/Fake | Modelo preentrenado con licencia permisiva, compatible con `transformers` + PyTorch |
+| 2026-12-11 | Cadena de revisión de tres niveles (analista → supervisor → auditor), asignación obligatoria y nota obligatoria en cada escalación | El caso nace asignado y solo avanza en orden; el auditor cierra y solo administración reabre |
+| 2026-12-11 | Flujo de gestión de casos: clasificación humana obligatoria (Real/Fake) al cerrar, validación final del auditor (confirmar = cierre definitivo; rechazar = devolución motivada) y rol Soporte TI limitado a ingesta y asignación de analistas | El requerimiento funcional separa la decisión de revisión de la autoridad final del auditor y ordena la participación por roles |
+| 2026-12-11 | Ingesta de evidencia por URL con defensa SSRF (solo http/https, bloqueo de loopback/redes privadas/reservadas, conexión fijada a la IP validada, timeout y límite), hash SHA-256 y detección de duplicados con confirmación explícita | Evita descargar evidencias a mano y fortalece la trazabilidad antifraude sin abrir superficies de red internas |
+| 2026-12-12 | Observaciones editables con rastro auditable (autor o administración), SLA configurable con semáforo y tablero por responsable, cola inteligente (riesgo → antigüedad → score) y Grad-CAM con vista comparativa original/procesada/mapa | La operación necesita medir tiempos, ordenar el trabajo y explicar la priorización sin afirmar fraude |
+| 2026-12-12 | pHash de 64 bits para similitud visual (distancia de Hamming, sin N+1), metadatos de cámara/dispositivo, alertas forenses agregadas y reporte PDF con identificación digital y evidencias relacionadas | Detectar reutilización y cambios menores sin depender de la igualdad exacta del SHA-256, manteniendo la decisión en el analista |
+| 2026-12-12 | Capa de inteligencia operativa (`/api/analytics/*`) con agregados SQL, filtros compartidos y exportación PDF/Excel/CSV; ECharts, ApexCharts y Plotly alojados en `web/vendor/` | Dashboards multipágina tipo Power BI/Fabric sin CDNs (CSP `script-src 'self'`), sin build step y sin ceder la decisión al modelo |
 
 ## 10. Notas y tareas pendientes
 

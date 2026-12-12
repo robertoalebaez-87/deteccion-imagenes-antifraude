@@ -78,6 +78,18 @@ async function request(path, { method = "GET", body, headers = {}, as = "json" }
   return response.json();
 }
 
+function appendAnalysisOptions(form, { tau, assignedTo, confirmDuplicate } = {}) {
+  if (assignedTo) {
+    form.append("assigned_to", String(assignedTo));
+  }
+  if (tau !== undefined && tau !== null && tau !== "") {
+    form.append("tau", String(tau));
+  }
+  if (confirmDuplicate) {
+    form.append("confirm_duplicate", "true");
+  }
+}
+
 function query(params = {}) {
   const search = new URLSearchParams();
   Object.entries(params).forEach(([key, value]) => {
@@ -122,20 +134,29 @@ export const api = {
   },
 
   // ----------------------------------------------------------- análisis
-  analyze(file, { tau } = {}) {
+  analyze(file, { tau, assignedTo, confirmDuplicate } = {}) {
     const form = new FormData();
     form.append("image", file, file.name);
-    if (tau !== undefined && tau !== null && tau !== "") {
-      form.append("tau", String(tau));
-    }
+    appendAnalysisOptions(form, { tau, assignedTo, confirmDuplicate });
     return request("/api/analyze", { method: "POST", body: form });
   },
-  analyzeBatch(files, { tau } = {}) {
+  analyzeUrl(url, { tau, assignedTo, confirmDuplicate } = {}) {
+    const form = new FormData();
+    form.append("imagen_url", url);
+    appendAnalysisOptions(form, { tau, assignedTo, confirmDuplicate });
+    return request("/api/analyze", { method: "POST", body: form });
+  },
+  previewImageUrl(url) {
+    return request("/api/analyze/url-preview", {
+      method: "POST",
+      body: { url },
+      as: "blob",
+    });
+  },
+  analyzeBatch(files, { tau, assignedTo } = {}) {
     const form = new FormData();
     files.forEach((file) => form.append("images", file, file.name));
-    if (tau !== undefined && tau !== null && tau !== "") {
-      form.append("tau", String(tau));
-    }
+    appendAnalysisOptions(form, { tau, assignedTo });
     return request("/api/analyze/batch", { method: "POST", body: form });
   },
 
@@ -144,13 +165,22 @@ export const api = {
     list(params) {
       return request(`/api/cases${query(params)}`);
     },
+    responsibles() {
+      return request("/api/cases/responsibles");
+    },
     get(caseId) {
       return request(`/api/cases/${encodeURIComponent(caseId)}`);
     },
-    status(caseId, status, reason = "") {
+    status(caseId, status, reason = "", decision) {
       return request(`/api/cases/${encodeURIComponent(caseId)}/status`, {
         method: "POST",
-        body: { status, reason },
+        body: { status, reason, decision: decision || null },
+      });
+    },
+    validate(caseId, confirmed, reason = "") {
+      return request(`/api/cases/${encodeURIComponent(caseId)}/validate`, {
+        method: "POST",
+        body: { confirmed, reason },
       });
     },
     risk(caseId, riskLevel, reason = "") {
@@ -162,7 +192,7 @@ export const api = {
     assign(caseId, email) {
       return request(`/api/cases/${encodeURIComponent(caseId)}/assign`, {
         method: "POST",
-        body: { email: email || null },
+        body: { email },
       });
     },
     notes(caseId) {
@@ -173,6 +203,12 @@ export const api = {
         method: "POST",
         body: { note },
       });
+    },
+    editNote(caseId, noteId, note) {
+      return request(
+        `/api/cases/${encodeURIComponent(caseId)}/notes/${encodeURIComponent(noteId)}`,
+        { method: "PATCH", body: { note } },
+      );
     },
     audit(caseId) {
       return request(`/api/cases/${encodeURIComponent(caseId)}/audit`);
@@ -195,6 +231,28 @@ export const api = {
   // ----------------------------------------------------------- tablero
   dashboard(params) {
     return request(`/api/dashboard${query(params)}`);
+  },
+
+  // -------------------------------------------------- inteligencia / BI
+  analytics: {
+    overview(params) {
+      return request(`/api/analytics/overview${query(params)}`);
+    },
+    trends(params) {
+      return request(`/api/analytics/trends${query(params)}`);
+    },
+    risk(params) {
+      return request(`/api/analytics/risk${query(params)}`);
+    },
+    model(params) {
+      return request(`/api/analytics/model${query(params)}`);
+    },
+    audit(params) {
+      return request(`/api/analytics/audit${query(params)}`);
+    },
+    exportReport(format, params) {
+      return request(`/api/analytics/export/${format}${query(params)}`, { as: "blob" });
+    },
   },
 
   // ---------------------------------------------------------- auditoría

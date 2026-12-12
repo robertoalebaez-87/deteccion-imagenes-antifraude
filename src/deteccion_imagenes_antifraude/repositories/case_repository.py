@@ -6,12 +6,41 @@ import json
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
+from enum import StrEnum
 from typing import Any
 
 from ..db.database import Database
 from ..domain.clock import parse_iso, to_iso
-from ..domain.enums import CaseResult, CaseStatus, RiskLevel
+from ..domain.enums import (
+    AuditValidation,
+    CaseResult,
+    CaseStatus,
+    EvidenceSource,
+    RiskLevel,
+)
 from ..domain.models import Case, CaseNote
+
+# Columnas que el flujo de revision puede modificar. El repositorio las escribe
+# con SQL explicito y rechaza cualquier nombre fuera de esta lista.
+_WORKFLOW_COLUMNS = frozenset(
+    {
+        "status",
+        "updated_at",
+        "resolution",
+        "closed_at",
+        "closed_by",
+        "closed_by_role",
+        "decision",
+        "decision_by",
+        "decision_by_name",
+        "decision_at",
+        "audit_validation",
+        "audit_validated_by",
+        "audit_validated_by_name",
+        "audit_validated_at",
+        "audit_validation_note",
+    }
+)
 
 _SORT_CLAUSES = {
     "newest": "created_at DESC",
@@ -22,8 +51,26 @@ _SORT_CLAUSES = {
         "CASE risk_level WHEN 'critical' THEN 0 WHEN 'high' THEN 1 "
         "WHEN 'medium' THEN 2 ELSE 3 END ASC, created_at DESC"
     ),
+    # Cola inteligente: prioridad por riesgo, luego antiguedad y score.
+    "queue": (
+        "CASE risk_level WHEN 'critical' THEN 0 WHEN 'high' THEN 1 "
+        "WHEN 'medium' THEN 2 ELSE 3 END ASC, created_at ASC, score DESC"
+    ),
     "updated": "updated_at DESC",
 }
+
+
+@dataclass(frozen=True, slots=True)
+class HashCandidate:
+    """Proyeccion ligera de un caso para comparar huellas perceptuales."""
+
+    case_id: str
+    perceptual_hash: str
+    created_at: datetime
+    assigned_to_name: str | None
+    status: str
+    result: str
+    decision: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +84,7 @@ class CaseQuery:
     date_to: str | None = None
     search: str | None = None
     assigned_to: str | None = None
+    image_hash: str | None = None
     min_score: float | None = None
     max_score: float | None = None
     sort: str = "newest"
@@ -70,12 +118,17 @@ class CaseRepository:
                     image_size_bytes, image_width, image_height, model_version,
                     source, low_confidence, recommendation, audit_line,
                     retention_days, created_by, created_by_name, assigned_to,
-                    assigned_to_name, latency_ms, resolution, closed_at, closed_by,
-                    metadata_json, detections_json, explanation_json,
-                    original_path, heatmap_path
+                    assigned_to_name, assigned_at, latency_ms, resolution, closed_at,
+                    closed_by, closed_by_role, decision, decision_by, decision_by_name,
+                    decision_at, audit_validation, audit_validated_by,
+                    audit_validated_by_name, audit_validated_at,
+                    audit_validation_note, evidence_source, source_url,
+                    downloaded_at, perceptual_hash, metadata_json, detections_json,
+                    explanation_json, original_path, heatmap_path
                 ) VALUES (
                     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                    ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?, ?, ?
                 )
                 """,
                 (
@@ -103,10 +156,25 @@ class CaseRepository:
                     case.created_by_name,
                     case.assigned_to,
                     case.assigned_to_name,
+                    to_iso(case.assigned_at),
                     case.latency_ms,
                     case.resolution,
                     to_iso(case.closed_at),
                     case.closed_by,
+                    case.closed_by_role,
+                    case.decision.value if case.decision else None,
+                    case.decision_by,
+                    case.decision_by_name,
+                    to_iso(case.decision_at),
+                    case.audit_validation.value if case.audit_validation else None,
+                    case.audit_validated_by,
+                    case.audit_validated_by_name,
+                    to_iso(case.audit_validated_at),
+                    case.audit_validation_note,
+                    case.evidence_source.value,
+                    case.source_url,
+                    to_iso(case.downloaded_at),
+                    case.perceptual_hash,
                     _dump(case.metadata),
                     _dump(case.detections),
                     _dump(case.explanation),
@@ -120,6 +188,76 @@ class CaseRepository:
         with self._database.connect() as connection:
             row = connection.execute("SELECT * FROM cases WHERE id = ?", (case_id,)).fetchone()
         return _case_from_row(row) if row else None
+
+    def find_by_hash(self, image_hash: str) -> Case | None:
+        """Caso mas reciente con el mismo SHA-256 (deteccion de duplicados)."""
+        with self._database.connect() as connection:
+            row = connection.execute(
+                """
+                SELECT * FROM cases
+                 WHERE image_hash = ?
+                 ORDER BY created_at DESC, id DESC
+                 LIMIT 1
+                """,
+                (image_hash.strip().lower(),),
+            ).fetchone()
+        return _case_from_row(row) if row else None
+
+    def count_by_hash(self, image_hash: str) -> int:
+        """Cuantos casos existen con el mismo SHA-256."""
+        with self._database.connect() as connection:
+            row = connection.execute(
+                "SELECT COUNT(*) AS total FROM cases WHERE image_hash = ?",
+                (image_hash.strip().lower(),),
+            ).fetchone()
+        return int(row["total"])
+
+    def hash_candidates(self, exclude_case_id: str) -> list[HashCandidate]:
+        """Huellas perceptuales de todos los demas casos en una sola consulta."""
+        with self._database.connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, perceptual_hash, created_at, assigned_to_name,
+                       status, result, decision
+                  FROM cases
+                 WHERE perceptual_hash IS NOT NULL AND id <> ?
+                """,
+                (exclude_case_id,),
+            ).fetchall()
+        return [
+            HashCandidate(
+                case_id=str(row["id"]),
+                perceptual_hash=str(row["perceptual_hash"]),
+                created_at=parse_iso(row["created_at"]) or datetime.min,
+                assigned_to_name=(
+                    str(row["assigned_to_name"]) if row["assigned_to_name"] else None
+                ),
+                status=str(row["status"]),
+                result=str(row["result"]),
+                decision=str(row["decision"]) if row["decision"] else None,
+            )
+            for row in rows
+        ]
+
+    def cases_without_perceptual_hash(self) -> list[tuple[str, str | None]]:
+        """(id, ruta de la imagen original) de los casos sin pHash."""
+        with self._database.connect() as connection:
+            rows = connection.execute(
+                "SELECT id, original_path FROM cases WHERE perceptual_hash IS NULL"
+            ).fetchall()
+        return [
+            (str(row["id"]), str(row["original_path"]) if row["original_path"] else None)
+            for row in rows
+        ]
+
+    def set_perceptual_hash(self, case_id: str, perceptual_hash: str) -> None:
+        """Guarda la huella perceptual de un caso existente (backfill)."""
+        with self._database.connect() as connection:
+            connection.execute(
+                "UPDATE cases SET perceptual_hash = ? WHERE id = ?",
+                (perceptual_hash, case_id),
+            )
+            connection.commit()
 
     def list(self, query: CaseQuery) -> tuple[list[Case], int]:
         where, params = _where(query)
@@ -143,32 +281,19 @@ class CaseRepository:
             ).fetchall()
         return [_case_from_row(row) for row in rows]
 
-    def update_status(
-        self,
-        case_id: str,
-        *,
-        status: CaseStatus,
-        updated_at: datetime,
-        resolution: str | None,
-        closed_at: datetime | None,
-        closed_by: str | None,
-    ) -> Case | None:
+    def update_workflow(self, case_id: str, **fields: Any) -> Case | None:
+        """Actualiza columnas del flujo de revision (lista blanca explicita)."""
+        unknown = set(fields) - _WORKFLOW_COLUMNS
+        if unknown:
+            raise ValueError(f"columnas de flujo no soportadas: {sorted(unknown)}")
+        if not fields:
+            return self.get(case_id)
+        payload = {name: _serialize(value) for name, value in fields.items()}
+        assignments = ", ".join(f"{name} = ?" for name in payload)
         with self._database.connect() as connection:
             connection.execute(
-                """
-                UPDATE cases
-                   SET status = ?, updated_at = ?, resolution = ?,
-                       closed_at = ?, closed_by = ?
-                 WHERE id = ?
-                """,
-                (
-                    status.value,
-                    to_iso(updated_at),
-                    resolution,
-                    to_iso(closed_at),
-                    closed_by,
-                    case_id,
-                ),
+                f"UPDATE cases SET {assignments} WHERE id = ?",
+                [*payload.values(), case_id],
             )
             connection.commit()
         return self.get(case_id)
@@ -194,10 +319,11 @@ class CaseRepository:
             connection.execute(
                 """
                 UPDATE cases
-                   SET assigned_to = ?, assigned_to_name = ?, updated_at = ?
+                   SET assigned_to = ?, assigned_to_name = ?, updated_at = ?,
+                       assigned_at = COALESCE(assigned_at, ?)
                  WHERE id = ?
                 """,
-                (email, full_name, to_iso(updated_at), case_id),
+                (email, full_name, to_iso(updated_at), to_iso(updated_at), case_id),
             )
             connection.commit()
         return self.get(case_id)
@@ -237,17 +363,33 @@ class CaseRepository:
                 "SELECT * FROM case_notes WHERE case_id = ? ORDER BY created_at ASC",
                 (case_id,),
             ).fetchall()
-        return [
-            CaseNote(
-                id=int(row["id"]),
-                case_id=str(row["case_id"]),
-                author=str(row["author"]),
-                author_name=str(row["author_name"]),
-                note=str(row["note"]),
-                created_at=parse_iso(row["created_at"]) or datetime.min,
+        return [_note_from_row(row) for row in rows]
+
+    def get_note(self, note_id: int) -> CaseNote | None:
+        with self._database.connect() as connection:
+            row = connection.execute("SELECT * FROM case_notes WHERE id = ?", (note_id,)).fetchone()
+        return _note_from_row(row) if row else None
+
+    def update_note(
+        self,
+        note_id: int,
+        *,
+        note: str,
+        edited_by: str,
+        edited_at: datetime,
+    ) -> CaseNote | None:
+        """Actualiza el texto de una observacion dejando rastro de la edicion."""
+        with self._database.connect() as connection:
+            connection.execute(
+                """
+                UPDATE case_notes
+                   SET note = ?, edited_by = ?, edited_at = ?
+                 WHERE id = ?
+                """,
+                (note, edited_by, to_iso(edited_at), note_id),
             )
-            for row in rows
-        ]
+            connection.commit()
+        return self.get_note(note_id)
 
     # ----------------------------------------------------------- agregados
     def aggregates(self, query: CaseQuery) -> dict[str, Any]:
@@ -268,12 +410,15 @@ class CaseRepository:
                     SUM(CASE WHEN risk_level = 'low' THEN 1 ELSE 0 END) AS low,
                     SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending,
                     SUM(CASE WHEN status = 'in_review' THEN 1 ELSE 0 END) AS in_review,
-                    SUM(CASE WHEN status = 'audit' THEN 1 ELSE 0 END) AS audit,
                     SUM(CASE WHEN status = 'escalated' THEN 1 ELSE 0 END) AS escalated,
-                    SUM(CASE WHEN status = 'confirmed_fraud' THEN 1 ELSE 0 END)
-                        AS confirmed_fraud,
-                    SUM(CASE WHEN status = 'discarded' THEN 1 ELSE 0 END) AS discarded,
-                    SUM(CASE WHEN status IN ('pending', 'in_review', 'audit', 'escalated')
+                    SUM(CASE WHEN status = 'closed' THEN 1 ELSE 0 END) AS closed,
+                    SUM(CASE WHEN status = 'definitive' THEN 1 ELSE 0 END) AS definitive,
+                    SUM(CASE WHEN status = 'returned' THEN 1 ELSE 0 END) AS returned,
+                    SUM(CASE WHEN audit_validation = 'pending' THEN 1 ELSE 0 END)
+                        AS pending_validation,
+                    SUM(CASE WHEN audit_validation = 'rejected' THEN 1 ELSE 0 END)
+                        AS rejected,
+                    SUM(CASE WHEN status IN ('pending', 'in_review', 'escalated', 'returned')
                         THEN 1 ELSE 0 END) AS open_cases,
                     AVG(score) AS mean_score,
                     AVG(latency_ms) AS avg_latency_ms,
@@ -361,12 +506,22 @@ def _where(query: CaseQuery) -> tuple[str, list[Any]]:
         clauses.append("score <= ?")
         params.append(query.max_score)
     if query.search:
-        needle = f"%{query.search.strip().lower()}%"
+        needle = _like_needle(query.search)
         clauses.append(
-            "(lower(id) LIKE ? OR lower(image_filename) LIKE ? OR "
-            "lower(COALESCE(assigned_to, '')) LIKE ? OR lower(image_hash) LIKE ?)"
+            "(lower(id) LIKE ? ESCAPE '!' OR lower(image_filename) LIKE ? ESCAPE '!' "
+            "OR lower(COALESCE(assigned_to, '')) LIKE ? ESCAPE '!' "
+            "OR lower(image_hash) LIKE ? ESCAPE '!')"
         )
         params.extend([needle, needle, needle, needle])
+    if query.image_hash:
+        needle = _normalize_hash(query.image_hash)
+        if len(needle) == 64:
+            # Hash completo: igualdad exacta y uso del indice idx_cases_image_hash.
+            clauses.append("image_hash = ?")
+            params.append(needle)
+        elif needle:
+            clauses.append("image_hash LIKE ? ESCAPE '!'")
+            params.append(_like_needle(needle))
     if not clauses:
         return "", params
     return " WHERE " + " AND ".join(clauses), params
@@ -374,6 +529,29 @@ def _where(query: CaseQuery) -> tuple[str, list[Any]]:
 
 def _dump(value: dict[str, Any] | None) -> str:
     return json.dumps(value or {}, ensure_ascii=False, sort_keys=True)
+
+
+def _like_needle(value: str) -> str:
+    """Patron LIKE literal (escapa comodines) para busquedas parciales."""
+    escaped = value.strip().lower().replace("!", "!!").replace("%", "!%").replace("_", "!_")
+    return f"%{escaped}%"
+
+
+def _normalize_hash(value: str) -> str:
+    """Normaliza un hash pegado: espacios, mayusculas y prefijo `sha256:`."""
+    raw = "".join(value.split()).lower()
+    if raw.startswith("sha256:"):
+        raw = raw[len("sha256:") :]
+    return raw
+
+
+def _serialize(value: Any) -> Any:
+    """Traduce valores del dominio a tipos aceptados por SQLite."""
+    if isinstance(value, datetime):
+        return to_iso(value)
+    if isinstance(value, StrEnum):
+        return value.value
+    return value
 
 
 def _loads(value: object) -> dict[str, Any]:
@@ -384,6 +562,19 @@ def _loads(value: object) -> dict[str, Any]:
     except (TypeError, json.JSONDecodeError):
         return {}
     return parsed if isinstance(parsed, dict) else {}
+
+
+def _note_from_row(row: sqlite3.Row) -> CaseNote:
+    return CaseNote(
+        id=int(row["id"]),
+        case_id=str(row["case_id"]),
+        author=str(row["author"]),
+        author_name=str(row["author_name"]),
+        note=str(row["note"]),
+        created_at=parse_iso(row["created_at"]) or datetime.min,
+        edited_at=parse_iso(row["edited_at"]),
+        edited_by=str(row["edited_by"]) if row["edited_by"] else None,
+    )
 
 
 def _case_from_row(row: sqlite3.Row) -> Case:
@@ -412,10 +603,31 @@ def _case_from_row(row: sqlite3.Row) -> Case:
         created_by_name=str(row["created_by_name"]),
         assigned_to=str(row["assigned_to"]) if row["assigned_to"] else None,
         assigned_to_name=str(row["assigned_to_name"]) if row["assigned_to_name"] else None,
+        assigned_at=parse_iso(row["assigned_at"]),
         latency_ms=float(row["latency_ms"]) if row["latency_ms"] is not None else None,
         resolution=str(row["resolution"]) if row["resolution"] else None,
         closed_at=parse_iso(row["closed_at"]),
         closed_by=str(row["closed_by"]) if row["closed_by"] else None,
+        closed_by_role=str(row["closed_by_role"]) if row["closed_by_role"] else None,
+        decision=CaseResult(str(row["decision"])) if row["decision"] else None,
+        decision_by=str(row["decision_by"]) if row["decision_by"] else None,
+        decision_by_name=(str(row["decision_by_name"]) if row["decision_by_name"] else None),
+        decision_at=parse_iso(row["decision_at"]),
+        audit_validation=(
+            AuditValidation(str(row["audit_validation"])) if row["audit_validation"] else None
+        ),
+        audit_validated_by=(str(row["audit_validated_by"]) if row["audit_validated_by"] else None),
+        audit_validated_by_name=(
+            str(row["audit_validated_by_name"]) if row["audit_validated_by_name"] else None
+        ),
+        audit_validated_at=parse_iso(row["audit_validated_at"]),
+        audit_validation_note=(
+            str(row["audit_validation_note"]) if row["audit_validation_note"] else None
+        ),
+        evidence_source=EvidenceSource(str(row["evidence_source"])),
+        source_url=str(row["source_url"]) if row["source_url"] else None,
+        downloaded_at=parse_iso(row["downloaded_at"]),
+        perceptual_hash=str(row["perceptual_hash"]) if row["perceptual_hash"] else None,
         metadata=_loads(row["metadata_json"]),
         detections=_loads(row["detections_json"]),
         explanation=_loads(row["explanation_json"]),

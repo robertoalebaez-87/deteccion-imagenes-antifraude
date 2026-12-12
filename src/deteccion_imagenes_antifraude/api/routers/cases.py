@@ -11,11 +11,13 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import StreamingResponse
 
 from ...container import Container
-from ...domain.enums import AuditAction
+from ...domain.clock import utc_now
+from ...domain.enums import AuditAction, Role
 from ...domain.errors import NotFoundError, ValidationError
 from ...domain.models import Case, User
 from ...domain.permissions import (
     CASES_ASSIGN,
+    CASES_AUDIT,
     CASES_CHANGE_RISK,
     CASES_COMMENT,
     CASES_READ,
@@ -23,6 +25,7 @@ from ...domain.permissions import (
     EXPORT_RUN,
     REPORTS_GENERATE,
 )
+from ...domain.sla import evaluate_sla, targets_from
 from ...repositories.case_repository import CaseQuery
 from ..deps import client_meta, get_container, require
 from ..schemas import (
@@ -33,8 +36,11 @@ from ..schemas import (
     CaseNoteResponse,
     CaseSummary,
     NoteCreateRequest,
+    ResponsibleOption,
     RiskChangeRequest,
+    SimilarCase,
     StatusChangeRequest,
+    ValidationRequest,
 )
 
 router = APIRouter(prefix="/cases", tags=["Casos"])
@@ -56,6 +62,7 @@ def _query(
     date_to: str | None,
     q: str | None,
     assigned_to: str | None,
+    image_hash: str | None,
     min_score: float | None,
     max_score: float | None,
     sort: str,
@@ -70,6 +77,7 @@ def _query(
         date_to=date_to,
         search=q,
         assigned_to=assigned_to,
+        image_hash=image_hash,
         min_score=min_score,
         max_score=max_score,
         sort=sort,
@@ -85,8 +93,7 @@ def _query(
 )
 def list_cases(
     status: Annotated[
-        Literal["pending", "in_review", "audit", "escalated", "confirmed_fraud", "discarded"]
-        | None,
+        Literal["pending", "in_review", "escalated", "closed", "definitive", "returned"] | None,
         Query(description="Estado del caso"),
     ] = None,
     risk: Annotated[
@@ -97,12 +104,34 @@ def list_cases(
     date_from: Annotated[str | None, Query(pattern=r"^\d{4}-\d{2}-\d{2}$")] = None,
     date_to: Annotated[str | None, Query(pattern=r"^\d{4}-\d{2}-\d{2}$")] = None,
     q: Annotated[str | None, Query(max_length=120)] = None,
-    assigned_to: Annotated[str | None, Query(max_length=254)] = None,
+    assigned_to: Annotated[
+        str | None,
+        Query(max_length=254, description="Responsable del caso (correo electronico)"),
+    ] = None,
+    responsable: Annotated[
+        str | None,
+        Query(
+            max_length=254,
+            include_in_schema=False,
+            description="Alias en espanol de assigned_to",
+        ),
+    ] = None,
+    hash_value: Annotated[
+        str | None,
+        Query(
+            alias="hash",
+            max_length=128,
+            description=(
+                "Hash SHA-256 de la evidencia: completo (busqueda exacta) o "
+                "parcial (busqueda por contenido)"
+            ),
+        ),
+    ] = None,
     min_score: Annotated[float | None, Query(ge=0, le=1)] = None,
     max_score: Annotated[float | None, Query(ge=0, le=1)] = None,
     sort: Annotated[
-        Literal["newest", "oldest", "score_desc", "score_asc", "risk", "updated"],
-        Query(),
+        Literal["newest", "oldest", "score_desc", "score_asc", "risk", "queue", "updated"],
+        Query(description="`queue` ordena por riesgo, antiguedad y score"),
     ] = "newest",
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 25,
@@ -118,7 +147,8 @@ def list_cases(
         date_from=date_from,
         date_to=date_to,
         q=q,
-        assigned_to=assigned_to,
+        assigned_to=assigned_to or responsable,
+        image_hash=hash_value,
         min_score=min_score,
         max_score=max_score,
         sort=sort,
@@ -148,6 +178,9 @@ def export_cases(
     date_to: Annotated[str | None, Query(pattern=r"^\d{4}-\d{2}-\d{2}$")] = None,
     q: Annotated[str | None, Query(max_length=120)] = None,
     assigned_to: Annotated[str | None, Query(max_length=254)] = None,
+    hash_value: Annotated[
+        str | None, Query(alias="hash", max_length=128, description="Hash SHA-256 exacto o parcial")
+    ] = None,
     sort: Annotated[str, Query()] = "newest",
     user: User = Depends(require(EXPORT_RUN)),
     container: Container = Depends(get_container),
@@ -160,6 +193,7 @@ def export_cases(
         date_to=date_to,
         q=q,
         assigned_to=assigned_to,
+        image_hash=hash_value,
         min_score=None,
         max_score=None,
         sort=sort,
@@ -181,6 +215,8 @@ def export_cases(
             "modelo",
             "fuente",
             "asignado",
+            "clasificacion_humana",
+            "validacion_auditor",
             "resolucion",
             "hash_sha256",
         ]
@@ -198,6 +234,8 @@ def export_cases(
                 case.model_version,
                 case.source,
                 case.assigned_to_name or "",
+                case.decision.label if case.decision else "",
+                case.audit_validation.label if case.audit_validation else "",
                 case.resolution or "",
                 case.image_hash,
             ]
@@ -216,6 +254,35 @@ def export_cases(
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@router.get(
+    "/responsibles",
+    response_model=list[ResponsibleOption],
+    summary="Responsables disponibles para filtrar casos",
+    description=(
+        "Usuarios activos que pueden ser responsables de un caso (analistas, "
+        "supervisores y administradores). Alimenta el filtro 'Responsable'."
+    ),
+)
+def list_responsibles(
+    _: User = Depends(require(CASES_READ)),
+    container: Container = Depends(get_container),
+) -> list[ResponsibleOption]:
+    candidates = [
+        user
+        for user in container.auth.list_users()
+        if user.is_active and user.role in (Role.ANALYST, Role.SUPERVISOR, Role.ADMIN)
+    ]
+    return [
+        ResponsibleOption(
+            email=user.email,
+            full_name=user.full_name,
+            role=user.role.value,
+            role_label=user.role.label,
+        )
+        for user in sorted(candidates, key=lambda item: item.full_name.lower())
+    ]
 
 
 @router.get(
@@ -275,15 +342,39 @@ def case_heatmap(
     )
 
 
+@router.get(
+    "/{case_id}/similar",
+    response_model=list[SimilarCase],
+    summary="Casos visualmente similares (pHash)",
+    description=(
+        "Compara la huella perceptual del caso con las demas evidencias usando "
+        "la distancia de Hamming. Devuelve el porcentaje de similitud y datos "
+        "básicos de cada caso. Es una señal de priorización, no una prueba."
+    ),
+)
+def similar_cases(
+    case_id: str,
+    threshold: Annotated[float, Query(ge=0.5, le=1.0)] = 0.9,
+    limit: Annotated[int, Query(ge=1, le=20)] = 5,
+    _: User = Depends(require(CASES_READ)),
+    container: Container = Depends(get_container),
+) -> list[SimilarCase]:
+    return [
+        SimilarCase(**item)
+        for item in container.cases.similar_cases(case_id, threshold=threshold, limit=limit)
+    ]
+
+
 @router.post(
     "/{case_id}/status",
     response_model=CaseDetail,
     summary="Cambiar el estado del caso",
     description=(
-        "Transiciones validas: pendiente -> en revision; en revision, auditoria o "
-        "escalado -> auditoria, escalado, confirmado fraude o descartado; un caso "
-        "cerrado puede reabrirse a revision (solo supervision). Cerrar, escalar, "
-        "enviar a auditoria y reabrir exigen motivo."
+        "Cadena de revision: el analista clasifica (Real/Fake) y cierra o escala "
+        "a supervision; el supervisor clasifica y cierra; administracion puede "
+        "cerrar en cualquier nivel. Todo cierre queda pendiente de validacion del "
+        "auditor. La escalacion exige nota y el cierre exige clasificacion y "
+        "observaciones. Un cierre definitivo puede reabrirse (solo administracion)."
     ),
 )
 def change_status(
@@ -298,6 +389,36 @@ def change_status(
         case_id,
         payload.status,
         user,
+        reason=payload.reason,
+        decision=payload.decision,
+        ip_address=ip,
+        user_agent=agent,
+    )
+    return _detail(case, container)
+
+
+@router.post(
+    "/{case_id}/validate",
+    response_model=CaseDetail,
+    summary="Validar el cierre (auditoria)",
+    description=(
+        "El auditor es la autoridad final: confirma la decision (cierre "
+        "definitivo) o la rechaza devolviendo el caso a revision con motivo "
+        "obligatorio."
+    ),
+)
+def validate_case(
+    case_id: str,
+    payload: ValidationRequest,
+    request: Request,
+    user: User = Depends(require(CASES_AUDIT)),
+    container: Container = Depends(get_container),
+) -> CaseDetail:
+    ip, agent = client_meta(request)
+    case = container.cases.validate(
+        case_id,
+        user,
+        confirmed=payload.confirmed,
         reason=payload.reason,
         ip_address=ip,
         user_agent=agent,
@@ -332,7 +453,7 @@ def change_risk(
 @router.post(
     "/{case_id}/assign",
     response_model=CaseDetail,
-    summary="Asignar o liberar el responsable",
+    summary="Asignar el responsable obligatorio",
 )
 def assign_case(
     case_id: str,
@@ -344,7 +465,7 @@ def assign_case(
     ip, agent = client_meta(request)
     case = container.cases.assign(
         case_id,
-        str(payload.email) if payload.email else None,
+        str(payload.email),
         user,
         ip_address=ip,
         user_agent=agent,
@@ -389,6 +510,36 @@ def create_note(
     return CaseNoteResponse(**note.as_dict())
 
 
+@router.patch(
+    "/{case_id}/notes/{note_id}",
+    response_model=CaseNoteResponse,
+    summary="Editar una observacion",
+    description=(
+        "Solo el autor de la observacion o administracion pueden editarla. La "
+        "edicion queda registrada en el historial auditable con el texto anterior "
+        "y el nuevo."
+    ),
+)
+def update_note(
+    case_id: str,
+    note_id: int,
+    payload: NoteCreateRequest,
+    request: Request,
+    user: User = Depends(require(CASES_COMMENT)),
+    container: Container = Depends(get_container),
+) -> CaseNoteResponse:
+    ip, agent = client_meta(request)
+    note = container.cases.edit_note(
+        case_id,
+        note_id,
+        payload.note,
+        user,
+        ip_address=ip,
+        user_agent=agent,
+    )
+    return CaseNoteResponse(**note.as_dict())
+
+
 @router.get(
     "/{case_id}/audit",
     response_model=list[AuditEventResponse],
@@ -422,11 +573,25 @@ def case_report(
 
 
 def _detail(case: Case, container: Container) -> CaseDetail:
+    settings = container.settings
     detail = {
         **case.as_detail(),
         "notes": [note.as_dict() for note in container.cases.notes(case.id)],
         "history": [event.as_dict() for event in container.cases.history(case.id)],
         "image_url": f"/api/cases/{case.id}/image" if case.original_path else None,
         "heatmap_url": f"/api/cases/{case.id}/heatmap" if case.heatmap_path else None,
+        "sla": evaluate_sla(
+            created_at=case.created_at,
+            assigned_at=case.assigned_at,
+            closed_at=case.closed_at,
+            now=utc_now(),
+            targets=targets_from(
+                assignment_minutes=settings.sla_assignment_minutes,
+                review_hours=settings.sla_review_hours,
+                close_hours=settings.sla_close_hours,
+            ),
+        ),
+        "activation": container.analysis.activation_summary(case),
+        "similar_cases": container.cases.similar_cases(case.id),
     }
     return CaseDetail(**detail)

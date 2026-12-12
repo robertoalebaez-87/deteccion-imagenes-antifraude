@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends
 
 from ...container import Container
 from ...domain.models import User
-from ...domain.permissions import CASES_ASSIGN, USERS_MANAGE
+from ...domain.permissions import CASES_ASSIGN, USERS_MANAGE, can_be_responsible
 from ...services.auth_service import public_user
 from ..deps import get_container, require
 from ..schemas import UserCreateRequest, UserResponse, UserUpdateRequest
@@ -32,13 +32,14 @@ def list_users(
     summary="Usuarios asignables a casos",
 )
 def assignable_users(
-    _: User = Depends(require(CASES_ASSIGN)),
+    actor: User = Depends(require(CASES_ASSIGN)),
     container: Container = Depends(get_container),
 ) -> list[UserResponse]:
+    """Candidatos a responsable: Soporte TI solo ve analistas."""
     return [
         UserResponse(**public_user(user))
         for user in container.auth.list_users()
-        if user.is_active and user.role.value != "auditor"
+        if user.is_active and can_be_responsible(actor.role, user.role)
     ]
 
 

@@ -18,10 +18,9 @@ from pydantic import (
     WithJsonSchema,
 )
 
-RoleName = Literal["admin", "supervisor", "analyst", "auditor"]
-CaseStatusName = Literal[
-    "pending", "in_review", "audit", "escalated", "confirmed_fraud", "discarded"
-]
+RoleName = Literal["admin", "support", "supervisor", "analyst", "auditor"]
+CaseStatusName = Literal["pending", "in_review", "escalated", "closed", "definitive", "returned"]
+ValidationName = Literal["pending", "confirmed", "rejected"]
 RiskName = Literal["low", "medium", "high", "critical"]
 ResultName = Literal["real", "fake"]
 
@@ -100,6 +99,20 @@ class CaseSummary(BaseModel):
     updated_at: str
     status: CaseStatusName
     status_label: str
+    status_detail_label: str = ""
+    is_definitive: bool = False
+    decision: ResultName | None = None
+    decision_label: str | None = None
+    decision_by: str | None = None
+    decision_by_name: str | None = None
+    decision_at: str | None = None
+    audit_validation: ValidationName | None = None
+    audit_validation_label: str | None = None
+    evidence_source: Literal["local", "url"] = "local"
+    evidence_source_label: str = "Archivo local"
+    source_url: str | None = None
+    downloaded_at: str | None = None
+    perceptual_hash: str | None = None
     risk_level: RiskName
     risk_label: str
     result: ResultName
@@ -116,9 +129,35 @@ class CaseSummary(BaseModel):
     low_confidence: bool
     assigned_to: str | None = None
     assigned_to_name: str | None = None
+    review_level: int = 1
+    review_level_label: str = "Nivel 1 · Analista"
     created_by: str
     created_by_name: str
     is_open: bool
+
+
+class ResponsibleOption(BaseModel):
+    """Responsable disponible para el filtro de casos."""
+
+    email: str
+    full_name: str
+    role: RoleName
+    role_label: str
+
+
+class SimilarCase(BaseModel):
+    """Coincidencia visual por pHash con su porcentaje de similitud."""
+
+    case_id: str
+    created_at: str
+    assigned_to_name: str | None = None
+    status: CaseStatusName
+    status_label: str
+    result: ResultName
+    result_label: str
+    decision: ResultName | None = None
+    decision_label: str | None = None
+    similarity: float
 
 
 class CaseNoteResponse(BaseModel):
@@ -130,6 +169,9 @@ class CaseNoteResponse(BaseModel):
     author_name: str
     note: str
     created_at: str
+    edited_at: str | None = None
+    edited_by: str | None = None
+    is_edited: bool = False
 
 
 class AuditEventResponse(BaseModel):
@@ -163,6 +205,11 @@ class CaseDetail(CaseSummary):
     resolution: str | None = None
     closed_at: str | None = None
     closed_by: str | None = None
+    closed_by_role: str | None = None
+    audit_validated_by: str | None = None
+    audit_validated_by_name: str | None = None
+    audit_validated_at: str | None = None
+    audit_validation_note: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
     detections: dict[str, Any] = Field(default_factory=dict)
     explanation: dict[str, Any] = Field(default_factory=dict)
@@ -172,6 +219,9 @@ class CaseDetail(CaseSummary):
     history: list[AuditEventResponse] = Field(default_factory=list)
     image_url: str | None = None
     heatmap_url: str | None = None
+    sla: dict[str, Any] = Field(default_factory=dict)
+    activation: dict[str, Any] = Field(default_factory=dict)
+    similar_cases: list[SimilarCase] = Field(default_factory=list)
 
 
 class CaseListResponse(BaseModel):
@@ -208,6 +258,12 @@ class BatchAnalysisResponse(BaseModel):
     total: int
 
 
+class UrlPreviewRequest(BaseModel):
+    """URL de imagen remota que se desea previsualizar."""
+
+    url: str = Field(min_length=1, max_length=2048)
+
+
 class NoteCreateRequest(BaseModel):
     """Nueva observacion."""
 
@@ -215,9 +271,20 @@ class NoteCreateRequest(BaseModel):
 
 
 class StatusChangeRequest(BaseModel):
-    """Transicion de estado con motivo auditable."""
+    """Transicion de estado con motivo auditable y clasificacion humana."""
 
     status: CaseStatusName
+    reason: str = Field(default="", max_length=2000)
+    decision: ResultName | None = Field(
+        default=None,
+        description="Clasificacion humana obligatoria al cerrar: real o fake",
+    )
+
+
+class ValidationRequest(BaseModel):
+    """Validacion final del auditor sobre el cierre de un caso."""
+
+    confirmed: bool = Field(description="True confirma la decision; False la devuelve")
     reason: str = Field(default="", max_length=2000)
 
 
@@ -229,9 +296,9 @@ class RiskChangeRequest(BaseModel):
 
 
 class AssignRequest(BaseModel):
-    """Asignacion de responsable; `email` vacio libera el caso."""
+    """Asignacion obligatoria del responsable del caso."""
 
-    email: Email | None = None
+    email: Email
 
 
 class SendReportRequest(BaseModel):
@@ -293,7 +360,85 @@ class DashboardResponse(BaseModel):
     score_bin_labels: list[str]
     daily: list[dict[str, Any]]
     monthly: list[dict[str, Any]]
+    sla: dict[str, Any] = Field(default_factory=dict)
+    by_responsible: list[dict[str, Any]] = Field(default_factory=list)
     recent_cases: list[CaseSummary]
+
+
+class AnalyticsOverviewResponse(BaseModel):
+    """KPIs y distribuciones del tablero de inteligencia."""
+
+    generated_at: str
+    filters: dict[str, Any]
+    kpis: dict[str, Any]
+    risk_distribution: dict[str, Any]
+    status_distribution: dict[str, Any]
+    label_distribution: dict[str, int]
+    source_distribution: list[dict[str, Any]] = Field(default_factory=list)
+    format_distribution: list[dict[str, Any]] = Field(default_factory=list)
+    responsible_distribution: list[dict[str, Any]] = Field(default_factory=list)
+    score: dict[str, Any]
+    coverage: dict[str, Any]
+    attention: dict[str, list[CaseSummary]]
+    daily: list[dict[str, Any]] = Field(default_factory=list)
+    threshold: float
+
+
+class AnalyticsTrendsResponse(BaseModel):
+    """Series temporales, comparación y pronóstico."""
+
+    generated_at: str
+    filters: dict[str, Any]
+    period: str
+    series: dict[str, list[dict[str, Any]]]
+    daily: list[dict[str, Any]]
+    comparison: dict[str, Any]
+    anomalies: list[dict[str, Any]]
+    forecast: list[dict[str, Any]]
+    insights: list[str]
+
+
+class AnalyticsRiskResponse(BaseModel):
+    """Concentración de riesgo, incertidumbre y colas de trabajo."""
+
+    generated_at: str
+    filters: dict[str, Any]
+    totals: dict[str, Any]
+    risk_distribution: dict[str, Any]
+    status_distribution: dict[str, Any]
+    matrix: dict[str, Any]
+    score: dict[str, Any]
+    responsible: list[dict[str, Any]]
+    reassignments: list[dict[str, Any]]
+    reassignment_cases: list[CaseSummary]
+    queues: dict[str, list[CaseSummary]]
+
+
+class AnalyticsModelResponse(BaseModel):
+    """Calidad supervisada del modelo y cobertura de etiquetas."""
+
+    generated_at: str
+    filters: dict[str, Any]
+    coverage: dict[str, Any]
+    confusion: dict[str, Any]
+    calibration: list[dict[str, Any]]
+    disagreements: list[CaseSummary]
+    low_confidence: list[CaseSummary]
+    insights: list[str]
+
+
+class AnalyticsAuditResponse(BaseModel):
+    """Actividad del historial inmutable."""
+
+    generated_at: str
+    range: dict[str, Any]
+    total: int
+    by_action: list[dict[str, Any]]
+    by_actor: list[dict[str, Any]]
+    by_day: list[dict[str, Any]]
+    by_hour: list[dict[str, Any]]
+    activity_heatmap: dict[str, Any]
+    recent: list[dict[str, Any]]
 
 
 class CapabilitiesResponse(BaseModel):

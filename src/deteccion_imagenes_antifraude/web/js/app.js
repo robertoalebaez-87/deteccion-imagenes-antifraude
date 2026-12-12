@@ -18,6 +18,9 @@ import { renderDashboard } from "./views/dashboard.js";
 import { renderAnalyze } from "./views/analyze.js";
 import { renderAudit } from "./views/audit.js";
 import { renderSystem, renderTeam } from "./views/team.js";
+import { renderBiOverview, renderOperations, renderRisk } from "./views/intelligence.js";
+import { renderModel, renderTimeline, renderTrends } from "./views/analytics.js";
+import { renderExplorer } from "./views/explorer.js";
 
 const ROUTES = {
   dashboard: {
@@ -40,6 +43,55 @@ const ROUTES = {
     icon: "cases",
     permission: PERMISSIONS.casesRead,
     render: renderCases,
+  },
+  bi: {
+    title: "Resumen BI",
+    group: "Inteligencia",
+    icon: "chart",
+    permission: PERMISSIONS.dashboardRead,
+    render: renderBiOverview,
+  },
+  operations: {
+    title: "Operación",
+    group: "Inteligencia",
+    icon: "dashboard",
+    permission: PERMISSIONS.dashboardRead,
+    render: renderOperations,
+  },
+  risk: {
+    title: "Riesgo",
+    group: "Inteligencia",
+    icon: "risk",
+    permission: PERMISSIONS.dashboardRead,
+    render: renderRisk,
+  },
+  explorer: {
+    title: "Explorador",
+    group: "Inteligencia",
+    icon: "cases",
+    permission: PERMISSIONS.casesRead,
+    render: renderExplorer,
+  },
+  model: {
+    title: "Analítica IA",
+    group: "Inteligencia",
+    icon: "spark",
+    permission: PERMISSIONS.dashboardRead,
+    render: renderModel,
+  },
+  trends: {
+    title: "Tendencias",
+    group: "Inteligencia",
+    icon: "chart",
+    permission: PERMISSIONS.dashboardRead,
+    render: renderTrends,
+  },
+  timeline: {
+    title: "Trazabilidad",
+    group: "Inteligencia",
+    icon: "timeline",
+    permission: PERMISSIONS.auditRead,
+    render: renderTimeline,
   },
   audit: {
     title: "Auditoría",
@@ -256,6 +308,7 @@ async function route() {
   markActive(key);
   window.closeSidebarInApp?.();
   document.title = `${routeDef.title} · Antifraude`;
+  window.dispatchEvent(new CustomEvent("bi:teardown"));
   els.view.innerHTML = "";
   els.view.focus({ preventScroll: true });
   try {
@@ -292,9 +345,33 @@ const context = {
   },
 };
 
+/* ------------------------------------------------------------------ tema */
+const THEME_KEY = "antifraude:theme";
+
+function currentTheme() {
+  const stored = localStorage.getItem(THEME_KEY);
+  if (stored === "light" || stored === "dark") return stored;
+  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+function applyTheme(theme, { notify = true } = {}) {
+  document.documentElement.dataset.theme = theme;
+  localStorage.setItem(THEME_KEY, theme);
+  document.querySelectorAll("[data-theme-icon]").forEach((node) => {
+    node.textContent = theme === "dark" ? "☀" : "☾";
+  });
+  document
+    .querySelectorAll("#theme-toggle")
+    .forEach((node) => node.setAttribute("aria-pressed", String(theme === "dark")));
+  if (notify) window.dispatchEvent(new CustomEvent("theme:change", { detail: { theme } }));
+}
+
+applyTheme(currentTheme(), { notify: false });
+
 /* ------------------------------------------------------------------ shell */
 function wireShell() {
   const toggle = document.getElementById("menu-toggle");
+  const themeToggle = document.getElementById("theme-toggle");
   const closeBtn = document.getElementById("sidebar-close");
   const scrim = els.scrim;
   const search = document.getElementById("global-search");
@@ -314,6 +391,10 @@ function wireShell() {
   toggle?.addEventListener("click", openSidebar);
   closeBtn?.addEventListener("click", closeSidebar);
   scrim?.addEventListener("click", closeSidebar);
+
+  themeToggle?.addEventListener("click", () => {
+    applyTheme(currentTheme() === "dark" ? "light" : "dark");
+  });
 
   const submitSearch = () => {
     const value = search.querySelector("input").value.trim();

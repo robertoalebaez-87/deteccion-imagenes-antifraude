@@ -1,71 +1,175 @@
 ---
 name: frontend-design
-description: Guidance for distinctive, intentional visual design when building new UI or reshaping an existing one. Helps with aesthetic direction, typography, and making choices that don't read as templated defaults.
+description: Dirección de diseño y revisión de la SPA antifraude (HTML/CSS/JS vanilla servida por FastAPI). Úsala al crear o rediseñar una vista, panel, tarjeta, gráfico o formulario; al auditar jerarquía, tipografía, color, estados de carga/vacío/error, accesibilidad o responsive; o cuando pidan "mejora la interfaz", "rediseña el front", "revisa cómo se ve", "UI/UX", "hazlo más claro" o "ajusta el diseño". Respeta los tokens y restricciones del proyecto y cierra con make check y make test-e2e.
 license: Complete terms in LICENSE.txt
 ---
 
-# Frontend Design
+# Diseño de interfaz · SPA antifraude
 
-Approach this as the design lead at a design studio known for giving every client a distinct visual identity that is not mistaken for anyone else's. This client has already rejected proposals that felt cliché or templated, and is paying for a distinctive point of view: make deliberate, opinionated choices about palette, typography, and layout that are specific to this brief, and take aesthetic risk if justified.
+Esta skill adapta el criterio de dirección de arte al producto real: una
+herramienta operativa donde el analista decide sobre evidencia. El diseño no es
+decoración; es la superficie donde se lee un score, se compara riesgo y se
+documenta una decisión. La identidad visual ya existe (papel cálido, titulares
+serif, burdeos institucional): el trabajo es **jerarquía, claridad y craft de
+estados**, no reinventar la marca en cada tarea.
 
-## Ground your designs in the subject matter
+> Basada en la skill `frontend-design` original (Apache-2.0). Ver `LICENSE.txt`.
 
-If the brief does not identify what the product or subject matter is, identify it yourself before designing, and confirm with the client. You can come up with one concrete subject, the design's audience, and the design's primary job, as a proposal. If there's any information in your memory about the client's preferences or context about what they're building, use that as a hint. The subject's industry, subject matter, materials, and vernacular are where distinctive visual choices come from — a design for a toy for girls aged 8–11 will be very aesthetically different from a dashboard for financial analysts. Build with the brief's real content and subject matter throughout.
+## Cuándo usarla
 
-## Design principles
+- Crear una vista, sección, tarjeta, tabla, gráfico o formulario nuevos.
+- Rediseñar o "limpiar" una pantalla existente sin cambiar el stack.
+- Revisar accesibilidad, responsive o consistencia con el sistema visual.
+- Antes de un piloto o demo: la UI debe verse terminada, no de plantilla.
 
-For web designs, the hero is the first thing viewers will see. Open with the most characteristic thing in the subject's world, in the form that is most appropriate: a headline, an image, an animation, a live demo, an interactive moment, or other treatments. Be deliberate with your choice: a big number with a small label, supporting stats, and a gradient accent is the default treatment, so only use it if that's truly the best option.
+## Restricciones duras del proyecto
 
-Typography carries the personality of the page. You don't need a different typeface for display or headline text and body content: use one family or two, and if two, make them clearly distinct.
+| Restricción | Consecuencia práctica |
+|---|---|
+| SPA vanilla, sin framework ni bundler | Nada de React/Vue/Tailwind/npm. HTML en plantillas JS, CSS en `styles.css`. |
+| CSP estricta (`api/security_headers.py`) | `script-src 'self'`, `font-src 'self'`, `img-src 'self' data: blob:`. Sin CDN, Google Fonts, `<script>` inline ni imágenes remotas. |
+| Un solo proceso y sin build | No agregues dependencias de frontend; los gráficos son SVG propios (`charts.js`). |
+| Todo dato dinámico se escapa | `esc()` de `components.js` o `textContent`; nunca `innerHTML` con datos sin escapar. |
+| Permisos centralizados | La UI oculta con `PERMISSIONS`; el servidor niega. No muestres controles muertos ni confíes en ocultar. |
+| Idioma | UI, textos y comentarios en español; identificadores en inglés; cifras y fechas con `fmt*`. |
+| Tokens | Colores, radios y sombras desde `:root` en `styles.css`; no hardcodees hex nuevos en componentes. |
+| E2E obligatorio | Cada vista falla ante error JS, consola o HTTP 4xx/5xx; los `h1` se verifican por texto. |
 
-Choose your typefaces deliberately, not the default families you would reach for on any other project, and set a clear type scale following the default guidance of The Elements of Typographic Style with intentional weights, widths, and spacing. When type is used as a headline or visual element, use the type treatment itself as an active part of the design, not a neutral delivery vehicle for the content.
+## Mapa del sistema visual (inventario vivo)
 
-Default to line lengths of less than 80 characters. Serif typefaces can have slightly longer line lengths; give serif body text slightly more line-height than a sans-serif.
+| Pieza | Dónde | Qué respetar |
+|---|---|---|
+| Tokens | `styles.css` · `:root` | `--ink`, `--paper`, `--surface`, `--line`, `--accent` (#8b1a28), `--gold`, estados `--ok/warn/danger/info`, `--radius`, sombras, `--sans/--serif/--mono`. |
+| Layout | `index.html` + `.app/.shell` | Sidebar 252 px, topbar 72 px, `#view` con `tabindex="-1"`; el foco se mueve al cambiar de vista. |
+| Componentes | `styles.css` | `.btn` (primary/ghost/sm/block), `.field/.input`, `.card` (head/body), `.table`, `.badge--*`, `.pill`, `.modal`, `.toast`, `.skeleton`, `.empty`, `.heatmap`, `.chart`. |
+| Utilidades | `js/components.js` | `esc`, `icon`, `pageHeader`, `badgeStatus/Risk/Result`, `fmtDate/DateTime/Relative/Number/Pct/Bytes/Ms/Duration`, `openModal`, `toast`, `setBusy`, `hasPermission`. |
+| Gráficos | `js/charts.js` | SVG accesible: título, leyenda y alternativa textual; reutiliza la paleta semántica. |
+| Rutas y vistas | `js/app.js` · `js/views/*.js` | `ROUTES` define título, grupo, permiso y render; el `h1` de cada vista está fijado en `tests/test_ui_e2e.py` (`_HEADINGS`). |
+| Referencia visual | `web/index.html` (login) y `views/dashboard.js` | Ahí vive el tono editorial de la marca; úsalo como punto de partida, no lo copies a ciegas. |
 
-Avoid these default typographic treatments; they are the commonest tells of a generated page:
-- Accenting just a single word or phrase in a headline, like putting one word in italic/bold or a different color.
-- Using all caps for labels.
-- Adding unnecessary typographic labels above content.
+## Proceso: decidir, planear, construir, criticar
 
-Visual structure is information. Structural devices like outlines, borders, numbering, eyebrows, dividers, labels, etc., encode useful information about the content rather than decorate it. Many generic designs use numbered markers (01 / 02 / 03), but that's only appropriate if the content actually is a sequence — like a stepped process or a timeline. Before adding numbered markers, check the content really is a sequence.
+1. **Entiende la tarea del usuario**, no la pantalla. En este producto suele ser:
+   decidir un caso, comparar riesgo, revisar evidencia o demostrar trazabilidad.
+   Identifica el dato que sostiene esa tarea y el que solo decora.
+2. **Plan corto antes de codificar** (una página, no un documento):
 
-Use non-user-triggered motion sparingly and deliberately, only to draw attention. A single orchestrated moment — one page-load sequence or one reveal — lands better than scattered effects; fade-and-slide-up entrances on each section and hover transitions on every card are the generic default and read as AI-generated. Motion that answers a person's action (opening, expanding, confirming) is welcome when it shows what changed.
+   ```text
+   Vista: ...
+   Tarea: ...
+   Jerarquía: 1) ... 2) ... 3) ...
+   Layout:   [ASCII: sidebar | contenido | acciones]
+   Tokens:   fondo ..., superficie ..., acento ..., señal de riesgo ...
+   Estados:  carga / vacío / error / sin permiso / éxito
+   Riesgo de diseño: ¿qué haría que esto se viera como cualquier panel?
+   ```
 
-Consider written content carefully. Often a design brief may not contain real content, and it's up to you to come up with copy and placeholder content. Copy can make a design feel as templated as the design itself. See the below section on writing for more guidance.
+3. **Contrasta el plan con el brief**. Si el layout, la paleta o los componentes
+   podrían pertenecer a cualquier dashboard de administración, revisa esa parte
+   y di qué cambiaste y por qué. La singularidad aquí viene de la **información**
+   (score, umbral, confianza, evidencia, decisión humana), no de un efecto.
+4. **Implementa el diff mínimo**. Reutiliza componentes y clases existentes;
+   agrega una clase nueva solo si se repetirá. Mantén `styles.css` ordenado por
+   secciones y evita estilos de una sola pantalla.
+5. **Verifica con el navegador**, no solo con el ojo en el código:
 
-## Process: plan, review against the brief, build, critique
+   ```bash
+   make serve
+   make shots
+   ```
 
-For calibration, AI-generated design right now clusters around some traits:
-1. a warm cream background (near #F4F1EA) with a high-contrast serif display and a terracotta or warm-clay accent (often near #D97757 — Anthropic's own Claude-interaction accent, so on a user's brief it reads as a tell);
-2. a near-black background with a single bright acid-green or vermilion accent;
-3. a broadsheet-style layout with hairline rules, zero border-radius, and dense newspaper-like columns;
-4. the SaaS-card kit: content chopped into identical rounded cards, one border-radius on everything regardless of hierarchy, the same soft grey shadow (rgba(0,0,0,.1)) under each, and gradient washes as decoration;
-5. template chrome that appears whatever the subject: a tracked-out ALL-CAPS eyebrow label above every heading; meta strings joined with middle dots ('A · B · C'); labels built as 'WORD — fragment' with a spaced em dash; tinted near-black (#0B0B0B, #111) standing in for black; a monospace face for small data labels; a '→' appended to link and button text.
+   `make shots` ejecuta la suite E2E con `QA_SCREENSHOTS_DIR` y guarda una captura
+   por vista y ancho (`dashboard-1440.png`, `dashboard-390.png`, …) en
+   `.deteccion/qa/`. Revisa ambas columnas: escritorio y móvil. `.deteccion/` está
+   ignorado por Git: úsalo para artefactos, no para código.
+6. **Cierra con la suite**: `make check` y `make test-e2e`. Si el flujo es nuevo,
+   agrega una prueba E2E en `tests/test_ui_e2e.py` con el patrón existente.
 
-All traits are legitimate for some briefs, but they are defaults rather than choices, and they appear regardless of subject. Where the brief pins down a visual direction, follow it exactly — the brief's own words always win, including when it asks for one of these looks. Where it leaves an axis free, don't spend that freedom on one of these defaults. As with a hired human designer, there's often a careful balance between doing what you're good at and taking each project as a chance to experiment and learn.
+## Principios de dirección
 
-Work in two passes. First, brainstorm a short design plan based on the client's design brief: create a compact token system with color, type, layout, and principles.
-- Color: describe the core base palette as 4–6 named hex values.
-- Type: the typefaces and their roles.
-- Layout: a layout concept, using one-sentence prose descriptions and ASCII wireframes to ideate and compare. Include alignment guidance; should the content be left aligned, center aligned, justified?
-- Principles: the high-level guidance for what makes this page unique.
+- **Jerarquía antes que decoración.** Una vista debe responder en 3 segundos:
+  qué es, cuál es el estado y cuál es la siguiente acción. Un solo elemento
+  memorable por pantalla; el resto, disciplinado.
+- **El dato manda.** Cifras alineadas, `font-variant-numeric: tabular-nums`,
+  precisión consistente, unidades explícitas y contexto (denominador, periodo,
+  umbral). Un porcentaje sin base es ruido.
+- **Tipografía con oficio.** Serif para titulares, sans para cuerpo y mono para
+  hashes/IDs. Escala clara y pesos intencionales. No pongas `eyebrow` sobre cada
+  sección ni destaques una sola palabra del titular cambiando color o estilo.
+- **Color semántico, nunca único.** Bajo/medio/alto/crítico tienen tokens fijos;
+  el color siempre va acompañado de texto o forma. No inventes una paleta
+  paralela para una vista nueva.
+- **Densidad de operación.** Tablas y listas compactas para comparar; tarjetas
+  solo cuando cada elemento es una unidad de decisión. Evita la "sopa de cards"
+  y el mismo `border-radius`/sombra para todo.
+- **Estructura con información.** Numeración solo si hay secuencia real (llegó,
+  se revisó, se auditó). Divisores y bordes agrupan; no decoran.
+- **Movimiento con propósito.** Respeta `prefers-reduced-motion` (ya hay bloque
+  global). Anima lo que confirma una acción o muestra un cambio; nada de
+  `fade-and-slide-up` en cada sección ni hover en cada tarjeta.
+- **Escritura de interfaz.** Voz activa y verbos consistentes: "Publicar" →
+  "Publicado". Errores que dicen qué pasó y cómo seguir; vacíos que invitan a
+  actuar; sin jerga técnica ni certezas falsas ("el score prioriza; la decisión
+  es humana"). Nada de emojis: los iconos son SVG (`icon()`).
+- **Restricción.** Antes de entregar, quita un accesorio. Si una sombra, un
+  gradiente o una etiqueta no ayudan a decidir, sobran.
 
-Then review that plan against the brief before building: if any part of it reads like the generic default you would produce for any similar page (work through a similar prompt to see if you arrive somewhere similar) rather than a choice made for this specific brief — revise that part, say what you changed and why. Only after you've confirmed the relative uniqueness of your design plan should you start to write the code, following the revised plan.
+## Tells de diseño generado que debes evitar
 
-When writing the code, be careful of structuring your CSS selector specificities. It's easy to generate CSS classes that cancel each other out (especially with a type-based selector like .section and an element-based selector like .cta). This can happen often with padding/margin between sections.
+La marca del proyecto ya usa papel cálido, serif y acento burdeos: **no es un
+tell aquí, es la identidad**. El riesgo es añadirle la capa genérica encima:
 
-## Restraint and self-critique
+- Tarjetas idénticas para todo, con el mismo radio y la misma sombra suave.
+- Gradientes decorativos, "glows" y fondos con manchas sin función.
+- `eyebrow` en mayúsculas sobre cada bloque, cadenas "A · B · C", etiquetas
+  "PALABRA — fragmento" y `→` pegado a botones y enlaces.
+- Marcadores 01/02/03 en contenido que no es una secuencia.
+- Monospace decorativo para etiquetas pequeñas y negros tintados (#0B0B0B) en
+  lugar de los tokens.
+- Entradas animadas sección por sección y hover en cada card.
+- Un "hero" de landing dentro de un panel operativo: el primer pantallazo de una
+  vista es su superficie de decisión, no un escaparate.
 
-Spend your boldness in one place. Let one element be the memorable thing, keep everything around it quiet and disciplined, and cut any decoration that does not serve the brief. Build to a quality floor without announcing it: responsive down to mobile, visible keyboard focus, reduced motion respected, visually accessible, harmonious color palettes. Critique your own work as you build, taking screenshots to review if your environment supports it — a picture is worth 1000 tokens. Consider Chanel's advice: before leaving the house, take a look in the mirror and remove one accessory. Human creatives have memory and always try to do something new, so if you have a space to quickly jot down notes about what you've tried, it can help you in future passes.
+## Accesibilidad y estados
 
-## More on writing in design
+- **Teclado**: todo control alcanzable; foco visible (`:focus-visible` ya está);
+  modales con foco atrapado y `Esc`; pestañas con flechas/Home/End.
+- **Semántica**: `button` para acciones, `a` para navegación, tablas con `th`,
+  formularios con `label`, diálogos con `role="dialog"` y nombre accesible.
+- **Contraste**: AA (4.5:1 en texto normal, 3:1 en texto grande). El rojo y el
+  verde no pueden ser la única señal.
+- **Estados completos**: `skeleton` al cargar, `.empty` con siguiente paso,
+  error accionable con `role="alert"`, éxito con `toast`, `setBusy` para enviar.
+- **Responsive real**: probado a 390 px sin desbordamiento horizontal; objetivos
+  táctiles de al menos 40 px; el menú lateral se abre/cierra como ya lo hace.
+- **Gráficos**: título y descripción, leyenda legible y una alternativa textual
+  o tabla cuando el dato es crítico; no dependas del color.
 
-Words appear in a design for one reason: to make it easier to understand and use. They are design content, not decoration. Bring the same intentionality and minimalism to copywriting that you would bring to spacing and color. Before writing anything, ask what the design needs to say, and how it can best be said to help the person navigate the experience.
+## Checklist de cierre
 
-Write from the end user's perspective. Name things by what users will understand in simple language, not by how the system is built. A user manages notifications, not webhook config. Describe what something is or does in plain terms rather than selling it. Being specific and legible to new users is always better than being clever.
+- [ ] `make check` en verde.
+- [ ] `make test-e2e` en verde; si el flujo es nuevo, tiene su prueba.
+- [ ] Capturas revisadas en 1440 px y 390 px (`QA_SCREENSHOTS_DIR`).
+- [ ] Sin errores de consola, JS ni respuestas 4xx/5xx en el flujo.
+- [ ] Navegación solo con teclado y foco visible en todo el recorrido.
+- [ ] Estados de carga, vacío, error y sin permiso resueltos.
+- [ ] Colores/radios/sombras desde tokens; sin hex sueltos nuevos.
+- [ ] Todo dato dinámico pasa por `esc()` o `textContent`.
+- [ ] Textos en español, consistentes y sin promesas que el modelo no sostiene.
+- [ ] Sin dependencias, fuentes ni recursos externos (CSP).
+- [ ] Sin desbordamiento horizontal a 390 px.
 
-Use active voice as default. A CTA says exactly what happens when it is used: "Save changes," not "Submit." An action keeps the same name through the whole flow, so the button that says "Publish" produces a toast that says "Published." The vocabulary of an interface is the signposting for someone navigating the product. Cohesion and consistency are how people learn their way around.
+## Errores comunes
 
-Treat failure and emptiness as moments for direction, not mood. Explain what went wrong and how to fix it, in the interface's voice rather than a person's. Errors don't apologize, and they are never vague about what happened. An empty screen is an invitation to act.
-
-Keep the tone conversational: plain verbs, sentence case, no filler, with tone matched to the brand and the audience. Let each written element do exactly one job.
+- Trasladar el look de una landing al panel: aquí se opera, no se vende.
+- Cambiar la paleta o las tipografías "para que se sienta nuevo": rompe la
+  identidad y la confianza en una herramienta de auditoría.
+- Cambiar el `h1` de una vista sin actualizar `_HEADINGS` en `test_ui_e2e.py`.
+- Resolver un permiso ocultando el botón sin que el servidor lo niegue.
+- Insertar datos de la API con `innerHTML` sin `esc()`.
+- Cargar una fuente desde Google Fonts: la CSP la bloquea y la vista pierde el
+  tipo sin avisar.
+- Añadir un `<script>` inline o un handler `onclick="..."`: prohibido por CSP.
+- Duplicar colores de gráficos a mano en cada vista en lugar de reutilizar la
+  paleta semántica.
+- Entregar sin mirar la captura: el código "correcto" puede verse mal.

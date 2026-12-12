@@ -15,16 +15,22 @@ import {
 
 const ROLE_LABELS = {
   admin: "Administrador",
+  support: "Soporte TI",
   supervisor: "Supervisor",
   analyst: "Analista",
   auditor: "Auditor",
 };
 
 const ROLE_HELP = {
-  admin: "Control total: usuarios, configuración y decisiones.",
-  supervisor: "Escala casos, decide, reasigna y ajusta prioridad.",
-  analyst: "Analiza imágenes, comenta y solicita revisión.",
-  auditor: "Solo lectura y generación de reportes. No modifica casos.",
+  admin: "Control total: usuarios, configuración y supervisión de la cadena de revisión.",
+  support:
+    "Ingesta: carga imágenes, crea casos y los asigna únicamente a analistas. No cierra casos ni valida decisiones.",
+  supervisor:
+    "Nivel 2: recibe las dudas del analista, clasifica, cierra el caso, ajusta prioridad y reasigna.",
+  analyst:
+    "Nivel 1: revisa la imagen asignada, clasifica (Real/Fake) y cierra o escala a supervisión con nota obligatoria.",
+  auditor:
+    "Autoridad final: revisa los casos cerrados y confirma el cierre definitivo o los devuelve con motivo.",
 };
 
 export async function renderTeam(host, ctx) {
