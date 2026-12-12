@@ -8,7 +8,7 @@
 
 | Activo | Identificador | Licencia | Uso en el proyecto |
 |--------|---------------|----------|--------------------|
-| Modelo base (clasificador Real/Fake) | `kingloo1/deepfake-model` | Apache-2.0 | Inferencia local (`transformers` + PyTorch) |
+| Modelo base (clasificador Real/Fake) | `king1oo1/deepfake-model` | Apache-2.0 | Inferencia local (`transformers` + PyTorch) |
 | Modelo origen del *backbone* | `google/siglip2-base-patch16-224` | Apache-2.0 | Arquitectura base (SigLIP 2) |
 | Dataset de evaluación | `prithivMLmods/OpenDeepfake-Preview` | Apache-2.0 / CC | Calibración y medición de exactitud (≥ 400 imágenes) |
 
@@ -22,7 +22,7 @@ licencia. No se emplean activos con licencias restrictivas ni *non-commercial*.
 
 | Campo | Valor |
 |-------|-------|
-| **Modelo** | `kingloo1/deepfake-model` (DeepGuard) |
+| **Modelo** | `king1oo1/deepfake-model` (DeepGuard) |
 | **Tipo** | Clasificador binario de imágenes `Real` / `Fake` |
 | **Backbone / origen** | `google/siglip2-base-patch16-224` (SigLIP 2) |
 | **Licencia** | Apache-2.0 |
@@ -38,7 +38,7 @@ licencia. No se emplean activos con licencias restrictivas ni *non-commercial*.
 
 ### 2.2 Cadena de licencia
 
-- `kingloo1/deepfake-model` se distribuye bajo **Apache-2.0** y se basa en
+- `king1oo1/deepfake-model` se distribuye bajo **Apache-2.0** y se basa en
   `google/siglip2-base-patch16-224`, publicado por Google también bajo **Apache-2.0**.
 - Apache-2.0 exige: conservar la **atribución**, el **aviso de copyright** y el
   **LICENSE** originales, e indicar los cambios realizados. El proyecto no redistribuye
@@ -119,5 +119,6 @@ proyecto:
 - [`CONSTITUTION.md`](../CONSTITUTION.md) — regla Human-in-the-Loop y no retención en disco.
 - [`uso-cli.md`](./uso-cli.md) — validación del umbral `tau` contra la card del modelo.
 - [`dataset-referencia.md`](./dataset-referencia.md) — formato del manifiesto y exactitud (SC-004).
-- Card del modelo: `https://huggingface.co/kingloo1/deepfake-model`
+- Card del modelo: `https://huggingface.co/king1oo1/deepfake-model`
+- Ficha técnica consolidada: [`model-card.md`](./model-card.md)
 - Dataset: `https://huggingface.co/datasets/prithivMLmods/OpenDeepfake-Preview`

@@ -17,7 +17,7 @@ from .heatmap import colorize_saliency
 from .scoring import score_from_probabilities, softmax
 
 LOCAL_MODEL_NAME = "king1oo1/deepfake-model"
-EXTERNAL_SPACE_NAME = "shoaibliaq/deepfake-detector-api-v2"
+EXTERNAL_SPACE_NAME = "shoaibliaqat/deepfake-detector-api-v2"
 EXTERNAL_API_NAME = "/predict_image"
 
 _VERDICT_RE = re.compile(r"Verdict:\s*(\w+)", re.IGNORECASE)
