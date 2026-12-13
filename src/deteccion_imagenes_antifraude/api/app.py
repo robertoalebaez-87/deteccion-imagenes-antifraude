@@ -36,6 +36,7 @@ from .routers import (
     system,
     users,
 )
+from .schemas import SaludResponse
 from .security_headers import SecurityHeadersMiddleware
 
 STATIC_DIR = Path(__file__).parent.parent / "web"
@@ -151,9 +152,15 @@ def _register_routes(app: FastAPI) -> None:
     # Compatibilidad: mismos paths y forma de respuesta que el piloto.
     app.include_router(legacy.router)
 
-    @app.get("/health", summary="Estado del servicio (compatibilidad)", tags=["Compatibilidad"])
-    def health() -> dict[str, str]:
-        return {"status": "ok", "version": __version__}
+    @app.get(
+        "/health",
+        summary="Estado del servicio (compatibilidad)",
+        tags=["Compatibilidad"],
+        response_model=SaludResponse,
+        response_model_exclude_none=True,
+    )
+    def health() -> SaludResponse:
+        return SaludResponse(status="ok", version=__version__)
 
     @app.get("/", include_in_schema=False)
     def index() -> FileResponse:
