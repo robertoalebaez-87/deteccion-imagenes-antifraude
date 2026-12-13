@@ -2358,6 +2358,13 @@ code {
   display: grid;
   gap: 4px;
   min-width: 132px;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.bi-filter select,
+.bi-filter input {
+  width: 100%;
+  min-width: 0;
 }
 
 .bi-filter > span {
@@ -2764,7 +2771,16 @@ code {
   }
   .bi-views {
     flex-direction: column;
+    flex-wrap: nowrap;
     align-items: stretch;
+  }
+  .bi-views__saved,
+  .bi-views__save {
+    width: 100%;
+    min-width: 0;
+  }
+  .bi-views .bi-filter {
+    min-width: 0;
   }
   .bi-split {
     grid-template-columns: 1fr;
