@@ -171,7 +171,9 @@ def analyze_metadata(path: Path) -> dict[str, Any]:
         "exif_tags": tags,
         "gps_present": gps,
         "icc_profile": icc_profile,
-        "dpi": list(dpi) if isinstance(dpi, tuple) else None,
+        # PIL puede exponer el DPI como IFDRational (EXIF XResolution/YResolution);
+        # se normaliza a float para que el metadato sea serializable a JSON.
+        "dpi": [float(item) for item in dpi] if isinstance(dpi, (tuple, list)) else None,
         "software": software,
         "generative_tools": generative,
         "editing_tools": editors,

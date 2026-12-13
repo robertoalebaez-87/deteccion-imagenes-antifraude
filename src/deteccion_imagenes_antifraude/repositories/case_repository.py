@@ -527,8 +527,18 @@ def _where(query: CaseQuery) -> tuple[str, list[Any]]:
     return " WHERE " + " AND ".join(clauses), params
 
 
+def _json_default(value: Any) -> Any:
+    """Convierte tipos externos (p. ej. IFDRational de PIL) a JSON seguro."""
+    if isinstance(value, (bytes, bytearray)):
+        return value.hex()
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return str(value)
+
+
 def _dump(value: dict[str, Any] | None) -> str:
-    return json.dumps(value or {}, ensure_ascii=False, sort_keys=True)
+    return json.dumps(value or {}, ensure_ascii=False, sort_keys=True, default=_json_default)
 
 
 def _like_needle(value: str) -> str:
