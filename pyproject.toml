@@ -46,10 +46,6 @@ requires = ["uv_build>=0.12.2,<0.14.0"]
 build-backend = "uv_build"
 
 [dependency-groups]
-demo = [
-    "requests>=2.32",
-    "streamlit>=1.40",
-]
 dev = [
     "playwright>=1.65.3",
     "pre-commit>=3.7",

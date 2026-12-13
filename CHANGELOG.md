@@ -18,8 +18,6 @@ versionado se adhiere a [Versionado Semántico](https://semver.org/lang/es/).
   con Archify a partir de `docs/arquitectura.json`.
 - API `/api/v1` con contrato delgado de predicción (`PrediccionResponse`) y salud
   tipada (`SaludResponse`), manteniendo `/api` por compatibilidad.
-- Demo de Streamlit (`streamlit_app.py`, `make demo`) que consume
-  `POST /api/v1/predict`.
 - Pruebas de contrato v1 (salud, predicción, autenticación, tau y OpenAPI).
 
 ## [0.1.0] - 2026-12-13
