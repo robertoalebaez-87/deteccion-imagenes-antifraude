@@ -1361,3 +1361,17 @@ def test_prediccion_rechaza_probabilidad_fuera_de_rango() -> None:
     # Act / Assert
     with pytest.raises(PydanticValidationError):
         PrediccionResponse(etiqueta="fake", probabilidad=1.2, modelo="modelo")
+
+
+def test_root_health_contract(client: TestClient) -> None:
+    # Act
+    response = client.get("/health")
+    schema = client.get("/api/openapi.json").json()
+
+    # Assert
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok", "version": __version__}
+    ref = schema["paths"]["/health"]["get"]["responses"]["200"]["content"]["application/json"][
+        "schema"
+    ]["$ref"]
+    assert ref.endswith("/SaludResponse")
