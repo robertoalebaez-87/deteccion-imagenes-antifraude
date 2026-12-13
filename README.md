@@ -209,6 +209,28 @@ Guía completa: [`docs/uso-cli.md`](./docs/uso-cli.md).
 
 ## 🗺️ Arquitectura del proyecto
 
+Diagrama de componentes: la UI solo habla con la API; la API, con el integrador; el integrador, con los módulos.
+
+```mermaid
+flowchart LR
+  UI["SPA vanilla<br/>web/ (HTML/CSS/JS)"]
+  API["FastAPI<br/>api/ (routers + DTOs)"]
+  SVC["Integrador<br/>services/analysis_service.py"]
+  INF["Inferencia<br/>inference.py"]
+  MOD["Módulos<br/>audit · scoring · heatmap · maas"]
+  DB[("SQLite<br/>casos y auditoría")]
+  EVI[["Evidencia<br/>.deteccion/cases"]]
+  MAAS["MaaS remoto<br/>HTTPS"]
+
+  UI -->|HTTP/JSON| API
+  API --> SVC
+  SVC --> INF
+  INF --> MOD
+  SVC --> DB
+  SVC --> EVI
+  INF -.->|respaldo| MAAS
+```
+
 Mapa de arquitectura interactivo (autocontenido, generado con [Archify](https://github.com/tt-a1i/archify)).
 Ábrelo en el navegador local en `docs/arquitectura.html` o en línea:
 
