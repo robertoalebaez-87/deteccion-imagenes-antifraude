@@ -14,6 +14,12 @@ export class ApiError extends Error {
 }
 
 const JSON_HEADERS = { Accept: "application/json" };
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+function csrfToken() {
+  const match = document.cookie.match(/(?:^|;\s*)antifraude_csrf=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : "";
+}
 
 async function request(path, { method = "GET", body, headers = {}, as = "json" } = {}) {
   const init = {
@@ -21,6 +27,10 @@ async function request(path, { method = "GET", body, headers = {}, as = "json" }
     credentials: "same-origin",
     headers: { ...JSON_HEADERS, ...headers },
   };
+  if (!SAFE_METHODS.has(method.toUpperCase())) {
+    const token = csrfToken();
+    if (token) init.headers["X-CSRF-Token"] = token;
+  }
 
   if (body instanceof FormData) {
     init.body = body;
@@ -213,8 +223,23 @@ export const api = {
     audit(caseId) {
       return request(`/api/cases/${encodeURIComponent(caseId)}/audit`);
     },
+    feedback(caseId) {
+      return request(`/api/cases/${encodeURIComponent(caseId)}/feedback`);
+    },
+    recordFeedback(caseId, payload) {
+      return request(`/api/cases/${encodeURIComponent(caseId)}/feedback`, {
+        method: "POST",
+        body: payload,
+      });
+    },
     async report(caseId) {
       return request(`/api/cases/${encodeURIComponent(caseId)}/report`, { as: "blob" });
+    },
+    verify(caseId) {
+      return request(`/api/cases/${encodeURIComponent(caseId)}/verify`);
+    },
+    package(caseId) {
+      return request(`/api/cases/${encodeURIComponent(caseId)}/package`, { as: "blob" });
     },
     exportCsv(params) {
       return request(`/api/cases/export${query(params)}`, { as: "blob" });

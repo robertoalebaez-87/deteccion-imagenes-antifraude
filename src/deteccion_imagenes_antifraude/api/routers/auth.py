@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import secrets
+
 from fastapi import APIRouter, Depends, Request, Response
 
 from ...container import Container
 from ...domain.clock import to_iso
 from ...services.auth_service import public_user
+from ..csrf import CSRF_COOKIE_NAME
 from ..deps import CurrentUser, client_meta, get_container
 from ..schemas import (
     LoginRequest,
@@ -46,6 +49,16 @@ def login(
         samesite="lax",
         path="/",
     )
+    # Cookie legible por la SPA para el doble envio CSRF.
+    response.set_cookie(
+        key=CSRF_COOKIE_NAME,
+        value=secrets.token_urlsafe(32),
+        max_age=settings.jwt_ttl_minutes * 60,
+        httponly=False,
+        secure=settings.cookie_secure,
+        samesite="lax",
+        path="/",
+    )
     return SessionResponse(
         user=UserResponse(**public_user(session.user)),
         expires_at=to_iso(session.expires_at) or "",
@@ -72,6 +85,7 @@ def logout(
             token = header[7:].strip()
     container.auth.logout(user, token=token, ip_address=ip, user_agent=agent)
     response.delete_cookie(container.settings.cookie_name, path="/")
+    response.delete_cookie(CSRF_COOKIE_NAME, path="/")
     return {"status": "ok", "message": "Sesion cerrada"}
 
 

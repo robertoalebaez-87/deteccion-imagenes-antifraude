@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
+import json
+import zipfile
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -26,12 +30,15 @@ from ...domain.permissions import (
     REPORTS_GENERATE,
 )
 from ...domain.sla import evaluate_sla, targets_from
+from ...report import verification_code
 from ...repositories.case_repository import CaseQuery
 from ..deps import client_meta, get_container, require
 from ..schemas import (
     AssignRequest,
     AuditEventResponse,
     CaseDetail,
+    CaseFeedbackRequest,
+    CaseFeedbackResponse,
     CaseListResponse,
     CaseNoteResponse,
     CaseSummary,
@@ -570,6 +577,131 @@ def case_report(
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@router.get(
+    "/{case_id}/verify",
+    summary="Codigo de verificacion del reporte",
+)
+def verify_case(
+    case_id: str,
+    _: User = Depends(require(CASES_READ)),
+    container: Container = Depends(get_container),
+) -> dict[str, str]:
+    case = container.cases.get(case_id)
+    return {
+        "case_id": case.id,
+        "algorithm": "sha256-16",
+        "code": verification_code(_verification_record(case)),
+    }
+
+
+@router.get(
+    "/{case_id}/package",
+    summary="Descargar paquete de evidencia verificable (ZIP)",
+    response_class=StreamingResponse,
+)
+def case_package(
+    case_id: str,
+    user: User = Depends(require(REPORTS_GENERATE)),
+    container: Container = Depends(get_container),
+) -> StreamingResponse:
+    case = container.cases.get(case_id)
+    pdf_bytes, _ = container.reports.render_pdf(case, user)
+    original = container.storage.read(case.original_path)
+    heatmap = container.storage.read(case.heatmap_path)
+    generated = datetime.now(UTC).isoformat()
+    code = verification_code(_verification_record(case))
+
+    files: dict[str, bytes] = {
+        "report.pdf": pdf_bytes,
+        "metadata.json": json.dumps(
+            {
+                "case": case.as_detail(),
+                "verification_code": code,
+                "generated_at": generated,
+                "generated_by": user.email,
+            },
+            ensure_ascii=False,
+            indent=2,
+            sort_keys=True,
+        ).encode("utf-8"),
+    }
+    if original:
+        suffix = Path(case.original_path or "").suffix or ".bin"
+        files[f"original{suffix}"] = original
+    if heatmap:
+        files["heatmap.png"] = heatmap
+
+    manifest = {
+        "case_id": case.id,
+        "verification_code": code,
+        "algorithm": "sha256",
+        "generated_at": generated,
+        "files": {name: hashlib.sha256(content).hexdigest() for name, content in files.items()},
+    }
+    files["manifest.json"] = json.dumps(
+        manifest, ensure_ascii=False, indent=2, sort_keys=True
+    ).encode("utf-8")
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, content in files.items():
+            archive.writestr(name, content)
+    buffer.seek(0)
+    return StreamingResponse(
+        buffer,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{case.id}-paquete.zip"'},
+    )
+
+
+@router.get(
+    "/{case_id}/feedback",
+    response_model=CaseFeedbackResponse,
+    summary="Retroalimentacion del analista sobre el modelo",
+)
+def case_feedback(
+    case_id: str,
+    _: User = Depends(require(CASES_READ)),
+    container: Container = Depends(get_container),
+) -> CaseFeedbackResponse:
+    current = container.feedback.get(case_id)
+    if current is None:
+        return CaseFeedbackResponse(available=False, case_id=case_id)
+    return CaseFeedbackResponse(**current.as_dict())
+
+
+@router.post(
+    "/{case_id}/feedback",
+    response_model=CaseFeedbackResponse,
+    summary="Registrar acuerdo o desacuerdo con el modelo",
+)
+def record_case_feedback(
+    case_id: str,
+    payload: CaseFeedbackRequest,
+    user: User = Depends(require(CASES_COMMENT)),
+    container: Container = Depends(get_container),
+) -> CaseFeedbackResponse:
+    saved = container.feedback.record(
+        case_id,
+        agreement=payload.agreement,
+        final_label=payload.final_label,
+        reason=payload.reason,
+        actor=user,
+    )
+    return CaseFeedbackResponse(**saved.as_dict())
+
+
+def _verification_record(case: Case) -> dict[str, object]:
+    """Campos inmutables que cubre el codigo de verificacion."""
+    return {
+        "case_id": case.id,
+        "image_hash": case.image_hash,
+        "model_version": case.model_version,
+        "threshold": case.threshold,
+        "audit_line": case.audit_line,
+    }
 
 
 def _detail(case: Case, container: Container) -> CaseDetail:

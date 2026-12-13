@@ -174,6 +174,20 @@ class CaseNoteResponse(BaseModel):
     is_edited: bool = False
 
 
+class CaseFeedbackResponse(BaseModel):
+    """Retroalimentacion vigente del analista."""
+
+    available: bool
+    case_id: str
+    agreement: Literal["agree", "disagree", "unsure"] | None = None
+    final_label: Literal["real", "fake", "inconclusive"] | None = None
+    reason: str = ""
+    created_by: str | None = None
+    created_by_name: str | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
 class AuditEventResponse(BaseModel):
     """Evento del historial auditable."""
 
@@ -268,6 +282,14 @@ class NoteCreateRequest(BaseModel):
     """Nueva observacion."""
 
     note: str = Field(min_length=3, max_length=2000)
+
+
+class CaseFeedbackRequest(BaseModel):
+    """Acuerdo del analista con la sugerencia del modelo."""
+
+    agreement: Literal["agree", "disagree", "unsure"]
+    final_label: Literal["real", "fake", "inconclusive"] | None = None
+    reason: str = Field(default="", max_length=1000)
 
 
 class StatusChangeRequest(BaseModel):

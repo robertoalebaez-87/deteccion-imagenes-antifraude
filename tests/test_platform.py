@@ -191,6 +191,16 @@ def image_server_url() -> Iterator[str]:
 def login(client: TestClient, email: str = ADMIN_EMAIL, password: str = ADMIN_PASSWORD) -> None:
     response = client.post("/api/auth/login", json={"email": email, "password": password})
     assert response.status_code == 200, response.text
+    # Las pruebas simulan cuentas ya incorporadas: el bloqueo por contraseña
+    # temporal tiene su propia prueba.
+    container = client.app.state.container
+    with container.database.connect() as connection:
+        connection.execute(
+            "UPDATE users SET must_change_password = 0 WHERE email = ?",
+            (email.lower(),),
+        )
+        connection.commit()
+    client.headers["x-csrf-token"] = client.cookies.get("antifraude_csrf", "")
 
 
 def create_user(
@@ -325,6 +335,27 @@ def test_login_sets_cookie_and_returns_permissions(client: TestClient) -> None:
     assert me.json()["email"] == ADMIN_EMAIL
 
 
+def test_password_temporal_bloquea_operaciones(client: TestClient) -> None:
+    # Arrange
+    login(client)
+    container = client.app.state.container
+    with container.database.connect() as connection:
+        connection.execute(
+            "UPDATE users SET must_change_password = 1 WHERE email = ?",
+            (ADMIN_EMAIL,),
+        )
+        connection.commit()
+
+    # Act
+    blocked = client.get("/api/cases")
+    profile = client.get("/api/auth/me")
+
+    # Assert
+    assert blocked.status_code == 403
+    assert "contrasena temporal" in blocked.json()["error"]
+    assert profile.status_code == 200
+
+
 def test_logout_revoca_el_token(client: TestClient) -> None:
     login_response = client.post(
         "/api/auth/login?issue_token=true",
@@ -346,6 +377,25 @@ def test_logout_revoca_el_token(client: TestClient) -> None:
     assert reused.status_code == 401
 
 
+def test_post_sin_token_csrf_se_rechaza(client: TestClient) -> None:
+    # Arrange: login directo, sin el helper que configura la cabecera.
+    client.post(
+        "/api/auth/login",
+        json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD},
+    )
+
+    # Act
+    sin_token = client.post("/api/auth/logout")
+    con_token = client.post(
+        "/api/auth/logout",
+        headers={"x-csrf-token": client.cookies.get("antifraude_csrf", "")},
+    )
+
+    # Assert
+    assert sin_token.status_code == 403
+    assert con_token.status_code == 200
+
+
 def test_post_con_origen_ajeno_se_rechaza(client: TestClient) -> None:
     login(client)
 
@@ -359,7 +409,7 @@ def test_post_con_origen_ajeno_se_rechaza(client: TestClient) -> None:
     )
 
     assert ajeno.status_code == 403
-    assert ajeno.json()["error"] == "origen no permitido"
+    assert ajeno.json()["error"] == "origen o token CSRF no valido"
     assert propio.status_code == 200
 
 
@@ -1334,3 +1384,64 @@ def test_purga_elimina_evidencia_vencida_y_audita(client: TestClient) -> None:
     assert purged is not None and purged.original_path is None
     assert any(event.action == "case.purged" for event in container.audit.for_case(case_id))
     assert service.purge(apply=True).purged == 0
+
+
+def test_feedback_del_analista_se_guarda_y_audita(client: TestClient) -> None:
+    # Arrange
+    login(client)
+    case_id = analyze(client)["case"]["id"]
+    empty = client.get(f"/api/cases/{case_id}/feedback")
+    assert empty.status_code == 200
+    assert empty.json()["available"] is False
+
+    # Act
+    saved = client.post(
+        f"/api/cases/{case_id}/feedback",
+        json={
+            "agreement": "disagree",
+            "final_label": "real",
+            "reason": "El documento y la tipografia son consistentes.",
+        },
+    )
+    invalid = client.post(
+        f"/api/cases/{case_id}/feedback",
+        json={"agreement": "disagree", "final_label": None, "reason": "corto"},
+    )
+
+    # Assert
+    assert saved.status_code == 200
+    assert saved.json()["agreement"] == "disagree"
+    current = client.get(f"/api/cases/{case_id}/feedback").json()
+    assert current["available"] is True
+    assert current["final_label"] == "real"
+    assert invalid.status_code == 422
+    history = client.get(f"/api/cases/{case_id}/audit").json()
+    assert any(event["action"] == "case.feedback_recorded" for event in history)
+
+
+def test_paquete_de_evidencia_y_codigo_de_verificacion(client: TestClient) -> None:
+    import io
+    import json
+    import zipfile
+
+    # Arrange
+    login(client)
+    case_id = analyze(client)["case"]["id"]
+    verified = client.get(f"/api/cases/{case_id}/verify")
+    assert verified.status_code == 200
+    code = verified.json()["code"]
+    assert len(code) == 16
+
+    # Act
+    package = client.get(f"/api/cases/{case_id}/package")
+
+    # Assert
+    assert package.status_code == 200
+    assert package.headers["content-type"] == "application/zip"
+    with zipfile.ZipFile(io.BytesIO(package.content)) as archive:
+        names = set(archive.namelist())
+        assert {"manifest.json", "metadata.json", "report.pdf"} <= names
+        manifest = json.loads(archive.read("manifest.json"))
+        assert manifest["verification_code"] == code
+        for name, digest in manifest["files"].items():
+            assert hashlib.sha256(archive.read(name)).hexdigest() == digest

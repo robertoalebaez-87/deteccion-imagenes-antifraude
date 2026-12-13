@@ -85,6 +85,11 @@ def _login(client: TestClient) -> None:
         "/api/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD}
     )
     assert response.status_code == 200, response.text
+    client.headers["x-csrf-token"] = client.cookies.get("antifraude_csrf", "")
+    container = client.app.state.container
+    with container.database.connect() as connection:
+        connection.execute("UPDATE users SET must_change_password = 0")
+        connection.commit()
 
 
 # --------------------------------------------------------------- cabeceras

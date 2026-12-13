@@ -12,7 +12,9 @@ history).
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -84,6 +86,26 @@ def _text(value: object) -> str:
     ):
         raw = raw.replace(old, new)
     return raw.encode("latin-1", "replace").decode("latin-1")
+
+
+#: Campos inmutables que identifican la evidencia y el modelo.
+_VERIFICATION_FIELDS = (
+    "case_id",
+    "image_hash",
+    "model_version",
+    "threshold",
+    "audit_line",
+)
+
+
+def verification_code(record: Mapping[str, Any]) -> str:
+    """Codigo corto y reproducible para cotejar un reporte con su caso.
+
+    Se calcula solo con campos inmutables (evidencia, modelo, umbral y linea
+    auditable), de modo que una reapertura o un cambio de decision no lo altera.
+    """
+    payload = "|".join(str(record.get(key, "")) for key in _VERIFICATION_FIELDS)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16].upper()
 
 
 def _human_size(size: object) -> str:
@@ -181,6 +203,7 @@ def build_report_pdf(
             ("Nombre del archivo", str(record.get("image_filename") or "-")),
             ("Tamano", _human_size(record.get("image_size_bytes"))),
             ("Formato", str(record.get("image_format") or "-").upper()),
+            ("Codigo de verificacion", verification_code(record)),
         ],
     )
 

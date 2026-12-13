@@ -15,6 +15,7 @@ from .infrastructure.url_fetcher import UrlImageFetcher
 from .repositories.analytics_repository import AnalyticsRepository
 from .repositories.audit_repository import AuditRepository
 from .repositories.case_repository import CaseRepository
+from .repositories.feedback_repository import FeedbackRepository
 from .repositories.token_repository import TokenRepository
 from .repositories.user_repository import UserRepository
 from .services.analysis_service import AnalysisService, Evaluator, Saliency
@@ -25,6 +26,7 @@ from .services.auth_service import AuthService
 from .services.case_service import CaseService
 from .services.dashboard_service import DashboardService
 from .services.detection_service import DetectionService
+from .services.feedback_service import FeedbackService
 from .services.report_service import ReportService
 from .settings import Settings, load_settings
 
@@ -46,6 +48,7 @@ class Container:
     storage: CaseStorage
     url_fetcher: UrlImageFetcher
     detection: DetectionService
+    feedback: FeedbackService
     analysis: AnalysisService
     dashboard: DashboardService
     analytics: AnalyticsService
@@ -82,6 +85,11 @@ class Container:
             timeout=resolved.url_fetch_timeout_seconds,
         )
         detection = DetectionService()
+        feedback = FeedbackService(
+            cases_repository,
+            FeedbackRepository(database),
+            audit,
+        )
         analysis_kwargs: dict[str, Any] = {}
         if metadata_analyzer is not None:
             analysis_kwargs["metadata_analyzer"] = metadata_analyzer
@@ -123,6 +131,7 @@ class Container:
             storage=storage,
             url_fetcher=fetcher,
             detection=detection,
+            feedback=feedback,
             analysis=analysis,
             dashboard=dashboard,
             analytics=analytics,

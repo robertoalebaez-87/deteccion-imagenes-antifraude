@@ -486,6 +486,7 @@ export async function openCaseDetail(caseId, ctx, onChanged) {
           "Evidencia digital",
           "Observaciones",
           "Historial",
+          "Retroalimentación",
         ]
           .map(
             (label, index) =>
@@ -504,6 +505,7 @@ export async function openCaseDetail(caseId, ctx, onChanged) {
         ${renderEvidence(data)}
         ${renderNotes(data, ctx)}
         ${renderHistory(data.history)}
+        ${renderFeedback(data, ctx)}
       </div>
     </div>
   `;
@@ -561,6 +563,7 @@ export async function openCaseDetail(caseId, ctx, onChanged) {
   });
   wireActions(body, data, ctx, modal, onChanged);
   wireNotes(body, data, ctx, modal, onChanged);
+  wireFeedback(body, data, ctx, onChanged);
 }
 
 function renderSummary(data) {
@@ -1052,6 +1055,105 @@ function renderNotes(data, ctx) {
   `;
 }
 
+function renderFeedback(data, ctx) {
+  const can = hasPermission(ctx.state.user, PERMISSIONS.casesComment);
+  return `
+    <section data-panel="8" class="tab-panel" hidden>
+      <p class="muted" style="margin-bottom:12px">
+        Registra si coinciden el analista y el modelo. No cambia el score del caso:
+        alimenta la evaluación del modelo y la mejora continua.
+      </p>
+      <form data-feedback-form style="display:grid;gap:12px;max-width:680px">
+        <label class="field">
+          <span class="field__label">Acuerdo con el modelo</span>
+          <select class="select" name="agreement" ${can ? "" : "disabled"}>
+            <option value="">Selecciona…</option>
+            <option value="agree">De acuerdo</option>
+            <option value="disagree">En desacuerdo</option>
+            <option value="unsure">No concluyente</option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="field__label">Clasificación final del analista</span>
+          <select class="select" name="final_label" ${can ? "" : "disabled"}>
+            <option value="">Sin clasificación</option>
+            <option value="real">Real</option>
+            <option value="fake">Fake</option>
+            <option value="inconclusive">No concluyente</option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="field__label">Motivo</span>
+          <textarea
+            class="textarea"
+            name="reason"
+            maxlength="1000"
+            placeholder="Explica por qué coincides o no con la sugerencia del modelo…"
+            ${can ? "" : "disabled"}
+          ></textarea>
+        </label>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">
+          <small class="muted" data-feedback-status></small>
+          ${
+            can
+              ? '<button class="btn btn--dark" type="submit">Guardar retroalimentación</button>'
+              : ""
+          }
+        </div>
+      </form>
+    </section>
+  `;
+}
+
+function wireFeedback(body, data, ctx, onChanged) {
+  const form = body.querySelector("[data-feedback-form]");
+  if (!form) return;
+  const status = form.querySelector("[data-feedback-status]");
+  const fill = (current) => {
+    if (!current?.available) {
+      status.textContent = "Aún no hay retroalimentación registrada.";
+      return;
+    }
+    form.agreement.value = current.agreement || "";
+    form.final_label.value = current.final_label || "";
+    form.reason.value = current.reason || "";
+    status.textContent = `Última: ${current.created_by_name} · ${fmtDateTime(
+      current.updated_at || current.created_at,
+    )}`;
+  };
+
+  api.cases
+    .feedback(data.id)
+    .then(fill)
+    .catch(() => {
+      status.textContent = "No se pudo cargar la retroalimentación.";
+    });
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!form.agreement.value) {
+      toast("Selecciona tu acuerdo con el modelo.", "warn");
+      return;
+    }
+    const button = form.querySelector("button[type='submit']");
+    setBusy(button, true);
+    try {
+      const saved = await api.cases.recordFeedback(data.id, {
+        agreement: form.agreement.value,
+        final_label: form.final_label.value || null,
+        reason: form.reason.value.trim(),
+      });
+      fill(saved);
+      toast("Retroalimentación guardada.", "ok");
+      onChanged?.();
+    } catch (error) {
+      toast(error.message, "error");
+    } finally {
+      setBusy(button, false);
+    }
+  });
+}
+
 function renderHistory(history) {
   return `
     <section data-panel="7" class="tab-panel" hidden>
@@ -1133,6 +1235,7 @@ function wireActions(body, data, ctx, modal, onChanged) {
 
   if (can(PERMISSIONS.reportsGenerate)) {
     buttons.push('<button class="btn" data-report>Descargar reporte PDF</button>');
+    buttons.push('<button class="btn" data-package>Paquete de evidencia</button>');
   }
   if (can(PERMISSIONS.reportsSend)) {
     buttons.push('<button class="btn" data-email>Enviar por correo</button>');
@@ -1163,6 +1266,19 @@ function wireActions(body, data, ctx, modal, onChanged) {
       const blob = await api.cases.report(data.id);
       downloadBlob(blob, `${data.id}.pdf`);
       toast("Reporte PDF generado.", "ok");
+    } catch (error) {
+      toast(error.message, "error");
+    } finally {
+      setBusy(button, false);
+    }
+  });
+  host.querySelector("[data-package]")?.addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    setBusy(button, true);
+    try {
+      const blob = await api.cases.package(data.id);
+      downloadBlob(blob, `${data.id}-paquete.zip`);
+      toast("Paquete de evidencia generado.", "ok");
     } catch (error) {
       toast(error.message, "error");
     } finally {

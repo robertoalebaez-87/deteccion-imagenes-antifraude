@@ -352,6 +352,13 @@ def _unique_case_image(image: Path) -> Path:
     return target
 
 
+def _csrf_headers(page: Any) -> dict[str, str]:
+    """Cabecera CSRF para peticiones de API fuera del navegador."""
+    cookies = page.context.cookies()
+    token = next((item["value"] for item in cookies if item["name"] == "antifraude_csrf"), "")
+    return {"X-CSRF-Token": token} if token else {}
+
+
 def _create_case(page: Any, base_url: str, image: Path) -> str:
     _go(page, base_url, "analyze")
     page.set_input_files("[data-file]", str(_unique_case_image(image)))
@@ -485,6 +492,7 @@ def test_casos_filtra_por_responsable(
             "role": "analyst",
             "password": "Analista2026!",
         },
+        headers=_csrf_headers(page),
     )
     assert created.ok, created.text()
 
@@ -1092,7 +1100,7 @@ def test_auditor_comenta_y_valida(
                 "decision": "fake",
             }
         ),
-        headers={"Content-Type": "application/json"},
+        headers={**_csrf_headers(page), "Content-Type": "application/json"},
     )
     assert closed.ok, closed.text()
 
@@ -1105,6 +1113,7 @@ def test_auditor_comenta_y_valida(
             "role": "auditor",
             "password": "Auditor2026!",
         },
+        headers=_csrf_headers(page),
     )
     assert created.ok, created.text()
 
@@ -1198,7 +1207,7 @@ def test_pestanas_del_caso_son_accesibles_por_teclado(
     _open_case(page, case_id)
 
     tabs = page.get_by_role("dialog", name="Detalle del caso").get_by_role("tab")
-    expect(tabs).to_have_count(7)
+    expect(tabs).to_have_count(8)
     expect(tabs.nth(0)).to_have_attribute("aria-selected", "true")
     expect(page.locator("[data-panel='1']")).to_have_attribute("role", "tabpanel")
 
@@ -1210,8 +1219,8 @@ def test_pestanas_del_caso_son_accesibles_por_teclado(
     expect(page.locator("[data-panel='1']")).to_be_hidden()
 
     page.keyboard.press("End")
-    expect(tabs.nth(6)).to_have_attribute("aria-selected", "true")
-    expect(page.locator("[data-panel='7']")).to_be_visible()
+    expect(tabs.nth(7)).to_have_attribute("aria-selected", "true")
+    expect(page.locator("[data-panel='8']")).to_be_visible()
 
 
 def test_el_foco_no_escapa_del_modal(page: Any, base_url: str, sample_image: Path) -> None:

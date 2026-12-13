@@ -153,6 +153,7 @@ class AuditAction(StrEnum):
     CASE_NOTE_ADDED = "case.note_added"
     CASE_NOTE_EDITED = "case.note_edited"
     CASE_PURGED = "case.purged"
+    CASE_FEEDBACK_RECORDED = "case.feedback_recorded"
     REPORT_GENERATED = "report.generated"
     REPORT_SENT = "report.sent"
     ANALYSIS_COMPLETED = "analysis.completed"
@@ -256,6 +257,7 @@ _ACTION_LABELS = {
     AuditAction.CASE_NOTE_ADDED: "Observación agregada",
     AuditAction.CASE_NOTE_EDITED: "Observación editada",
     AuditAction.CASE_PURGED: "Evidencia purgada por retención",
+    AuditAction.CASE_FEEDBACK_RECORDED: "Retroalimentación del analista",
     AuditAction.REPORT_GENERATED: "Reporte generado",
     AuditAction.REPORT_SENT: "Reporte enviado",
     AuditAction.ANALYSIS_COMPLETED: "Análisis completado",
