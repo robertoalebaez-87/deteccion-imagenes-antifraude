@@ -1,3 +1,8 @@
+---
+title: Índice de documentación
+layout: default
+---
+
 # Documentación
 
 > 🌐 Sitio publicado: <https://robertoalebaez-87.github.io/deteccion-imagenes-antifraude/>
