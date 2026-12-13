@@ -1,7 +1,7 @@
 # Arquitectura de la plataforma antifraude
 
 > Documento de referencia de la evolución del MVP al producto operativo.
-> La fuente única de verdad sigue siendo [`CONSTITUTION.md`](../CONSTITUTION.md).
+> La fuente única de verdad sigue siendo [`CONSTITUTION.md`](https://github.com/robertoalebaez-87/deteccion-imagenes-antifraude/blob/main/CONSTITUTION.md).
 
 ## 1. Objetivo
 

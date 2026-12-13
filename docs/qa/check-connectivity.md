@@ -35,6 +35,6 @@ Loaded as API: https://shoaibliaqat-deepfake-detector-api-v2.hf.space
 
 ## Referencias
 
-- Script: [`scripts/check_maas.py`](../../scripts/check_maas.py)
+- Script: [`scripts/check_maas.py`](https://github.com/robertoalebaez-87/deteccion-imagenes-antifraude/blob/main/scripts/check_maas.py)
 - Model Card: [`docs/model-card.md`](../model-card.md)
 - Contrato de respaldo: `specs/001-real-fake-scoring/research.md` (R2)

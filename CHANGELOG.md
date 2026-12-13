@@ -7,6 +7,14 @@ versionado se adhiere a [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Unreleased]
 
+### Añadido
+
+- Sitio de documentación publicado en GitHub Pages
+  (<https://robertoalebaez-87.github.io/deteccion-imagenes-antifraude/>) con flujo de
+  despliegue automatizado por GitHub Actions y Jekyll.
+- Diagrama de arquitectura interactivo autocontenido (`docs/arquitectura.html`) generado
+  con Archify a partir de `docs/arquitectura.json`.
+
 ## [0.1.0] - 2026-12-13
 
 Primera versión funcional de la plataforma de detección de imágenes Real/Fake con

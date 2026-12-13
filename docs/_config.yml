@@ -1,0 +1,26 @@
+title: Detección de Imágenes Antifraude
+description: Documentación técnica, arquitectura y QA de la plataforma antifraude.
+lang: es
+
+# Sitio de proyecto: https://robertoalebaez-87.github.io/deteccion-imagenes-antifraude/
+url: "https://robertoalebaez-87.github.io"
+baseurl: "/deteccion-imagenes-antifraude"
+
+theme: jekyll-theme-minimal
+markdown: GFM
+
+plugins:
+  - jekyll-relative-links
+
+relative_links:
+  enabled: true
+  collections: true
+
+defaults:
+  - scope:
+      path: ""
+    values:
+      layout: default
+
+exclude:
+  - arquitectura.json
