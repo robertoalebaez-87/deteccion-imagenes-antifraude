@@ -8,6 +8,7 @@ import {
   chartCard,
   emptyChart,
   filtersToQuery,
+  heatLabelColor,
   kpiCard,
   mountApex,
   mountEChart,
@@ -131,9 +132,15 @@ function modelHtml(data) {
 async function paintModel(body, data) {
   const theme = palette();
   const matrix = data.confusion.matrix;
+  const matrixMax = Math.max(1, ...matrix.values.flat());
   const dataPoints = [];
   matrix.values.forEach((row, y) => {
-    row.forEach((value, x) => dataPoints.push([x, y, value]));
+    row.forEach((value, x) =>
+      dataPoints.push({
+        value: [x, y, value],
+        label: { color: heatLabelColor(value, matrixMax, theme) },
+      }),
+    );
   });
   await mountEChart(body.querySelector(".bi-span-6 [data-chart]"), {
     ...baseChartOption(),
@@ -164,7 +171,7 @@ async function paintModel(body, data) {
     },
     visualMap: {
       min: 0,
-      max: Math.max(1, ...dataPoints.map((point) => point[2])),
+      max: matrixMax,
       show: false,
       inRange: {
         color: theme.dark ? ["#232936", "#6d3441", "#e06678"] : ["#f4efe4", "#d9a29f", "#8b1a28"],
@@ -215,14 +222,32 @@ async function paintModel(body, data) {
       },
     ],
     {
-      margin: { l: 46, r: 14, t: 12, b: 42 },
+      margin: { l: 8, r: 14, t: 26, b: 8 },
       paper_bgcolor: "rgba(0,0,0,0)",
       plot_bgcolor: "rgba(0,0,0,0)",
       font: { color: theme.inkSoft, size: 10 },
-      xaxis: { title: "Score medio", range: [0, 1], gridcolor: theme.line, color: theme.muted },
-      yaxis: { title: "Tasa Fake", range: [0, 1], gridcolor: theme.line, color: theme.muted },
-      legend: { orientation: "h", y: 1.14 },
+      hoverlabel: {
+        bgcolor: theme.surface,
+        bordercolor: theme.line,
+        font: { color: theme.ink, size: 11 },
+      },
+      xaxis: {
+        title: "Score medio",
+        range: [0, 1],
+        gridcolor: theme.line,
+        color: theme.muted,
+        automargin: true,
+      },
+      yaxis: {
+        title: "Tasa Fake",
+        range: [0, 1],
+        gridcolor: theme.line,
+        color: theme.muted,
+        automargin: true,
+      },
+      legend: { orientation: "h", y: 1.16, font: { color: theme.inkSoft } },
     },
+    { displayModeBar: false },
   );
 }
 
@@ -445,6 +470,7 @@ async function paintTrends(body, data, period) {
       type: "category",
       data: labels,
       axisLine: { lineStyle: { color: theme.line } },
+      axisTick: { show: false },
       axisLabel: { color: theme.muted, fontSize: 9, hideOverlap: true },
     },
     yAxis: {
@@ -518,10 +544,20 @@ async function paintTrends(body, data, period) {
     },
     xaxis: {
       categories: deltas.map(([key]) => deltaLabel(key)),
-      labels: { style: { fontSize: "10px" } },
+      labels: {
+        style: { fontSize: "10px", colors: [theme.inkSoft] },
+        hideOverlap: true,
+        trim: true,
+      },
     },
+    yaxis: { labels: { style: { colors: [theme.muted] } } },
     grid: { borderColor: theme.line, strokeDashArray: 3 },
-    dataLabels: { enabled: true, formatter: (value) => `${value}%`, style: { fontSize: "10px" } },
+    dataLabels: {
+      enabled: true,
+      formatter: (value) => `${value}%`,
+      style: { fontSize: "10px", colors: [theme.inkSoft] },
+      offsetX: 4,
+    },
     tooltip: { theme: theme.dark ? "dark" : "light" },
   });
 
@@ -532,7 +568,8 @@ async function paintTrends(body, data, period) {
       type: "category",
       data: series.map((row) => bucketLabel(row.bucket, period)),
       axisLine: { lineStyle: { color: theme.line } },
-      axisLabel: { color: theme.muted, fontSize: 10 },
+      axisTick: { show: false },
+      axisLabel: { color: theme.muted, fontSize: 10, hideOverlap: true },
     },
     yAxis: {
       type: "value",
@@ -730,7 +767,7 @@ async function paintTimeline(body, data) {
 async function paintActionBars(host, actions, theme) {
   await mountEChart(host, {
     ...baseChartOption(),
-    grid: { left: 140, right: 24, top: 16, bottom: 30, containLabel: true },
+    grid: { left: 8, right: 16, top: 8, bottom: 8, containLabel: true },
     xAxis: {
       type: "value",
       splitLine: { lineStyle: { color: theme.line, type: "dashed" } },
@@ -739,7 +776,8 @@ async function paintActionBars(host, actions, theme) {
     yAxis: {
       type: "category",
       data: actions.map((row) => row.label || row.key),
-      axisLabel: { color: theme.inkSoft, fontSize: 10 },
+      axisLabel: { color: theme.inkSoft, fontSize: 10, width: 120, overflow: "truncate" },
+      axisTick: { show: false },
       axisLine: { lineStyle: { color: theme.line } },
     },
     series: [
@@ -776,9 +814,10 @@ async function paintHourlyActivity(host, byHour, theme) {
     },
     xaxis: {
       categories: Array.from({ length: 24 }, (_, hour) => `${String(hour).padStart(2, "0")}h`),
-      labels: { style: { fontSize: "9px" }, hideOverlap: true },
+      labels: { style: { fontSize: "9px", colors: [theme.muted] }, hideOverlap: true },
       tickAmount: 8,
     },
+    yaxis: { labels: { style: { colors: [theme.muted] } } },
     grid: { borderColor: theme.line, strokeDashArray: 3 },
     tooltip: { theme: theme.dark ? "dark" : "light" },
   });

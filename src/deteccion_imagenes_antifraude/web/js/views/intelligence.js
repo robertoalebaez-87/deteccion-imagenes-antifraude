@@ -18,6 +18,7 @@ import {
   exportMenu,
   filterBar,
   filtersToQuery,
+  heatLabelColor,
   kpiCard,
   loadFilters,
   loadResponsibles,
@@ -303,13 +304,30 @@ async function paintOverviewCharts(body, data) {
       ],
       {
         barmode: "stack",
-        margin: { l: 42, r: 12, t: 10, b: 38 },
+        margin: { l: 8, r: 12, t: 26, b: 8 },
         paper_bgcolor: "rgba(0,0,0,0)",
         plot_bgcolor: "rgba(0,0,0,0)",
         font: { color: theme.inkSoft, size: 10 },
-        xaxis: { title: "Score", color: theme.muted, gridcolor: theme.line },
-        yaxis: { title: "Casos", color: theme.muted, gridcolor: theme.line },
-        legend: { orientation: "h", y: 1.12 },
+        hoverlabel: {
+          bgcolor: theme.surface,
+          bordercolor: theme.line,
+          font: { color: theme.ink, size: 11 },
+        },
+        xaxis: {
+          title: "Score",
+          color: theme.muted,
+          gridcolor: theme.line,
+          tickangle: -45,
+          nticks: 10,
+          automargin: true,
+        },
+        yaxis: {
+          title: "Casos",
+          color: theme.muted,
+          gridcolor: theme.line,
+          automargin: true,
+        },
+        legend: { orientation: "h", y: 1.16, font: { color: theme.inkSoft } },
         shapes: [
           {
             type: "line",
@@ -322,6 +340,7 @@ async function paintOverviewCharts(body, data) {
           },
         ],
       },
+      { displayModeBar: false },
     );
   }
 
@@ -341,7 +360,8 @@ async function paintDailyActivity(host, daily, theme) {
       type: "category",
       data: daily.map((row) => shortDate(row.bucket || row.day)),
       axisLine: { lineStyle: { color: theme.line } },
-      axisLabel: { color: theme.muted, fontSize: 10 },
+      axisTick: { show: false },
+      axisLabel: { color: theme.muted, fontSize: 10, hideOverlap: true },
     },
     yAxis: {
       type: "value",
@@ -398,7 +418,7 @@ async function paintRiskDonut(host, riskItems, total, theme) {
     series: riskItems.map((item) => item.total),
     colors: riskItems.map((item) => theme.risk[item.key] || theme.accent),
     stroke: { colors: [theme.surface], width: 2 },
-    legend: { position: "bottom", fontSize: "11px" },
+    legend: { position: "bottom", fontSize: "11px", labels: { colors: theme.inkSoft } },
     dataLabels: { enabled: false },
     plotOptions: {
       pie: {
@@ -406,8 +426,8 @@ async function paintRiskDonut(host, riskItems, total, theme) {
           size: "68%",
           labels: {
             show: true,
-            name: { fontSize: "11px" },
-            value: { fontSize: "23px", fontFamily: "Georgia, serif" },
+            name: { fontSize: "11px", color: theme.muted },
+            value: { fontSize: "23px", fontFamily: "Georgia, serif", color: theme.ink },
             total: {
               show: true,
               label: "CASOS",
@@ -435,7 +455,7 @@ async function paintStatusFlow(host, statusItems, theme) {
       type: "category",
       data: statusItems.map((item) => item.label),
       axisLine: { lineStyle: { color: theme.line } },
-      axisLabel: { color: theme.inkSoft, fontSize: 11 },
+      axisLabel: { color: theme.inkSoft, fontSize: 11, width: 110, overflow: "truncate" },
     },
     series: [
       {
@@ -624,7 +644,8 @@ async function paintOperations(body, overview, trends) {
       type: "category",
       data: daily.map((row) => shortDate(row.bucket || row.day)),
       axisLine: { lineStyle: { color: theme.line } },
-      axisLabel: { color: theme.muted, fontSize: 10 },
+      axisTick: { show: false },
+      axisLabel: { color: theme.muted, fontSize: 10, hideOverlap: true },
     },
     yAxis: {
       type: "value",
@@ -667,10 +688,15 @@ async function paintOperations(body, overview, trends) {
     plotOptions: { bar: { horizontal: true, borderRadius: 4, barHeight: "55%" } },
     xaxis: {
       categories: responsible.map((row) => row.label || "Sin asignar"),
-      labels: { style: { fontSize: "10px" } },
+      labels: {
+        style: { fontSize: "10px", colors: [theme.inkSoft] },
+        hideOverlap: true,
+        trim: true,
+      },
     },
+    yaxis: { labels: { style: { colors: [theme.muted] } } },
     grid: { borderColor: theme.line, strokeDashArray: 3 },
-    legend: { position: "top", fontSize: "11px" },
+    legend: { position: "top", fontSize: "11px", labels: { colors: theme.inkSoft } },
     tooltip: { theme: theme.dark ? "dark" : "light" },
   });
 
@@ -685,11 +711,13 @@ async function paintOperations(body, overview, trends) {
         right: "8%",
         top: 16,
         bottom: 12,
-        minSize: "26%",
+        minSize: "34%",
+        gap: 2,
         sort: "none",
         label: {
           position: "inside",
-          color: "#fff",
+          // Sobre fondos claros (oro, rojo claro) el texto oscuro se lee mejor.
+          color: theme.dark ? "#16181c" : "#fff",
           fontSize: 11,
           formatter: "{b}\n{c}",
         },
@@ -890,11 +918,15 @@ async function paintRisk(body, data) {
   const riskLabels = Object.fromEntries(
     Object.values(data.risk_distribution || {}).map((item) => [item.key, item.label]),
   );
-  const values = matrix.cells.map((cell) => [
-    matrix.statuses.indexOf(cell.status),
-    matrix.risk_levels.indexOf(cell.risk_level),
-    cell.total,
-  ]);
+  const matrixMax = Math.max(1, matrix.max);
+  const values = matrix.cells.map((cell) => ({
+    value: [
+      matrix.statuses.indexOf(cell.status),
+      matrix.risk_levels.indexOf(cell.risk_level),
+      cell.total,
+    ],
+    label: { color: heatLabelColor(cell.total, matrixMax, theme) },
+  }));
   await mountEChart(body.querySelector(".bi-span-8 [data-chart]"), {
     ...baseChartOption(),
     tooltip: {
@@ -905,17 +937,26 @@ async function paintRisk(body, data) {
           statusLabels[matrix.statuses[params.value[0]]] || ""
         }<br/>${params.value[2]} casos`,
     },
-    grid: { left: 70, right: 30, top: 20, bottom: 60 },
+    grid: { left: 8, right: 16, top: 16, bottom: 70, containLabel: true },
     xAxis: {
       type: "category",
       data: matrix.statuses.map((key) => statusLabels[key] || key),
-      axisLabel: { color: theme.inkSoft, fontSize: 10, interval: 0, rotate: 18 },
+      axisLabel: {
+        color: theme.inkSoft,
+        fontSize: 9,
+        interval: 0,
+        rotate: 35,
+        overflow: "truncate",
+        width: 80,
+      },
+      axisTick: { show: false },
       axisLine: { lineStyle: { color: theme.line } },
     },
     yAxis: {
       type: "category",
       data: matrix.risk_levels.map((key) => riskLabels[key] || key),
-      axisLabel: { color: theme.inkSoft, fontSize: 11 },
+      axisLabel: { color: theme.inkSoft, fontSize: 10, width: 90, overflow: "truncate" },
+      axisTick: { show: false },
       axisLine: { lineStyle: { color: theme.line } },
     },
     visualMap: {
@@ -960,9 +1001,13 @@ async function paintRisk(body, data) {
     },
     xaxis: {
       categories: distribution.map((item) => item.label),
-      labels: { style: { fontSize: "10px" } },
+      labels: {
+        style: { fontSize: "10px", colors: [theme.inkSoft] },
+        hideOverlap: true,
+        trim: true,
+      },
     },
-    yaxis: { labels: { style: { fontSize: "11px" } } },
+    yaxis: { labels: { style: { fontSize: "11px", colors: [theme.muted] } } },
     grid: { borderColor: theme.line, strokeDashArray: 3 },
     dataLabels: {
       enabled: true,
@@ -970,7 +1015,8 @@ async function paintRisk(body, data) {
         data.totals.total
           ? `${value} · ${Math.round((value / data.totals.total) * 100)}%`
           : value,
-      style: { fontSize: "10px" },
+      style: { fontSize: "10px", colors: [theme.inkSoft] },
+      offsetX: 6,
     },
     legend: { show: false },
     tooltip: { theme: theme.dark ? "dark" : "light" },

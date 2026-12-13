@@ -1256,3 +1256,22 @@ def test_vistas_sin_desbordamiento_horizontal_movil(page: Any, base_url: str) ->
             assert overflow <= 1, f"{route} desborda {overflow}px en 390px de ancho"
     finally:
         page.set_viewport_size({"width": 1440, "height": 900})
+
+
+def test_bi_tema_oscuro_sin_errores(
+    browser_errors: list[str], page: Any, base_url: str, sample_image: Path
+) -> None:
+    # Arrange: un caso y tema oscuro persistido.
+    _create_case(page, base_url, sample_image)
+    _go(page, base_url, "bi")
+    page.click("#theme-toggle")
+    expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+
+    # Act: todas las vistas de inteligencia se pintan en oscuro.
+    for route in ("operations", "risk", "model", "trends", "timeline", "explorer"):
+        _go(page, base_url, route)
+
+    # Assert: sin errores de consola ni de red; regresa al tema claro.
+    assert browser_errors == [], "\n".join(browser_errors)
+    page.click("#theme-toggle")
+    expect(page.locator("html")).to_have_attribute("data-theme", "light")
