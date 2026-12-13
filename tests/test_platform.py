@@ -19,8 +19,11 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
+from pydantic import ValidationError as PydanticValidationError
 
+from deteccion_imagenes_antifraude import __version__
 from deteccion_imagenes_antifraude.api.app import create_app
+from deteccion_imagenes_antifraude.api.schemas import PrediccionResponse
 from deteccion_imagenes_antifraude.container import Container
 from deteccion_imagenes_antifraude.entities import Configuration, Evaluation, EvaluationOutcome
 from deteccion_imagenes_antifraude.infrastructure.url_fetcher import UrlImageFetcher
@@ -1283,3 +1286,78 @@ def test_analytics_rejects_invalid_filters(client: TestClient) -> None:
     # Assert
     assert inverted.status_code == 422
     assert invalid_risk.status_code == 422
+
+
+# ------------------------------------------------------------------ API v1
+def test_v1_health_contract(client: TestClient) -> None:
+    # Act
+    response = client.get("/api/v1/health")
+
+    # Assert
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ok"
+    assert body["version"] == __version__
+
+
+def test_v1_predict_contract_delgado(client: TestClient) -> None:
+    # Arrange
+    login(client)
+
+    # Act
+    response = client.post(
+        "/api/v1/predict",
+        files={"image": ("foto.jpg", _image_bytes(), "image/jpeg")},
+        data={"assigned_to": ADMIN_EMAIL, "confirm_duplicate": "true"},
+    )
+
+    # Assert
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert set(body) == {"etiqueta", "probabilidad", "modelo"}
+    assert body["etiqueta"] in {"real", "fake"}
+    assert 0.0 <= body["probabilidad"] <= 1.0
+    assert isinstance(body["modelo"], str) and body["modelo"]
+
+
+def test_v1_predict_requires_session(client: TestClient) -> None:
+    # Act
+    response = client.post(
+        "/api/v1/predict",
+        files={"image": ("foto.jpg", _image_bytes(), "image/jpeg")},
+    )
+
+    # Assert
+    assert response.status_code == 401
+
+
+def test_v1_predict_rejects_tau_out_of_range(client: TestClient) -> None:
+    # Arrange
+    login(client)
+
+    # Act
+    response = client.post(
+        "/api/v1/predict",
+        files={"image": ("foto.jpg", _image_bytes(), "image/jpeg")},
+        data={"assigned_to": ADMIN_EMAIL, "tau": "1.5"},
+    )
+
+    # Assert
+    assert response.status_code == 422
+
+
+def test_v1_contract_is_documented(client: TestClient) -> None:
+    # Act
+    schema = client.get("/api/openapi.json").json()
+
+    # Assert
+    assert "/api/v1/predict" in schema["paths"]
+    assert "/api/v1/health" in schema["paths"]
+    assert "PrediccionResponse" in schema["components"]["schemas"]
+    assert "SaludResponse" in schema["components"]["schemas"]
+
+
+def test_prediccion_rechaza_probabilidad_fuera_de_rango() -> None:
+    # Act / Assert
+    with pytest.raises(PydanticValidationError):
+        PrediccionResponse(etiqueta="fake", probabilidad=1.2, modelo="modelo")
