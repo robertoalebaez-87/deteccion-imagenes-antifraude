@@ -55,6 +55,7 @@ _HEADINGS = {
     "cases": "Bandeja de revisión",
     "audit": "Historial inmutable",
     "team": "Usuarios y roles",
+    "watchlist": "Listas de vigilancia",
     "system": "Capacidades del despliegue",
     "bi": "Inteligencia de la operación",
     "operations": "Operación en tiempo real",
@@ -1288,3 +1289,16 @@ def test_bi_tema_oscuro_sin_errores(
     assert browser_errors == [], "\n".join(browser_errors)
     page.click("#theme-toggle")
     expect(page.locator("html")).to_have_attribute("data-theme", "light")
+
+
+def test_watchlist_crea_y_elimina(page: Any, base_url: str) -> None:
+    _go(page, base_url, "watchlist")
+    page.select_option("[data-form] [name='entry_type']", "domain")
+    page.fill("[data-form] [name='value']", "demo.ejemplo.test")
+    page.fill("[data-form] [name='label']", "Demo E2E")
+    page.click("[data-form] [data-submit]")
+    expect(page.locator("[data-table]")).to_contain_text("demo.ejemplo.test")
+
+    page.on("dialog", lambda dialog: dialog.accept())
+    page.click("[data-delete]")
+    expect(page.locator("[data-table]")).not_to_contain_text("demo.ejemplo.test")

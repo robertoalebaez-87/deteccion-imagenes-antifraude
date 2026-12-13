@@ -18,6 +18,7 @@ import { renderDashboard } from "./views/dashboard.js";
 import { renderAnalyze } from "./views/analyze.js";
 import { renderAudit } from "./views/audit.js";
 import { renderSystem, renderTeam } from "./views/team.js";
+import { renderWatchlist } from "./views/watchlist.js";
 import { renderBiOverview, renderOperations, renderRisk } from "./views/intelligence.js";
 import { renderModel, renderTimeline, renderTrends } from "./views/analytics.js";
 import { renderExplorer } from "./views/explorer.js";
@@ -106,6 +107,13 @@ const ROUTES = {
     icon: "users",
     permission: PERMISSIONS.usersManage,
     render: renderTeam,
+  },
+  watchlist: {
+    title: "Listas de vigilancia",
+    group: "Gobierno",
+    icon: "risk",
+    permission: PERMISSIONS.watchlistManage,
+    render: renderWatchlist,
   },
   system: {
     title: "Sistema",

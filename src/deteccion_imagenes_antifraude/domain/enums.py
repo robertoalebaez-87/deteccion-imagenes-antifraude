@@ -154,6 +154,9 @@ class AuditAction(StrEnum):
     CASE_NOTE_EDITED = "case.note_edited"
     CASE_PURGED = "case.purged"
     CASE_FEEDBACK_RECORDED = "case.feedback_recorded"
+    WATCHLIST_CREATED = "watchlist.created"
+    WATCHLIST_UPDATED = "watchlist.updated"
+    WATCHLIST_DELETED = "watchlist.deleted"
     REPORT_GENERATED = "report.generated"
     REPORT_SENT = "report.sent"
     ANALYSIS_COMPLETED = "analysis.completed"
@@ -258,6 +261,9 @@ _ACTION_LABELS = {
     AuditAction.CASE_NOTE_EDITED: "Observación editada",
     AuditAction.CASE_PURGED: "Evidencia purgada por retención",
     AuditAction.CASE_FEEDBACK_RECORDED: "Retroalimentación del analista",
+    AuditAction.WATCHLIST_CREATED: "Entrada creada en lista de vigilancia",
+    AuditAction.WATCHLIST_UPDATED: "Entrada actualizada en lista de vigilancia",
+    AuditAction.WATCHLIST_DELETED: "Entrada eliminada de lista de vigilancia",
     AuditAction.REPORT_GENERATED: "Reporte generado",
     AuditAction.REPORT_SENT: "Reporte enviado",
     AuditAction.ANALYSIS_COMPLETED: "Análisis completado",

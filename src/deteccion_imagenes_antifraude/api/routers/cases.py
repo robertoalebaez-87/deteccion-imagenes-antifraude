@@ -725,5 +725,6 @@ def _detail(case: Case, container: Container) -> CaseDetail:
         ),
         "activation": container.analysis.activation_summary(case),
         "similar_cases": container.cases.similar_cases(case.id),
+        "watchlist_hits": [hit.as_dict() for hit in container.watchlist.hits_for_case(case.id)],
     }
     return CaseDetail(**detail)

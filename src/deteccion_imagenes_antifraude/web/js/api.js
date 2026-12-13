@@ -280,6 +280,27 @@ export const api = {
     },
   },
 
+  // -------------------------------------------------- listas de vigilancia
+  watchlist: {
+    list() {
+      return request("/api/watchlist");
+    },
+    create(payload) {
+      return request("/api/watchlist", { method: "POST", body: payload });
+    },
+    update(entryId, payload) {
+      return request(`/api/watchlist/${encodeURIComponent(entryId)}`, {
+        method: "PATCH",
+        body: payload,
+      });
+    },
+    remove(entryId) {
+      return request(`/api/watchlist/${encodeURIComponent(entryId)}`, {
+        method: "DELETE",
+      });
+    },
+  },
+
   // ---------------------------------------------------------- auditoría
   audit: {
     list(params) {

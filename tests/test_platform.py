@@ -1445,3 +1445,52 @@ def test_paquete_de_evidencia_y_codigo_de_verificacion(client: TestClient) -> No
         assert manifest["verification_code"] == code
         for name, digest in manifest["files"].items():
             assert hashlib.sha256(archive.read(name)).hexdigest() == digest
+
+
+def test_watchlist_marca_coincidencias_en_el_caso(client: TestClient) -> None:
+    # Arrange
+    login(client)
+    digest = hashlib.sha256(_image_bytes()).hexdigest()
+    created = client.post(
+        "/api/watchlist",
+        json={"entry_type": "hash", "value": digest, "label": "Evidencia conocida"},
+    )
+    assert created.status_code == 201
+
+    # Act
+    data = analyze(client)
+
+    # Assert
+    case = data["case"]
+    assert case["detections"]["watchlist"]["alarming"] is True
+    detail = client.get(f"/api/cases/{case['id']}").json()
+    assert detail["watchlist_hits"][0]["value"] == digest
+    assert detail["watchlist_hits"][0]["label"] == "Evidencia conocida"
+
+
+def test_watchlist_crud_y_permisos(client: TestClient) -> None:
+    # Arrange
+    login(client)
+    created = client.post(
+        "/api/watchlist",
+        json={"entry_type": "domain", "value": "https://www.ejemplo.test/x", "label": "Origen"},
+    )
+    assert created.status_code == 201
+    entry = created.json()
+    assert entry["value"] == "ejemplo.test"
+
+    # Act
+    duplicate = client.post(
+        "/api/watchlist",
+        json={"entry_type": "domain", "value": "ejemplo.test"},
+    )
+    updated = client.patch(f"/api/watchlist/{entry['id']}", json={"active": False})
+    _team(client)
+    _switch(client, ANALYST)
+    forbidden = client.get("/api/watchlist")
+
+    # Assert
+    assert duplicate.status_code == 409, duplicate.text
+    assert updated.status_code == 200
+    assert updated.json()["active"] is False
+    assert forbidden.status_code == 403

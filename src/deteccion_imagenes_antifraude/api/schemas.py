@@ -236,6 +236,7 @@ class CaseDetail(CaseSummary):
     sla: dict[str, Any] = Field(default_factory=dict)
     activation: dict[str, Any] = Field(default_factory=dict)
     similar_cases: list[SimilarCase] = Field(default_factory=list)
+    watchlist_hits: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class CaseListResponse(BaseModel):
@@ -290,6 +291,35 @@ class CaseFeedbackRequest(BaseModel):
     agreement: Literal["agree", "disagree", "unsure"]
     final_label: Literal["real", "fake", "inconclusive"] | None = None
     reason: str = Field(default="", max_length=1000)
+
+
+class WatchlistEntryRequest(BaseModel):
+    """Nueva entrada de vigilancia."""
+
+    entry_type: Literal["hash", "phash", "domain", "email"]
+    value: str = Field(min_length=1, max_length=254)
+    label: str = Field(default="", max_length=120)
+
+
+class WatchlistUpdateRequest(BaseModel):
+    """Cambios permitidos sobre una entrada existente."""
+
+    value: str | None = Field(default=None, min_length=1, max_length=254)
+    label: str | None = Field(default=None, max_length=120)
+    active: bool | None = None
+
+
+class WatchlistEntryResponse(BaseModel):
+    """Entrada serializada para la API."""
+
+    id: int
+    entry_type: str
+    value: str
+    label: str
+    active: bool
+    created_by: str
+    created_at: str
+    updated_at: str
 
 
 class StatusChangeRequest(BaseModel):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import logging
 import secrets
 import tempfile
 import threading
@@ -39,6 +40,9 @@ from .case_service import CaseService
 from .detection_service import DetectionService
 from .forensics_service import analyze_forensics
 from .metadata_service import analyze_metadata
+from .watchlist_service import WatchlistService, watchlist_signal
+
+_LOGGER = logging.getLogger(__name__)
 
 _ALLOWED_TYPES = frozenset({"image/jpeg", "image/png", "image/webp", "image/jpg"})
 _ALLOWED_SUFFIXES = frozenset({".jpg", ".jpeg", ".png", ".webp"})
@@ -66,6 +70,7 @@ class AnalysisService:
         saliency: Saliency | None = None,
         metadata_analyzer: Callable[[Path], dict[str, Any]] = analyze_metadata,
         forensics_analyzer: Callable[[Path], dict[str, Any]] = analyze_forensics,
+        watchlist: WatchlistService | None = None,
         config_loader: Callable[[], Configuration] = load_config,
     ) -> None:
         self._settings = settings
@@ -78,6 +83,7 @@ class AnalysisService:
         self._saliency = saliency or saliency_overlay
         self._metadata_analyzer = metadata_analyzer
         self._forensics_analyzer = forensics_analyzer
+        self._watchlist = watchlist
         self._config_loader = config_loader
 
     def warm_up(self) -> None:
@@ -119,6 +125,16 @@ class AnalysisService:
         responsible = self._resolve_responsible(assigned_to, actor)
         image_hash = hashlib.sha256(payload).hexdigest()
         phash = _perceptual_hash(payload)
+        watchlist_matches = (
+            self._watchlist.check(
+                image_hash=image_hash,
+                perceptual_hash=phash,
+                source_url=source_url,
+                emails=[actor.email, responsible.email],
+            )
+            if self._watchlist is not None
+            else []
+        )
         if not confirm_duplicate:
             self._ensure_not_duplicate(image_hash)
         config = self._config_loader()
@@ -147,6 +163,8 @@ class AnalysisService:
                 metadata=metadata,
                 forensics=forensics,
             )
+            if watchlist_matches:
+                detections["watchlist"] = watchlist_signal(watchlist_matches)
             explanation = build_case_explanation(
                 evaluation,
                 metadata=metadata,
@@ -211,6 +229,11 @@ class AnalysisService:
             except Exception:
                 self._storage.delete(resolved_id)
                 raise
+            if watchlist_matches:
+                try:
+                    self._watchlist.record_hits(resolved_id, watchlist_matches)
+                except Exception:
+                    _LOGGER.exception("No se pudieron registrar las coincidencias de vigilancia")
             return {
                 "case": created.as_detail(),
                 "record": {**record, "audit_line": outcome.audit_line, "case_id": resolved_id},

@@ -37,6 +37,7 @@ from .routers import (
     reports,
     system,
     users,
+    watchlist,
 )
 from .security_headers import SecurityHeadersMiddleware
 
@@ -159,6 +160,7 @@ def _register_routes(app: FastAPI) -> None:
     app.include_router(audit.router, prefix="/api")
     app.include_router(reports.router, prefix="/api")
     app.include_router(users.router, prefix="/api")
+    app.include_router(watchlist.router, prefix="/api")
     # Compatibilidad: mismos paths y forma de respuesta que el piloto.
     app.include_router(legacy.router)
 

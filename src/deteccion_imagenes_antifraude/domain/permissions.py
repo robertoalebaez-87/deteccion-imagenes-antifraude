@@ -26,6 +26,7 @@ AUDIT_READ = "audit:read"
 DASHBOARD_READ = "dashboard:read"
 EXPORT_RUN = "export:run"
 USERS_MANAGE = "users:manage"
+WATCHLIST_MANAGE = "watchlist:manage"
 
 ALL_PERMISSIONS: frozenset[str] = frozenset(
     {
@@ -45,6 +46,7 @@ ALL_PERMISSIONS: frozenset[str] = frozenset(
         DASHBOARD_READ,
         EXPORT_RUN,
         USERS_MANAGE,
+        WATCHLIST_MANAGE,
     }
 )
 
@@ -74,6 +76,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[str]] = {
             AUDIT_READ,
             DASHBOARD_READ,
             EXPORT_RUN,
+            WATCHLIST_MANAGE,
         }
     ),
     # Analista: revisa, clasifica, cierra o escala con nota obligatoria.
