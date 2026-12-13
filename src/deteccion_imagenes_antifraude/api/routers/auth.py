@@ -65,7 +65,12 @@ def logout(
     container: Container = Depends(get_container),
 ) -> dict[str, str]:
     ip, agent = client_meta(request)
-    container.auth.logout(user, ip_address=ip, user_agent=agent)
+    token = request.cookies.get(container.settings.cookie_name)
+    if not token:
+        header = request.headers.get("authorization", "")
+        if header.lower().startswith("bearer "):
+            token = header[7:].strip()
+    container.auth.logout(user, token=token, ip_address=ip, user_agent=agent)
     response.delete_cookie(container.settings.cookie_name, path="/")
     return {"status": "ok", "message": "Sesion cerrada"}
 

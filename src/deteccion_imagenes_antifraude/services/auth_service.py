@@ -7,7 +7,7 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from ..domain.clock import utc_now
@@ -29,6 +29,7 @@ from ..infrastructure.security import (
     validate_password_strength,
     verify_password,
 )
+from ..repositories.token_repository import TokenRepository
 from ..repositories.user_repository import UserRepository
 from ..settings import Settings
 from .audit_service import AuditService
@@ -55,8 +56,15 @@ class Session:
 class AuthService:
     """Reglas de acceso de la plataforma."""
 
-    def __init__(self, repository: UserRepository, audit: AuditService, settings: Settings) -> None:
+    def __init__(
+        self,
+        repository: UserRepository,
+        tokens: TokenRepository,
+        audit: AuditService,
+        settings: Settings,
+    ) -> None:
         self._repository = repository
+        self._tokens = tokens
         self._audit = audit
         self._settings = settings
         self._attempts: dict[str, deque[float]] = {}
@@ -115,6 +123,7 @@ class AuthService:
             raise AuthenticationError("la cuenta esta desactivada")
         self._clear_attempts(normalized, ip_address)
         at = utc_now()
+        self._tokens.purge_expired(at)
         self._repository.mark_login(user.id, at)
         refreshed = self._repository.get_by_id(user.id) or user
         token, expires = create_access_token(
@@ -136,8 +145,11 @@ class AuthService:
         return Session(token=token, expires_at=expires, user=refreshed)
 
     def authenticate(self, token: str) -> User:
-        """Resuelve el usuario de un token vigente."""
+        """Resuelve el usuario de un token vigente y no revocado."""
         payload = decode_access_token(token, self._settings.jwt_secret)
+        jti = str(payload.get("jti") or "")
+        if jti and self._tokens.is_revoked(jti):
+            raise AuthenticationError("sesion revocada")
         user = self._repository.get_by_id(str(payload.get("sub", "")))
         if user is None or not user.is_active:
             raise AuthenticationError("sesion invalida o cuenta desactivada")
@@ -147,9 +159,11 @@ class AuthService:
         self,
         user: User,
         *,
+        token: str | None = None,
         ip_address: str | None = None,
         user_agent: str | None = None,
     ) -> None:
+        self._revoke(token, user)
         self._audit.record(
             AuditAction.AUTH_LOGOUT,
             actor=user,
@@ -157,6 +171,26 @@ class AuthService:
             description=f"Cierre de sesion de {user.email}",
             ip_address=ip_address,
             user_agent=user_agent,
+        )
+
+    def _revoke(self, token: str | None, user: User) -> None:
+        """Invalida el token actual antes de borrar la cookie."""
+        if not token:
+            return
+        try:
+            payload = decode_access_token(token, self._settings.jwt_secret)
+            jti = str(payload.get("jti") or "")
+            expires = int(payload.get("exp") or 0)
+        except (AuthenticationError, TypeError, ValueError):
+            return
+        if not jti or not expires:
+            return
+        self._tokens.revoke(
+            jti=jti,
+            user_id=user.id,
+            expires_at=datetime.fromtimestamp(expires, tz=UTC),
+            revoked_at=utc_now(),
+            reason="logout",
         )
 
     # ------------------------------------------------------------ contrasena

@@ -23,6 +23,8 @@ from .. import __version__
 from ..container import Container
 from ..domain.errors import PlatformError
 from ..settings import Settings, load_settings
+from .csrf import SameOriginMiddleware
+from .observability import RequestContextMiddleware
 from .routers import (
     analysis,
     analytics,
@@ -68,6 +70,7 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         resolved.startup()
         app.state.container = resolved
+        resolved.analysis.warm_up()
         try:
             yield
         finally:
@@ -103,6 +106,11 @@ def create_app(
     _register_routes(app)
     _register_openapi(app, resolved.settings)
     app.add_middleware(SecurityHeadersMiddleware, hsts=resolved.settings.cookie_secure)
+    app.add_middleware(
+        SameOriginMiddleware,
+        cookie_name=resolved.settings.cookie_name,
+    )
+    app.add_middleware(RequestContextMiddleware)
     return app
 
 

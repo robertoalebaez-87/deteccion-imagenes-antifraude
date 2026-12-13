@@ -6,6 +6,7 @@ import hashlib
 import io
 import secrets
 import tempfile
+import threading
 import time
 import warnings
 from collections.abc import Callable
@@ -28,6 +29,7 @@ from ..entities import Configuration, EvaluationOutcome
 from ..explain import build_case_explanation
 from ..heatmap import summarize_activation
 from ..inference import evaluate_and_audit, saliency_overlay
+from ..inference import warm_up as warm_up_model
 from ..infrastructure.storage import CaseStorage
 from ..perceptual import perceptual_hash
 from ..repositories.case_repository import CaseRepository
@@ -78,6 +80,20 @@ class AnalysisService:
         self._forensics_analyzer = forensics_analyzer
         self._config_loader = config_loader
 
+    def warm_up(self) -> None:
+        """Precarga el modelo local en segundo plano si se usa el motor real.
+
+        No hace nada cuando las pruebas inyectan un evaluador o una saliencia
+        dobles: evita cargar TensorFlow/PyTorch y el modelo real en la suite.
+        """
+        if self._evaluator is not evaluate_and_audit or self._saliency is not saliency_overlay:
+            return
+        threading.Thread(
+            target=_warm_up_quietly,
+            name="antifraude-warmup",
+            daemon=True,
+        ).start()
+
     def analyze(
         self,
         *,
@@ -116,9 +132,13 @@ class AnalysisService:
             temporary.write(payload)
             temp_path = Path(temporary.name)
         try:
+            # La saliencia corre primero: su pasada con gradiente deja la
+            # prediccion lista para que el evaluador no repita el forward.
+            heatmap = self._saliency(temp_path)
             outcome = self._evaluator(temp_path, config)
             evaluation = outcome.evaluation
-            heatmap = self._saliency(temp_path) if evaluation.source == "local" else None
+            if evaluation.source != "local":
+                heatmap = None
             metadata = self._metadata_analyzer(temp_path)
             forensics = self._forensics_analyzer(temp_path)
             detections = self._detection.evaluate(
@@ -288,6 +308,14 @@ class AnalysisService:
             if not self._case_repository.exists(candidate):
                 return candidate
         return f"{base}-{secrets.token_hex(2).upper()}"
+
+
+def _warm_up_quietly() -> None:
+    """Precalienta el modelo sin tumbar el hilo si el entorno no lo permite."""
+    try:
+        warm_up_model()
+    except Exception:
+        return
 
 
 def _ensure_reasonable_pixels(payload: bytes) -> None:

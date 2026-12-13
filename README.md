@@ -162,6 +162,14 @@ uv run deteccion-imagenes-antifraude evaluate ./muestra.png --format json
 uv run deteccion-imagenes-antifraude evaluate ./muestra.webp --tau 0.7
 ```
 
+Mantenimiento y trazabilidad:
+
+```bash
+uv run deteccion-imagenes-antifraude purge          # simula la purga por retención
+uv run deteccion-imagenes-antifraude purge --apply  # elimina evidencias vencidas
+uv run deteccion-imagenes-antifraude verify-audit   # verifica la cadena de hashes
+```
+
 Configura `image_dir` (en `.deteccion/config.toml` o `DETECCION_IMAGE_DIR`) para evaluar con solo el
 nombre, o usa el atajo `make run IMAGEN=foto_local.jpg`.
 
@@ -169,7 +177,9 @@ La salida en texto es un reporte con veredicto, confianza y porcentajes Real/Fak
 `[0,1]`, el modelo, el **tau (umbral)** y la línea del registro auditable (`./.deteccion/audit.jsonl`)
 se exponen con `--format json`. El tau (umbral) es ajustable (`--tau`, alias `--threshold`, o
 `DETECCION_THRESHOLD` / TOML). Códigos de salida: `0` éxito, `2` entrada inválida, `3` fuentes no
-disponibles, `4` error de configuración. El respaldo externo es **opt-in** (`--allow-external`).
+disponibles, `4` error de configuración. El respaldo externo es **opt-in** (`--allow-external`) y
+requiere el extra `external` (`uv sync --extra external`). La revisión del modelo se fija con
+`DETECCION_MODEL_REVISION` para que el mismo binario produzca el mismo score.
 Guía completa: [`docs/uso-cli.md`](./docs/uso-cli.md).
 
 ## ✅ Calidad y automatización

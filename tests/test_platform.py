@@ -248,6 +248,27 @@ def test_health_is_public(client: TestClient) -> None:
     assert response.json()["status"] == "ok"
 
 
+def test_request_id_se_registra_y_devuelve(client: TestClient, caplog) -> None:
+    import json
+    import logging
+
+    # Arrange / Act
+    with caplog.at_level(logging.INFO, logger="antifraude.http"):
+        response = client.get("/api/health")
+
+    # Assert
+    request_id = response.headers.get("x-request-id")
+    assert request_id
+    entries = [
+        json.loads(record.message) for record in caplog.records if record.name == "antifraude.http"
+    ]
+    entry = next(item for item in entries if item["request_id"] == request_id)
+    assert entry["method"] == "GET"
+    assert entry["path"] == "/api/health"
+    assert entry["status"] == 200
+    assert entry["duration_ms"] >= 0
+
+
 def test_openapi_exposes_documented_routes(client: TestClient) -> None:
     response = client.get("/api/openapi.json")
     assert response.status_code == 200
@@ -302,6 +323,44 @@ def test_login_sets_cookie_and_returns_permissions(client: TestClient) -> None:
     me = client.get("/api/auth/me")
     assert me.status_code == 200
     assert me.json()["email"] == ADMIN_EMAIL
+
+
+def test_logout_revoca_el_token(client: TestClient) -> None:
+    login_response = client.post(
+        "/api/auth/login?issue_token=true",
+        json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD},
+    )
+    token = login_response.json()["access_token"]
+    assert token
+
+    logout_response = client.post(
+        "/api/auth/logout",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    reused = client.get(
+        "/api/auth/me",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert logout_response.status_code == 200
+    assert reused.status_code == 401
+
+
+def test_post_con_origen_ajeno_se_rechaza(client: TestClient) -> None:
+    login(client)
+
+    ajeno = client.post(
+        "/api/auth/logout",
+        headers={"Origin": "https://malicioso.example"},
+    )
+    propio = client.post(
+        "/api/auth/logout",
+        headers={"Origin": "http://testserver"},
+    )
+
+    assert ajeno.status_code == 403
+    assert ajeno.json()["error"] == "origen no permitido"
+    assert propio.status_code == 200
 
 
 def test_seed_admin_password_can_be_changed(client: TestClient) -> None:
@@ -1241,3 +1300,37 @@ def test_analytics_rejects_invalid_filters(client: TestClient) -> None:
     # Assert
     assert inverted.status_code == 422
     assert invalid_risk.status_code == 422
+
+
+def test_purga_elimina_evidencia_vencida_y_audita(client: TestClient) -> None:
+    # Arrange: un caso real con evidencia en disco y fecha muy antigua.
+    login(client)
+    case_id = analyze(client)["case"]["id"]
+    container = client.app.state.container
+    case = container.cases_repository.get(case_id)
+    assert case is not None and case.original_path
+    evidence = container.storage.resolve(case.original_path)
+    assert evidence is not None and evidence.is_file()
+    with container.database.connect() as connection:
+        connection.execute(
+            "UPDATE cases SET created_at = ?, retention_days = ? WHERE id = ?",
+            ("2020-01-01T00:00:00+00:00", 1, case_id),
+        )
+        connection.commit()
+
+    from deteccion_imagenes_antifraude.services.retention_service import RetentionService
+
+    service = RetentionService(container.cases_repository, container.storage, container.audit)
+
+    # Act
+    preview = service.purge(apply=False)
+    applied = service.purge(apply=True)
+
+    # Assert
+    assert any(item.case_id == case_id for item in preview.candidates)
+    assert applied.purged == 1
+    assert not evidence.exists()
+    purged = container.cases_repository.get(case_id)
+    assert purged is not None and purged.original_path is None
+    assert any(event.action == "case.purged" for event in container.audit.for_case(case_id))
+    assert service.purge(apply=True).purged == 0

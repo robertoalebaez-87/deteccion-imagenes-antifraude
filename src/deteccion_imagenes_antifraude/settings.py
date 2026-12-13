@@ -57,6 +57,7 @@ _ENV_KEYS = {
     "smtp_ssl": "DETECCION_SMTP_SSL",
     "admin_email": "DETECCION_ADMIN_EMAIL",
     "admin_password": "DETECCION_ADMIN_PASSWORD",
+    "model_revision": "DETECCION_MODEL_REVISION",
 }
 
 _INT_KEYS = frozenset(
@@ -102,6 +103,8 @@ class Settings:
     smtp_ssl: bool = False
     admin_email: str = DEFAULT_ADMIN_EMAIL
     admin_password: str = DEFAULT_ADMIN_PASSWORD
+    #: Revision del modelo en Hugging Face; vacia usa la fijada por inference.
+    model_revision: str = ""
 
     def __post_init__(self) -> None:
         if not self.jwt_secret:
@@ -134,6 +137,7 @@ class Settings:
         """Crea los directorios de datos con permisos razonables."""
         for path in (self.database_path.parent, self.storage_dir, self.secret_file.parent):
             path.mkdir(parents=True, exist_ok=True)
+            _restrict_permissions(path, 0o700)
 
 
 def load_settings(
@@ -176,6 +180,7 @@ def load_settings(
         "smtp_ssl": False,
         "admin_email": DEFAULT_ADMIN_EMAIL,
         "admin_password": DEFAULT_ADMIN_PASSWORD,
+        "model_revision": "",
     }
     values.update(_read_platform_section(source))
     values.update(_environment_overrides(env))
@@ -206,6 +211,7 @@ def load_settings(
             smtp_ssl=bool(values["smtp_ssl"]),
             admin_email=str(values["admin_email"]),
             admin_password=str(values["admin_password"]),
+            model_revision=str(values["model_revision"]),
         )
     except (TypeError, ValueError) as exc:
         raise ConfigurationError(f"configuracion de plataforma invalida: {exc}") from exc
@@ -272,10 +278,10 @@ def _resolve_jwt_secret(values: Mapping[str, Any], env: Mapping[str, str]) -> st
         ) from exc
 
 
-def _restrict_permissions(path: Path) -> None:
-    """Limita el acceso al archivo a su propietario (mejor esfuerzo)."""
+def _restrict_permissions(path: Path, mode: int = 0o600) -> None:
+    """Limita el acceso al archivo o directorio a su propietario (mejor esfuerzo)."""
     with contextlib.suppress(OSError):
-        path.chmod(0o600)
+        path.chmod(mode)
 
 
 def _as_tuple(value: object) -> tuple[str, ...]:

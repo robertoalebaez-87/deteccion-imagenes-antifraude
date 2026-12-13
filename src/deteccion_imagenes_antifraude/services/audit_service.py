@@ -57,3 +57,7 @@ class AuditService:
 
     def actions(self) -> list[tuple[str, str]]:
         return self._repository.actions()
+
+    def verify(self) -> tuple[bool, int | None]:
+        """Verifica la cadena de hashes del historial auditable."""
+        return self._repository.verify_chain()

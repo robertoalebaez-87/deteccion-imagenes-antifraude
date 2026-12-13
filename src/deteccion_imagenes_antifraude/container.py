@@ -8,12 +8,14 @@ from pathlib import Path
 from typing import Any
 
 from .db.database import Database
+from .inference import configure_model_revision
 from .infrastructure.mailer import SmtpMailer
 from .infrastructure.storage import CaseStorage
 from .infrastructure.url_fetcher import UrlImageFetcher
 from .repositories.analytics_repository import AnalyticsRepository
 from .repositories.audit_repository import AuditRepository
 from .repositories.case_repository import CaseRepository
+from .repositories.token_repository import TokenRepository
 from .repositories.user_repository import UserRepository
 from .services.analysis_service import AnalysisService, Evaluator, Saliency
 from .services.analytics_export_service import AnalyticsExportService
@@ -34,6 +36,7 @@ class Container:
     settings: Settings
     database: Database
     users: UserRepository
+    tokens: TokenRepository
     cases_repository: CaseRepository
     audit_repository: AuditRepository
     analytics_repository: AnalyticsRepository
@@ -63,13 +66,15 @@ class Container:
     ) -> Container:
         resolved = settings or load_settings()
         resolved.ensure_directories()
+        configure_model_revision(resolved.model_revision)
         database = Database(resolved.database_path)
         users = UserRepository(database)
+        tokens = TokenRepository(database)
         cases_repository = CaseRepository(database)
         audit_repository = AuditRepository(database)
         analytics_repository = AnalyticsRepository(database)
         audit = AuditService(audit_repository)
-        auth = AuthService(users, audit, resolved)
+        auth = AuthService(users, tokens, audit, resolved)
         cases = CaseService(cases_repository, users, audit)
         storage = CaseStorage(resolved.storage_dir)
         fetcher = url_fetcher or UrlImageFetcher(
@@ -108,6 +113,7 @@ class Container:
             settings=resolved,
             database=database,
             users=users,
+            tokens=tokens,
             cases_repository=cases_repository,
             audit_repository=audit_repository,
             analytics_repository=analytics_repository,
