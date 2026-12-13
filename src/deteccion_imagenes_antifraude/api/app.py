@@ -18,6 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .. import __version__
 from ..container import Container
@@ -84,9 +85,9 @@ def create_app(
         ),
         version=__version__,
         lifespan=lifespan,
-        docs_url="/api/docs",
-        redoc_url="/api/redoc",
-        openapi_url="/api/openapi.json",
+        docs_url="/api/docs" if resolved.settings.docs_enabled else None,
+        redoc_url="/api/redoc" if resolved.settings.docs_enabled else None,
+        openapi_url="/api/openapi.json" if resolved.settings.docs_enabled else None,
         openapi_tags=_TAGS,
         contact={"name": "Equipo antifraude"},
         license_info={"name": "MIT"},
@@ -100,6 +101,11 @@ def create_app(
             allow_credentials=True,
             allow_methods=["*"],
             allow_headers=["*"],
+        )
+    if resolved.settings.trusted_hosts:
+        app.add_middleware(
+            TrustedHostMiddleware,
+            allowed_hosts=list(resolved.settings.trusted_hosts),
         )
 
     _register_errors(app)

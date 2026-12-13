@@ -42,6 +42,8 @@ _ENV_KEYS = {
     "jwt_ttl_minutes": "DETECCION_JWT_TTL_MINUTES",
     "cookie_secure": "DETECCION_COOKIE_SECURE",
     "cors_origins": "DETECCION_CORS_ORIGINS",
+    "trusted_hosts": "DETECCION_TRUSTED_HOSTS",
+    "docs_enabled": "DETECCION_DOCS_ENABLED",
     "max_upload_bytes": "DETECCION_MAX_UPLOAD_BYTES",
     "max_batch_files": "DETECCION_MAX_BATCH_FILES",
     "url_fetch_timeout_seconds": "DETECCION_URL_FETCH_TIMEOUT_SECONDS",
@@ -72,7 +74,7 @@ _INT_KEYS = frozenset(
     }
 )
 _FLOAT_KEYS = frozenset({"url_fetch_timeout_seconds"})
-_BOOL_KEYS = frozenset({"cookie_secure", "smtp_starttls", "smtp_ssl"})
+_BOOL_KEYS = frozenset({"cookie_secure", "smtp_starttls", "smtp_ssl", "docs_enabled"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +90,10 @@ class Settings:
     cookie_name: str = "antifraude_session"
     cookie_secure: bool = False
     cors_origins: tuple[str, ...] = ()
+    #: Hosts aceptados por TrustedHostMiddleware (vacio = sin restriccion).
+    trusted_hosts: tuple[str, ...] = ()
+    #: Expone /api/docs y /api/openapi.json; desactivar en produccion.
+    docs_enabled: bool = True
     max_upload_bytes: int = 10 * 1024 * 1024
     max_batch_files: int = 20
     url_fetch_timeout_seconds: float = 10.0
@@ -165,6 +171,8 @@ def load_settings(
         "jwt_ttl_minutes": 480,
         "cookie_secure": False,
         "cors_origins": (),
+        "trusted_hosts": (),
+        "docs_enabled": True,
         "max_upload_bytes": 10 * 1024 * 1024,
         "max_batch_files": 20,
         "url_fetch_timeout_seconds": 10.0,
@@ -196,6 +204,8 @@ def load_settings(
             jwt_ttl_minutes=int(values["jwt_ttl_minutes"]),
             cookie_secure=bool(values["cookie_secure"]),
             cors_origins=_as_tuple(values["cors_origins"]),
+            trusted_hosts=_as_tuple(values["trusted_hosts"]),
+            docs_enabled=bool(values["docs_enabled"]),
             max_upload_bytes=int(values["max_upload_bytes"]),
             max_batch_files=int(values["max_batch_files"]),
             url_fetch_timeout_seconds=float(values["url_fetch_timeout_seconds"]),
@@ -250,7 +260,7 @@ def _environment_overrides(env: Mapping[str, str]) -> dict[str, Any]:
                 raise ConfigurationError(f"valor invalido en {variable}: {raw}") from exc
         elif field in _BOOL_KEYS:
             overrides[field] = raw.strip().lower() in _TRUE_VALUES
-        elif field == "cors_origins":
+        elif field in ("cors_origins", "trusted_hosts"):
             overrides[field] = tuple(item.strip() for item in raw.split(",") if item.strip())
         else:
             overrides[field] = raw

@@ -254,3 +254,15 @@ def test_case_image_is_private_and_not_sniffable(client: TestClient) -> None:
     assert image.headers["content-type"].startswith("image/")
     assert image.headers["cache-control"].startswith("private")
     assert image.headers["x-content-type-options"] == "nosniff"
+
+
+def test_hosts_permitidos_y_docs_desactivables(tmp_path: Path) -> None:
+    # Arrange
+    app = _app(_settings(tmp_path, trusted_hosts=("permitido.test",), docs_enabled=False))
+
+    # Act / Assert
+    with TestClient(app) as client:
+        assert client.get("/api/health", headers={"host": "permitido.test"}).status_code == 200
+        assert client.get("/api/health", headers={"host": "otro.test"}).status_code == 400
+        docs = client.get("/api/openapi.json", headers={"host": "permitido.test"})
+        assert docs.status_code == 404
