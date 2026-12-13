@@ -276,6 +276,7 @@ git push
 | 2026-12-12 | Observaciones editables con rastro auditable (autor o administración), SLA configurable con semáforo y tablero por responsable, cola inteligente (riesgo → antigüedad → score) y Grad-CAM con vista comparativa original/procesada/mapa | La operación necesita medir tiempos, ordenar el trabajo y explicar la priorización sin afirmar fraude |
 | 2026-12-12 | pHash de 64 bits para similitud visual (distancia de Hamming, sin N+1), metadatos de cámara/dispositivo, alertas forenses agregadas y reporte PDF con identificación digital y evidencias relacionadas | Detectar reutilización y cambios menores sin depender de la igualdad exacta del SHA-256, manteniendo la decisión en el analista |
 | 2026-12-12 | Capa de inteligencia operativa (`/api/analytics/*`) con agregados SQL, filtros compartidos y exportación PDF/Excel/CSV; ECharts, ApexCharts y Plotly alojados en `web/vendor/` | Dashboards multipágina tipo Power BI/Fabric sin CDNs (CSP `script-src 'self'`), sin build step y sin ceder la decisión al modelo |
+| 2026-12-13 | API versionada `/api/v1` con contrato delgado (`PrediccionResponse`/`SaludResponse`) y demo Streamlit; `/api` se mantiene por compatibilidad | Separa el contrato para consumidores externos del contrato rico de la plataforma y aplica la regla "si cambia el contrato, cambia la versión" |
 
 ## 10. Notas y tareas pendientes
 

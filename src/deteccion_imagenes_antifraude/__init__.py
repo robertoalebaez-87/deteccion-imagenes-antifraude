@@ -8,7 +8,7 @@ from .config import load_config
 from .entities import Configuration, Evaluation
 from .inference import evaluate_and_audit
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = ["__version__", "evaluate"]
 

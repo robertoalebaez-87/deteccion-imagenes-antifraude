@@ -50,6 +50,26 @@ class ApiMessage(BaseModel):
     message: str | None = None
 
 
+class PrediccionResponse(BaseModel):
+    """Contrato delgado de prediccion (API v1).
+
+    Conserva los nombres de la guia de referencia (`etiqueta`, `probabilidad`,
+    `modelo`) para que el contrato externo sea el mismo.
+    """
+
+    etiqueta: str
+    probabilidad: float = Field(ge=0.0, le=1.0)
+    modelo: str
+
+
+class SaludResponse(BaseModel):
+    """Estado del servicio con la version expuesta (API v1)."""
+
+    status: str
+    version: str
+    time: str | None = None
+
+
 class LoginRequest(BaseModel):
     """Credenciales de acceso."""
 

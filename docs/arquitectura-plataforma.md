@@ -362,3 +362,33 @@ quedan en `.deteccion/`, ignorado por Git.
 - La CI (`.github/workflows/ci.yml`) separa la verificación en dos jobs: `quality`
   (pre-commit, Ruff y pytest sin E2E) y `e2e` (instala Chromium con caché y ejecuta
   `uv run pytest -m e2e`). Ambos deben pasar antes de fusionar a `main`.
+
+## 13. Contrato versionado `/api/v1` y demo Streamlit
+
+La API v1 expone un contrato delgado y tipado, pensado para consumidores
+externos (como la demo de Streamlit), sin reemplazar el contrato rico de la
+plataforma:
+
+- `GET /api/v1/health` → `SaludResponse` (`status`, `version`, `time`).
+- `POST /api/v1/predict` → `PrediccionResponse` (`etiqueta`, `probabilidad` en
+  `[0, 1]`, `modelo`). Reutiliza el flujo auditable: crea caso y registro, igual
+  que `/api/analyze`, pero responde solo lo esencial.
+
+Regla de contrato: si cambia la forma de estos DTOs, se incrementa la versión
+(`__version__`) o se abre una nueva versión de ruta; el prefijo `/api` se mantiene
+para compatibilidad.
+
+```mermaid
+flowchart LR
+  SPA["SPA vanilla<br/>web/"] -->|HTTP/JSON| API["FastAPI<br/>/api + /api/v1"]
+  ST["Streamlit demo<br/>streamlit_app.py"] -->|HTTP/JSON| API
+  API -->|HTTPS| MAAS["MaaS remoto<br/>modelo Real/Fake"]
+  API --> DB[("SQLite<br/>casos, auditoria, evidencia")]
+```
+
+Ejecución local:
+
+```bash
+make serve   # API en http://127.0.0.1:8000
+make demo    # Streamlit consume POST /api/v1/predict
+```
