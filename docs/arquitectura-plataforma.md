@@ -363,11 +363,10 @@ quedan en `.deteccion/`, ignorado por Git.
   (pre-commit, Ruff y pytest sin E2E) y `e2e` (instala Chromium con caché y ejecuta
   `uv run pytest -m e2e`). Ambos deben pasar antes de fusionar a `main`.
 
-## 13. Contrato versionado `/api/v1` y demo Streamlit
+## 13. Contrato versionado `/api/v1`
 
 La API v1 expone un contrato delgado y tipado, pensado para consumidores
-externos (como la demo de Streamlit), sin reemplazar el contrato rico de la
-plataforma:
+externos, sin reemplazar el contrato rico de la plataforma:
 
 - `GET /api/v1/health` → `SaludResponse` (`status`, `version`, `time`).
 - `POST /api/v1/predict` → `PrediccionResponse` (`etiqueta`, `probabilidad` en
@@ -381,7 +380,6 @@ para compatibilidad.
 ```mermaid
 flowchart LR
   SPA["SPA vanilla<br/>web/"] -->|HTTP/JSON| API["FastAPI<br/>/api + /api/v1"]
-  ST["Streamlit demo<br/>streamlit_app.py"] -->|HTTP/JSON| API
   API -->|HTTPS| MAAS["MaaS remoto<br/>modelo Real/Fake"]
   API --> DB[("SQLite<br/>casos, auditoria, evidencia")]
 ```
@@ -390,5 +388,4 @@ Ejecución local:
 
 ```bash
 make serve   # API en http://127.0.0.1:8000
-make demo    # Streamlit consume POST /api/v1/predict
 ```

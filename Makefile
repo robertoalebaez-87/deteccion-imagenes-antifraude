@@ -26,7 +26,7 @@ SPLIT_ARGS ?=
 EVAL_ARGS ?=
 
 .DEFAULT_GOAL := help
-.PHONY: help install dev pre-commit-install pre-commit lint format format-check test test-e2e shots check build clean run serve serve-dev demo dataset evaluate
+.PHONY: help install dev pre-commit-install pre-commit lint format format-check test test-e2e shots check build clean run serve serve-dev dataset evaluate
 
 help: ## Muestra esta ayuda
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
@@ -73,9 +73,6 @@ serve: ## Levanta la plataforma web (make serve PORT=8000)
 
 serve-dev: ## Levanta la plataforma con recarga automatica
 	uv run uvicorn deteccion_imagenes_antifraude.web:app --host 127.0.0.1 --port $(PORT) --reload
-
-demo: ## Levanta el demo Streamlit que consume la API v1 (requiere make serve)
-	uv run --group demo streamlit run streamlit_app.py
 
 dataset: ## Estandariza y divide Real/Fake en val/test (make dataset DATASET=data/raw)
 	uv run python scripts/split_dataset.py --input "$(DATASET)" --output-dir "$(PROCESSED)" --manifest "$(MANIFEST)" $(SPLIT_ARGS)
