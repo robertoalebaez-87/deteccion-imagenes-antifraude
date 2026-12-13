@@ -280,93 +280,109 @@ export function barChart(target, { labels = [], values = [], color = "#8b1a28", 
 /* -------------------------------------------------------------- medidor */
 export function gauge(target, { score = 0, threshold = 0.5, label = "probabilidad" } = {}) {
   clear(target);
-  const width = 260;
-  const height = 150;
-  const cx = width / 2;
-  const cy = 126;
+  const size = 240;
+  const cx = size / 2;
+  const cy = size / 2;
   const radius = 92;
-  const start = Math.PI;
-  const end = 0;
+  const stroke = 16;
+  const startAngle = -Math.PI / 2;
   const clamped = Math.max(0, Math.min(1, Number(score) || 0));
+  const alert = clamped >= threshold;
 
-  const point = (ratio) => {
-    const angle = start + (end - start) * ratio;
-    return [cx + radius * Math.cos(angle), cy + radius * Math.sin(angle)];
+  const pointAt = (ratio, r = radius) => {
+    const angle = startAngle + Math.PI * 2 * ratio;
+    return [cx + r * Math.cos(angle), cy + r * Math.sin(angle)];
   };
 
   const svg = svgEl("svg", {
-    viewBox: `0 0 ${width} ${height}`,
+    viewBox: `0 0 ${size} ${size}`,
     role: "img",
+    class: "gauge",
     "aria-label": `Score ${(clamped * 100).toFixed(1)} por ciento`,
   });
 
   const arcPath = (from, to) => {
-    const [x1, y1] = point(from);
-    const [x2, y2] = point(to);
+    const [x1, y1] = pointAt(from);
+    const [x2, y2] = pointAt(to);
     const large = to - from > 0.5 ? 1 : 0;
     return `M ${x1} ${y1} A ${radius} ${radius} 0 ${large} 1 ${x2} ${y2}`;
   };
 
+  // Riel completo: el medidor es un círculo y el relleno arranca arriba.
   svg.append(
-    svgEl("path", {
-      d: arcPath(0, 1),
+    svgEl("circle", {
+      cx,
+      cy,
+      r: radius,
       fill: "none",
-      stroke: "#e9e3d6",
-      "stroke-width": 16,
-      "stroke-linecap": "round",
+      class: "gauge__track",
+      "stroke-width": stroke,
     }),
   );
-  if (clamped > 0.005) {
+
+  if (clamped > 0.995) {
+    svg.append(
+      svgEl("circle", {
+        cx,
+        cy,
+        r: radius,
+        fill: "none",
+        class: alert ? "gauge__value gauge__value--alert" : "gauge__value",
+        "stroke-width": stroke,
+      }),
+    );
+  } else if (clamped > 0.005) {
     svg.append(
       svgEl("path", {
         d: arcPath(0, clamped),
         fill: "none",
-        stroke: clamped >= threshold ? "#8b1a28" : "#2f6b4f",
-        "stroke-width": 16,
+        class: alert ? "gauge__value gauge__value--alert" : "gauge__value",
+        "stroke-width": stroke,
         "stroke-linecap": "round",
       }),
     );
   }
 
-  const [tx1, ty1] = point(threshold);
-  const [tx2, ty2] = point(Math.min(threshold + 0.012, 1));
+  // Marca del umbral sobre el riel.
+  const [tx1, ty1] = pointAt(threshold, radius - stroke / 2 - 3);
+  const [tx2, ty2] = pointAt(threshold, radius + stroke / 2 + 3);
   svg.append(
     svgEl("line", {
       x1: tx1,
       y1: ty1,
       x2: tx2,
       y2: ty2,
-      stroke: "#16181c",
+      class: "gauge__threshold",
       "stroke-width": 2,
     }),
   );
 
   const value = svgEl("text", {
     x: cx,
-    y: cy - 18,
+    y: cy - 4,
     "text-anchor": "middle",
     "font-family": "Georgia, serif",
-    "font-size": 34,
-    fill: "#16181c",
+    "font-size": 36,
+    class: "gauge__value-text",
   });
   value.textContent = `${(clamped * 100).toFixed(1)}%`;
 
   const caption = svgEl("text", {
     x: cx,
-    y: cy + 2,
+    y: cy + 16,
     "text-anchor": "middle",
     "font-size": 9,
     "letter-spacing": "1.4",
-    fill: "#8b8d8a",
+    class: "gauge__caption",
   });
   caption.textContent = label.toUpperCase();
 
   const tau = svgEl("text", {
     x: cx,
-    y: cy + 18,
+    y: cy + 34,
     "text-anchor": "middle",
     "font-size": 10,
-    fill: "#6d7178",
+    class: "gauge__tau",
   });
   tau.textContent = `umbral ${Number(threshold).toFixed(2)}`;
 

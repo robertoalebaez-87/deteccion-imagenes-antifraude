@@ -363,7 +363,11 @@ def _create_case(page: Any, base_url: str, image: Path) -> str:
         page.click("[data-run]")
     case_id = response_info.value.json()["case"]["id"]
     expect(page.locator("[data-result] .card__head h2")).to_have_text(case_id)
-    expect(page.locator("[data-result] [data-gauge] svg")).to_be_visible()
+    gauge = page.locator("[data-result] [data-gauge] svg.gauge")
+    expect(gauge).to_be_visible()
+    # Medidor circular: riel completo centrado y marca del umbral.
+    expect(gauge.locator("circle.gauge__track")).to_have_count(1)
+    expect(gauge.locator(".gauge__threshold")).to_have_count(1)
     return case_id
 
 

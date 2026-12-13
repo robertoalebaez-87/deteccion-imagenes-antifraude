@@ -1062,6 +1062,38 @@ code {
   overflow: visible;
 }
 
+/* Medidor circular del score: centrado y con relleno proporcional. */
+.gauge {
+  max-width: 260px;
+  margin: 0 auto;
+}
+
+.gauge__track {
+  stroke: var(--line);
+}
+
+.gauge__value {
+  stroke: var(--ok);
+}
+
+.gauge__value--alert {
+  stroke: var(--accent);
+}
+
+.gauge__threshold {
+  stroke: var(--ink);
+  opacity: 0.45;
+}
+
+.gauge__value-text {
+  fill: var(--ink);
+}
+
+.gauge__caption,
+.gauge__tau {
+  fill: var(--muted);
+}
+
 .chart__legend {
   display: flex;
   gap: 16px;
