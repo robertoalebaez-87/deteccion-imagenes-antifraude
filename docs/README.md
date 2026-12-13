@@ -1,5 +1,8 @@
 # Documentación
 
+> 🌐 Sitio publicado: <https://robertoalebaez-87.github.io/deteccion-imagenes-antifraude/>
+> 🏠 Portada del sitio: [`index.md`](./index.md)
+
 Carpeta de documentación del proyecto. Convenciones sugeridas:
 
 | Carpeta | Contenido |
@@ -9,11 +12,14 @@ Carpeta de documentación del proyecto. Convenciones sugeridas:
 | `research/` | Notas de investigación y comparativas. |
 
 > El historial de decisiones resumido vive en
-> [`../CONSTITUTION.md`](../CONSTITUTION.md); los ADR entran en detalle cuando la decisión
+> [`CONSTITUTION.md`](https://github.com/robertoalebaez-87/deteccion-imagenes-antifraude/blob/main/CONSTITUTION.md); los ADR entran en detalle cuando la decisión
 > lo amerita.
 
 Documentos de referencia:
 
+- [`index.md`](./index.md): portada del sitio publicado en GitHub Pages.
+- [`arquitectura.html`](./arquitectura.html): diagrama interactivo de arquitectura
+  (autocontenido, generado con Archify desde `arquitectura.json`).
 - [`arquitectura-plataforma.md`](./arquitectura-plataforma.md): capas, API, roles, flujo
   de análisis y despliegue de la plataforma.
 - [`qa/evaluacion-forense.md`](./qa/evaluacion-forense.md): evaluación de QA con

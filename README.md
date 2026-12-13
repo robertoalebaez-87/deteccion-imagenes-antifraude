@@ -31,6 +31,8 @@ API REST documentada.
 > 📘 La verdad técnica central —stack, decisiones, convenciones y flujo— vive en
 > [`CONSTITUTION.md`](./CONSTITUTION.md). Es de lectura obligatoria antes de contribuir.
 
+> 🌐 **Documentación publicada:** <https://robertoalebaez-87.github.io/deteccion-imagenes-antifraude/>
+
 ## 📑 Tabla de contenidos
 
 - [Descripción general](#-descripción-general)
@@ -56,6 +58,7 @@ API REST documentada.
 | Casos, auditoría, tablero y reportes | ✅ |
 | Roles, autenticación y API REST | ✅ |
 | Interfaz web responsive | ✅ |
+| Documentación publicada (GitHub Pages) | ✅ |
 
 ## 🛠️ Stack tecnológico
 
@@ -207,14 +210,13 @@ Guía completa: [`docs/uso-cli.md`](./docs/uso-cli.md).
 ## 🗺️ Arquitectura del proyecto
 
 Mapa de arquitectura interactivo (autocontenido, generado con [Archify](https://github.com/tt-a1i/archify)).
-Ábrelo en el navegador: `docs/arquitectura.html`.
+Ábrelo en el navegador local en `docs/arquitectura.html` o en línea:
 
-<!-- Reemplaza esta línea cuando generes el diagrama real:
-[![Arquitectura del proyecto (tema oscuro)](docs/arquitectura.visual-check.2048x1320.dark.png)](docs/arquitectura.html)
--->
+- 🌐 **Diagrama publicado:** <https://robertoalebaez-87.github.io/deteccion-imagenes-antifraude/arquitectura.html>
+- 📄 **Arquitectura por capas:** [`docs/arquitectura-plataforma.md`](./docs/arquitectura-plataforma.md)
 
-> Genera/actualiza con: `npx skills add tt-a1i/archify -g` y luego
-> `node bin/archify.mjs deliver architecture docs/arquitectura.json docs/arquitectura.html --quality showcase`.
+> Regenera con: `npx skills add tt-a1i/archify -g` y luego
+> `node bin/archify.mjs finalize architecture docs/arquitectura.json docs/arquitectura.html --quality showcase`.
 > El JSON es la fuente versionada; el HTML no se edita a mano.
 
 ## 📂 Estructura del repositorio

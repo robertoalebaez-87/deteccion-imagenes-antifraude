@@ -1,6 +1,6 @@
 # Conjunto de referencia para exactitud (SC-004)
 
-El arnés [`scripts/evaluate_accuracy.py`](../scripts/evaluate_accuracy.py) mide exactitud sobre un
+El arnés [`scripts/evaluate_accuracy.py`](https://github.com/robertoalebaez-87/deteccion-imagenes-antifraude/blob/main/scripts/evaluate_accuracy.py) mide exactitud sobre un
 manifiesto etiquetado. El objetivo del MVP es **≥ 90% de exactitud** (SC-004).
 
 ## Formato del manifiesto

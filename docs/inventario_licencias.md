@@ -116,7 +116,7 @@ proyecto:
 
 ## 5. Referencias
 
-- [`CONSTITUTION.md`](../CONSTITUTION.md) — regla Human-in-the-Loop y no retención en disco.
+- [`CONSTITUTION.md`](https://github.com/robertoalebaez-87/deteccion-imagenes-antifraude/blob/main/CONSTITUTION.md) — regla Human-in-the-Loop y no retención en disco.
 - [`uso-cli.md`](./uso-cli.md) — validación del umbral `tau` contra la card del modelo.
 - [`dataset-referencia.md`](./dataset-referencia.md) — formato del manifiesto y exactitud (SC-004).
 - Card del modelo: `https://huggingface.co/king1oo1/deepfake-model`

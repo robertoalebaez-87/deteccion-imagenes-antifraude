@@ -51,7 +51,7 @@ Fuente: modelo local (king1oo1/deepfake-model)
 ```
 
 Con `--format json` se escribe un único objeto JSON en stdout conforme a
-[`result.schema.json`](../specs/001-real-fake-scoring/contracts/result.schema.json).
+[`result.schema.json`](https://github.com/robertoalebaez-87/deteccion-imagenes-antifraude/blob/main/specs/001-real-fake-scoring/contracts/result.schema.json).
 
 ## Códigos de salida
 
