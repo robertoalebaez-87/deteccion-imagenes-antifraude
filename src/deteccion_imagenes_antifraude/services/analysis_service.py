@@ -17,7 +17,7 @@ from typing import Any
 import numpy as np
 from PIL import Image, UnidentifiedImageError
 
-from ..cases import case_id, priority_for
+from ..cases import case_id, explain_priority, priority_for
 from ..config import load_config
 from ..domain.clock import to_iso, utc_now
 from ..domain.enums import CaseResult, CaseStatus, EvidenceSource, RiskLevel, Role
@@ -133,6 +133,9 @@ class AnalysisService:
                 detections=detections,
                 forensics=forensics,
                 has_saliency=heatmap is not None,
+            )
+            explanation["priority"] = explain_priority(
+                evaluation.score, evaluation.threshold, evaluation.low_confidence
             )
             latency_ms = round((time.perf_counter() - started) * 1000, 1)
             record = evaluation.as_record()
