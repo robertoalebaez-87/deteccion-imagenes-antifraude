@@ -635,6 +635,10 @@ class AnalyticsModelResponse(BaseModel):
     confusion: dict[str, Any]
     by_source: list[dict[str, Any]] = Field(default_factory=list)
     calibration: list[dict[str, Any]]
+    calibration_quality: dict[str, Any] = Field(default_factory=dict)
+    uncertainty: dict[str, Any] = Field(default_factory=dict)
+    reviewers: list[dict[str, Any]] = Field(default_factory=list)
+    reviewer_summary: dict[str, Any] = Field(default_factory=dict)
     frozen: dict[str, Any] = Field(default_factory=dict)
     disagreements: list[CaseSummary]
     low_confidence: list[CaseSummary]

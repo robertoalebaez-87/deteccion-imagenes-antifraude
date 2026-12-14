@@ -102,11 +102,13 @@ function modelHtml(data) {
         className: "bi-span-6",
       })}
       ${modelSourceTable(data.by_source || [])}
+      ${reviewerTable(data.reviewers || [], data.reviewer_summary || {})}
       ${frozenCard(data.frozen || {})}
       <article class="card bi-span-6">
         <div class="card__head"><div><h2>Lectura de calidad</h2>
           <p class="muted">Qué significan estas métricas para la operación.</p></div></div>
         <div class="card__body">
+          ${qualityLine(data.calibration_quality || {}, data.uncertainty || {})}
           ${(data.insights || [])
             .map(
               (text) => `
@@ -166,6 +168,79 @@ function modelSourceTable(items) {
         </table>
       </div>
     </article>`;
+}
+
+function reviewerTable(items, summary) {
+  if (!items.length) {
+    return `
+      <article class="card bi-span-6">
+        <div class="card__head"><div><h2>Calidad de la referencia humana</h2>
+          <p class="muted">Aparecerá cuando los analistas cierren casos con decisión Real/Fake.</p></div></div>
+      </article>`;
+  }
+  return `
+    <article class="card bi-span-6">
+      <div class="card__head">
+        <div><h2>Calidad de la referencia humana</h2>
+          <p class="muted">El modelo solo prioriza: la decisión del revisor es la referencia.
+            Kappa descuenta el acuerdo esperado por azar.</p></div>
+        <span class="badge badge--${summary.small_sample ? "warning" : "ok"}">
+          ${summary.small_sample ? "Muestra pequeña" : "Muestra suficiente"}
+        </span>
+      </div>
+      <div class="card__body table-wrap">
+        <table class="table table-sm">
+          <thead><tr><th>Revisor</th><th class="text-end">n</th><th class="text-end">Acuerdo</th>
+            <th class="text-end">Kappa</th><th class="text-end">Anula</th>
+            <th class="text-end">Fake</th><th class="text-end">Baja conf.</th>
+            <th class="text-end">Auditoría</th><th class="text-end">Decisión</th></tr></thead>
+          <tbody>
+            ${items
+              .map(
+                (item) => `
+              <tr>
+                <td title="${esc(item.email)}">${esc(item.name)}</td>
+                <td class="text-end">${fmtNumber(item.labeled)}</td>
+                <td class="text-end">${fmtPct(item.agreement_rate)}</td>
+                <td class="text-end">${item.kappa === null ? "—" : Number(item.kappa).toFixed(2)}</td>
+                <td class="text-end">${fmtNumber(item.overrides)}</td>
+                <td class="text-end">${fmtPct(item.fake_rate)}</td>
+                <td class="text-end">${fmtNumber(item.low_confidence)}</td>
+                <td class="text-end">${
+                  item.audit_confirmation_rate === null
+                    ? "—"
+                    : `${fmtNumber(item.confirmed)}/${fmtNumber(item.confirmed + item.rejected)}`
+                }</td>
+                <td class="text-end">${
+                  item.avg_decision_seconds === null
+                    ? "—"
+                    : `${Math.max(1, Math.round(item.avg_decision_seconds / 60))} min`
+                }</td>
+              </tr>`,
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>
+    </article>`;
+}
+
+function qualityLine(quality, uncertainty) {
+  const parts = [];
+  if (quality.labeled) {
+    parts.push(`ECE ${Number(quality.ece || 0).toFixed(3)}`);
+    if (quality.brier !== null && quality.brier !== undefined) {
+      parts.push(`Brier ${Number(quality.brier).toFixed(3)}`);
+    }
+  }
+  const accuracy = uncertainty.metrics?.accuracy;
+  if (accuracy) {
+    parts.push(`Exactitud IC 95 % ${fmtPct(accuracy[0])}–${fmtPct(accuracy[1])}`);
+  }
+  if (!parts.length) {
+    return "";
+  }
+  return `<p class="muted" style="margin:0 0 10px">${esc(parts.join(" · "))}</p>`;
 }
 
 function frozenCard(frozen) {

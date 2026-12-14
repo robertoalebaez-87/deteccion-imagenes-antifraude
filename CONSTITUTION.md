@@ -274,6 +274,7 @@ git push
 | 2026-12-13 | Endurecimiento operativo: revisión fija del modelo, umbral calibrado como fuente única, revocación JWT, purga por retención, cadena de hashes de auditoría, defensa CSRF por origen y lectura acotada de subidas | Reduce cambios silenciosos del score, protege datos personales y hace verificable el historial sin alterar el flujo de decisión humana |
 | 2026-12-13 | MFA TOTP, listas de vigilancia, vinculación de casos, webhooks firmados con reintentos, exportación SIEM incremental y corrección ortográfica asistida en observaciones | Cierra brechas de seguridad, trazabilidad e integración, y mejora la calidad del registro humano sin cederle la decisión al modelo |
 | 2026-12-13 | Lotes de análisis asíncronos con jobs persistidos y recuperación al reinicio; métricas del modelo separadas por fuente y lectura de la evaluación congelada | Evita timeouts en lotes de 20 imágenes y hace explícita la diferencia entre modelo local, respaldo externo y desempeño publicado |
+| 2026-12-14 | Analítica de calidad por revisor (kappa, anulaciones, baja confianza, validación del auditor), intervalos bootstrap y ECE/Brier del score; detección de C2PA y de fechas EXIF inconsistentes | La decisión es humana: hay que medir la referencia, no solo el modelo, y evitar conclusiones con muestras pequeñas |
 
 ## 10. Notas y tareas pendientes
 

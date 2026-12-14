@@ -1329,6 +1329,12 @@ def test_analytics_endpoints_and_executive_exports(client: TestClient) -> None:
     assert model_body["by_source"][0]["total"] == 1
     assert model_body["by_source"][0]["source"] in {"local", "external"}
     assert isinstance(model_body["frozen"]["available"], bool)
+    assert model_body["reviewers"][0]["labeled"] == 1
+    assert model_body["reviewers"][0]["agreement_rate"] == 1.0
+    assert model_body["reviewer_summary"]["reviewers"] == 1
+    assert model_body["reviewer_summary"]["small_sample"] is True
+    assert model_body["calibration_quality"]["labeled"] == 1
+    assert model_body["uncertainty"]["insufficient"] is True
 
     assert audit.status_code == 200, audit.text
     assert audit.json()["total"] >= 1

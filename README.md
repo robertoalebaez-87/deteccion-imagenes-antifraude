@@ -146,6 +146,12 @@ inicial:
   marcan como fallidos.
 - **Analítica del modelo:** matriz de confusión y calibración con referencia humana, desempeño
   separado por fuente (local/externo) y lectura de `reports/test_frozen.json` cuando se publica.
+- **Calidad de la referencia humana:** por revisor, acuerdo con el modelo, kappa de Cohen,
+  anulaciones, baja confianza, validación del auditor y tiempo medio de decisión.
+- **Incertidumbre visible:** intervalos bootstrap al 95 % para exactitud, exhaustividad,
+  precisión y FPR, más ECE y Brier de la calibración del score.
+- **Procedencia:** detección de credenciales C2PA y alerta cuando las fechas EXIF de captura
+  y modificación no coinciden.
 - **Compatibilidad:** se conservan `/predict`, `/predict/batch`, `/metrics`, `/cases`,
   `/notes`, `/report/pdf` y `/audit/export` (ahora autenticados).
 

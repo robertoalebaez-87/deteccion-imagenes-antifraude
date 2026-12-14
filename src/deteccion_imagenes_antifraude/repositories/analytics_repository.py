@@ -264,6 +264,41 @@ class AnalyticsRepository:
             ).fetchall()
         return _rows(rows)
 
+    def reviewers(self, filters: AnalyticsFilter) -> list[dict[str, Any]]:
+        """Agregados por revisor que registro la decision humana.
+
+        Permite medir si la referencia humana es consistente: acuerdo con el
+        modelo, anulaciones, baja confianza y validacion posterior del auditor.
+        """
+        where, params = _where(filters)
+        where = _append_clause(where, "decision IS NOT NULL AND decision_by IS NOT NULL")
+        with self._database.connect() as connection:
+            rows = connection.execute(
+                f"""
+                SELECT decision_by AS email,
+                       MAX(decision_by_name) AS name,
+                       COUNT(*) AS labeled,
+                       SUM(CASE WHEN decision = result THEN 1 ELSE 0 END) AS agreement,
+                       SUM(CASE WHEN decision != result THEN 1 ELSE 0 END) AS overrides,
+                       SUM(CASE WHEN decision = 'fake' THEN 1 ELSE 0 END) AS fake,
+                       SUM(CASE WHEN result = 'fake' THEN 1 ELSE 0 END) AS model_fake,
+                       SUM(CASE WHEN low_confidence = 1 THEN 1 ELSE 0 END) AS low_confidence,
+                       AVG(score) AS mean_score,
+                       AVG(CASE WHEN decision != result THEN score END) AS mean_override_score,
+                       SUM(CASE WHEN audit_validation = 'confirmed' THEN 1 ELSE 0 END) AS confirmed,
+                       SUM(CASE WHEN audit_validation = 'rejected' THEN 1 ELSE 0 END) AS rejected,
+                       SUM(CASE WHEN audit_validation = 'pending' THEN 1 ELSE 0 END) AS pending,
+                       AVG(CASE WHEN decision_at IS NOT NULL
+                           THEN (julianday(decision_at) - julianday(created_at)) * 86400.0
+                           END) AS avg_decision_seconds
+                  FROM cases{where}
+                 GROUP BY decision_by
+                 ORDER BY labeled DESC, email
+                """,
+                params,
+            ).fetchall()
+        return _rows(rows)
+
     def activity_heatmap(
         self, *, date_from: str | None = None, date_to: str | None = None
     ) -> list[dict[str, Any]]:

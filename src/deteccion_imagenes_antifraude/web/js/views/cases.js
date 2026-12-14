@@ -979,6 +979,7 @@ function renderMetadata(metadata) {
             <div><dt>Lente</dt><dd>${esc(metadata.camera_lens || "No declarada")}</dd></div>
             <div><dt>Fecha EXIF</dt><dd>${esc(metadata.created_at || "No declarada")}</dd></div>
             <div><dt>EXIF</dt><dd>${metadata.exif_present ? "Presente" : "Ausente"}</dd></div>
+            <div><dt>Procedencia C2PA</dt><dd>${metadata.c2pa_present ? "Declarada" : "No declarada"}</dd></div>
             <div><dt>GPS</dt><dd>${metadata.gps_present ? "Presente" : "Ausente"}</dd></div>
             <div><dt>Perfil ICC</dt><dd>${metadata.icc_profile ? "Sí" : "No"}</dd></div>
             <div><dt>Software</dt><dd>${esc((metadata.software || []).join(", ") || "No declarado")}</dd></div>
