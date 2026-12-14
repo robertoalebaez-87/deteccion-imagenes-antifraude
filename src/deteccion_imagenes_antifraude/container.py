@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .db.database import Database
+from .infrastructure.llm import UnavailableProvider
 from .infrastructure.mailer import SmtpMailer
 from .infrastructure.storage import CaseStorage
 from .infrastructure.url_fetcher import UrlImageFetcher
@@ -15,6 +16,7 @@ from .repositories.analytics_repository import AnalyticsRepository
 from .repositories.audit_repository import AuditRepository
 from .repositories.case_repository import CaseRepository
 from .repositories.user_repository import UserRepository
+from .services.ai_service import AiService
 from .services.alert_service import AlertService
 from .services.analysis_service import AnalysisService, Evaluator, Saliency
 from .services.analytics_export_service import AnalyticsExportService
@@ -39,6 +41,7 @@ class Container:
     audit_repository: AuditRepository
     analytics_repository: AnalyticsRepository
     audit: AuditService
+    ai: AiService
     alerts: AlertService
     auth: AuthService
     cases: CaseService
@@ -71,6 +74,7 @@ class Container:
         audit_repository = AuditRepository(database)
         analytics_repository = AnalyticsRepository(database)
         audit = AuditService(audit_repository)
+        ai = AiService(cases_repository, provider=UnavailableProvider())
         alerts = AlertService(cases_repository, resolved)
         auth = AuthService(users, audit, resolved)
         cases = CaseService(cases_repository, users, audit)
@@ -115,6 +119,7 @@ class Container:
             audit_repository=audit_repository,
             analytics_repository=analytics_repository,
             audit=audit,
+            ai=ai,
             alerts=alerts,
             auth=auth,
             cases=cases,

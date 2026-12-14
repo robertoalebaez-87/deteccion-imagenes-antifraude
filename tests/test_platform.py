@@ -1316,6 +1316,29 @@ def test_analytics_rejects_invalid_filters(client: TestClient) -> None:
     assert invalid_risk.status_code == 422
 
 
+# ---------------------------------------------------------------------- IA
+def test_ai_capabilities_y_explicacion_de_caso(client: TestClient) -> None:
+    # Arrange
+    assert client.get("/api/ai/capabilities").status_code == 401
+    login(client)
+    case_id = analyze(client)["case"]["id"]
+
+    # Act
+    capabilities = client.get("/api/ai/capabilities")
+    run = client.post("/api/ai/run", json={"capability": "explain_case", "case_id": case_id})
+    unknown = client.post("/api/ai/run", json={"capability": "no-existe"})
+
+    # Assert
+    assert capabilities.status_code == 200, capabilities.text
+    body = capabilities.json()
+    assert body["provider"]["key"] == "none"
+    assert any(item["key"] == "explain_case" and item["available"] for item in body["capabilities"])
+    assert run.status_code == 200, run.text
+    assert run.json()["status"] == "ok"
+    assert run.json()["citations"]
+    assert unknown.status_code == 422
+
+
 # ------------------------------------------------------------------ API v1
 def test_v1_health_contract(client: TestClient) -> None:
     # Act

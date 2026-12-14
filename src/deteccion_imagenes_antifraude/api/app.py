@@ -24,6 +24,7 @@ from ..container import Container
 from ..domain.errors import PlatformError
 from ..settings import Settings, load_settings
 from .routers import (
+    ai,
     alerts,
     analysis,
     analytics,
@@ -55,6 +56,7 @@ _TAGS = [
     {"name": "Reportes", "description": "Generacion y envio del paquete de evidencia."},
     {"name": "Usuarios", "description": "Administracion de roles y accesos."},
     {"name": "Sistema", "description": "Salud y capacidades del despliegue."},
+    {"name": "IA", "description": "Capacidades de IA opcionales, sin autoridad de decisión."},
     {"name": "API v1", "description": "Contrato delgado versionado (prediccion y salud)."},
     {"name": "Compatibilidad", "description": "Endpoints heredados del piloto."},
 ]
@@ -141,6 +143,7 @@ def _register_openapi(app: FastAPI, settings: Settings) -> None:
 
 def _register_routes(app: FastAPI) -> None:
     app.include_router(system.router, prefix="/api")
+    app.include_router(ai.router, prefix="/api")
     app.include_router(alerts.router, prefix="/api")
     app.include_router(predict.router)
     app.include_router(auth.router, prefix="/api")
