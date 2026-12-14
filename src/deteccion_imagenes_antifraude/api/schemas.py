@@ -462,6 +462,27 @@ class AnalyticsAuditResponse(BaseModel):
     recent: list[dict[str, Any]]
 
 
+class AlertItem(BaseModel):
+    """Alerta operativa con los casos que la motivan."""
+
+    key: str
+    severity: str
+    title: str
+    detail: str
+    count: int
+    case_ids: list[str] = Field(default_factory=list)
+    action: str | None = None
+
+
+class AlertsResponse(BaseModel):
+    """Alertas vigentes derivadas de reglas sobre los casos."""
+
+    generated_at: str
+    total: int
+    by_severity: dict[str, int]
+    alerts: list[AlertItem] = Field(default_factory=list)
+
+
 class CapabilitiesResponse(BaseModel):
     """Capacidades del despliegue."""
 

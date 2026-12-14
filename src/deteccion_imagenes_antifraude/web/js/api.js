@@ -129,6 +129,9 @@ export const api = {
   capabilities() {
     return request("/api/capabilities");
   },
+  alerts() {
+    return request("/api/alerts");
+  },
   health() {
     return request("/api/health");
   },
