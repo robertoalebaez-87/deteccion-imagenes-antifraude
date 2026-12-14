@@ -511,6 +511,42 @@ class AlertsResponse(BaseModel):
     alerts: list[AlertItem] = Field(default_factory=list)
 
 
+class SemanticSearchResult(BaseModel):
+    """Caso recuperado por similitud semántica."""
+
+    case_id: str
+    similarity: float
+    status: str
+    status_label: str
+    result: str
+    result_label: str
+    risk_level: str
+    score: float
+    filename: str
+
+
+class SemanticSearchResponse(BaseModel):
+    """Resultado de la búsqueda semántica local."""
+
+    available: bool
+    provider: str
+    model: str
+    indexed: int = 0
+    results: list[SemanticSearchResult] = Field(default_factory=list)
+    hint: str | None = None
+
+
+class SemanticIndexResponse(BaseModel):
+    """Resumen de una reindexación incremental."""
+
+    available: bool
+    provider: str
+    model: str
+    indexed: int = 0
+    skipped: int = 0
+    total: int = 0
+
+
 class CapabilitiesResponse(BaseModel):
     """Capacidades del despliegue."""
 

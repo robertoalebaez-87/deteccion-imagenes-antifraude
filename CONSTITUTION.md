@@ -278,6 +278,7 @@ git push
 | 2026-12-12 | Capa de inteligencia operativa (`/api/analytics/*`) con agregados SQL, filtros compartidos y exportación PDF/Excel/CSV; ECharts, ApexCharts y Plotly alojados en `web/vendor/` | Dashboards multipágina tipo Power BI/Fabric sin CDNs (CSP `script-src 'self'`), sin build step y sin ceder la decisión al modelo |
 | 2026-12-13 | API versionada `/api/v1` con contrato delgado (`PrediccionResponse`/`SaludResponse`); `/api` se mantiene por compatibilidad | Separa el contrato para consumidores externos del contrato rico de la plataforma y aplica la regla "si cambia el contrato, cambia la versión" |
 | 2026-12-14 | Asistente de revisión con contrato `AiCapability`: capacidades deterministas con citas y proveedor Ollama **opcional** local (`none` por defecto); `draft_note` solo redacta un borrador que el humano aplica | La IA debe explicar y asistir sin decidir ni enviar datos fuera del equipo, y la plataforma sigue funcionando sin modelo de lenguaje |
+| 2026-12-14 | Búsqueda semántica local con embeddings de Ollama **opcionales**, vectores en SQLite y reindexación incremental por hash del documento | Recupera casos por significado sin servicios externos ni servidor vectorial, y se degrada honestamente cuando no hay proveedor |
 
 ## 10. Notas y tareas pendientes
 

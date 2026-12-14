@@ -743,8 +743,13 @@ def test_inteligencia_bi_filtros_tema_y_explorador(
     page.click("#theme-toggle")
     expect(page.locator("html")).to_have_attribute("data-theme", "light")
 
-    # Assert: el explorador hace drill-through al detalle del caso.
+    # Assert: el explorador declara honestamente la búsqueda semántica y hace
+    # drill-through al detalle del caso.
     _go(page, base_url, "explorer")
+    expect(page.locator("[data-semantic]")).to_contain_text("Búsqueda semántica")
+    page.fill("[data-semantic-form] input[name='query']", "documento alterado")
+    page.click("[data-semantic-form] button[type='submit']")
+    expect(page.locator("[data-semantic-results]")).to_contain_text("no disponible")
     row = page.locator(f"[data-case='{case_id}']")
     expect(row).to_be_visible()
     row.click()
