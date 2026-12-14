@@ -674,6 +674,31 @@ def test_explicabilidad_comparativa_y_fundamentos(
     assert browser_errors == [], "\n".join(browser_errors)
 
 
+def test_paleta_de_comandos_navega_y_consulta(
+    browser_errors: list[str], page: Any, base_url: str
+) -> None:
+    _go(page, base_url, "dashboard")
+
+    # Navegación por comando: "casos" ejecuta la ruta, no la pregunta libre.
+    page.keyboard.press("Control+k")
+    palette = page.locator("#command-palette")
+    expect(palette).to_be_visible()
+    page.fill("#palette-input", "casos")
+    page.keyboard.press("Enter")
+    expect(palette).to_be_hidden()
+    assert "#/cases" in page.url
+
+    # Texto libre: se convierte en pregunta al asistente de revisión.
+    page.keyboard.press("Control+k")
+    page.fill("#palette-input", "¿Qué es ELA?")
+    page.keyboard.press("Enter")
+    expect(page.locator("#assistant")).to_be_visible()
+    expect(page.locator("#assistant")).to_contain_text("Error Level Analysis")
+    page.keyboard.press("Escape")
+
+    assert browser_errors == [], "\n".join(browser_errors)
+
+
 def test_tablero_muestra_sla_y_responsables(page: Any, base_url: str) -> None:
     _go(page, base_url, "dashboard")
 

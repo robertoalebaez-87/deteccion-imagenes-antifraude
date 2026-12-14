@@ -123,6 +123,8 @@ const state = {
   pendingCase: null,
   assistantCase: null,
   assistantHistory: [],
+  paletteMatches: [],
+  paletteIndex: 0,
 };
 
 const els = {
@@ -153,6 +155,9 @@ const els = {
   assistantContext: document.getElementById("assistant-context"),
   assistantAvatar: document.getElementById("assistant-avatar"),
   assistantVoice: document.getElementById("assistant-voice"),
+  palette: document.getElementById("command-palette"),
+  paletteInput: document.getElementById("palette-input"),
+  paletteList: document.getElementById("palette-list"),
 };
 
 /* ------------------------------------------------------------------ sesión */
@@ -477,6 +482,7 @@ function wireShell() {
   });
 
   wireAssistant();
+  wirePalette();
 
   window.addEventListener("hashchange", route);
   window.addEventListener("api:unauthorized", () => {
@@ -487,9 +493,15 @@ function wireShell() {
   });
 
   window.addEventListener("keydown", (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+      event.preventDefault();
+      togglePalette();
+      return;
+    }
     if (event.key === "Escape") {
       dropdown.hidden = true;
       userMenu?.setAttribute("aria-expanded", "false");
+      if (els.palette && !els.palette.hidden) closePalette();
       if (els.assistant && !els.assistant.hidden) toggleAssistant(false);
       closeAlerts();
       closeSidebar();
@@ -874,6 +886,203 @@ function renderAlerts(data) {
       )
       .join("")}
   `;
+}
+
+/* ----------------------------------------------------- paleta de comandos */
+function wirePalette() {
+  if (!els.palette || !els.paletteInput) return;
+  els.paletteInput.addEventListener("input", () => {
+    state.paletteIndex = 0;
+    renderPalette();
+  });
+  els.paletteInput.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      movePalette(1);
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      movePalette(-1);
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      runPaletteCommand();
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      closePalette();
+    }
+  });
+  els.paletteList?.addEventListener("click", (event) => {
+    const item = event.target.closest("[data-palette-index]");
+    if (!item) return;
+    state.paletteIndex = Number(item.dataset.paletteIndex);
+    runPaletteCommand();
+  });
+  els.palette.querySelectorAll("[data-palette-close]").forEach((node) => {
+    node.addEventListener("click", closePalette);
+  });
+}
+
+function togglePalette() {
+  if (!els.palette) return;
+  if (els.palette.hidden) {
+    openPalette();
+  } else {
+    closePalette();
+  }
+}
+
+function openPalette() {
+  if (!els.palette || !state.user) return;
+  els.palette.hidden = false;
+  els.paletteInput.value = "";
+  state.paletteIndex = 0;
+  renderPalette();
+  els.paletteInput.focus();
+}
+
+function closePalette() {
+  if (els.palette) els.palette.hidden = true;
+}
+
+function movePalette(step) {
+  const total = state.paletteMatches.length;
+  if (!total) return;
+  state.paletteIndex = (state.paletteIndex + step + total) % total;
+  renderPalette();
+}
+
+function renderPalette() {
+  state.paletteMatches = paletteCommands(els.paletteInput?.value || "");
+  if (state.paletteIndex >= state.paletteMatches.length) {
+    state.paletteIndex = Math.max(0, state.paletteMatches.length - 1);
+  }
+  if (!els.paletteList) return;
+  els.paletteList.innerHTML = state.paletteMatches.length
+    ? state.paletteMatches
+        .map(
+          (command, index) => `
+          <li
+            id="palette-option-${index}"
+            class="palette__item${index === state.paletteIndex ? " is-active" : ""}"
+            role="option"
+            aria-selected="${index === state.paletteIndex}"
+            data-palette-index="${index}"
+          >
+            <span class="palette__group">${esc(command.group)}</span>
+            <span class="palette__label">${esc(command.label)}</span>
+            ${command.hint ? `<span class="palette__hint">${esc(command.hint)}</span>` : ""}
+          </li>`,
+        )
+        .join("")
+    : '<li class="palette__empty">Sin resultados</li>';
+  els.paletteInput?.setAttribute(
+    "aria-activedescendant",
+    state.paletteMatches.length ? `palette-option-${state.paletteIndex}` : "",
+  );
+}
+
+function paletteCommands(query) {
+  if (!state.user) return [];
+  const commands = [];
+  Object.entries(ROUTES).forEach(([key, route]) => {
+    if (!hasPermission(state.user, route.permission)) return;
+    commands.push({
+      group: "Ir a",
+      label: route.title,
+      hint: route.group,
+      run: () => context.navigate(`#/${key}`),
+    });
+  });
+  commands.push(
+    {
+      group: "Asistente",
+      label: "Abrir el asistente de revisión",
+      hint: "✦",
+      run: () => toggleAssistant(true),
+    },
+    {
+      group: "Tema",
+      label: "Cambiar entre tema claro y oscuro",
+      hint: "☾",
+      run: () => applyTheme(currentTheme() === "dark" ? "light" : "dark"),
+    },
+    {
+      group: "Alertas",
+      label: "Actualizar alertas operativas",
+      hint: "🔔",
+      run: () => {
+        void loadAlerts();
+        toast("Alertas actualizadas.", "ok");
+      },
+    },
+    {
+      group: "Sesión",
+      label: "Cerrar sesión",
+      hint: "Salir",
+      run: () => void logout(),
+    },
+  );
+  if (state.assistantCase) {
+    commands.push(
+      {
+        group: "Caso abierto",
+        label: "¿Por qué este caso tiene esta prioridad?",
+        hint: state.assistantCase,
+        run: () => askAssistant("¿Por qué este caso tiene esta prioridad?"),
+      },
+      {
+        group: "Caso abierto",
+        label: "Resumir la evidencia del caso",
+        hint: state.assistantCase,
+        run: () => askAssistant("Resume la evidencia del caso"),
+      },
+    );
+  }
+  const clean = (query || "").trim();
+  if (clean) {
+    if (/^C-\d{8}-/i.test(clean)) {
+      commands.unshift({
+        group: "Casos",
+        label: `Buscar el caso ${clean.toUpperCase()}`,
+        hint: "Enter",
+        run: () => {
+          sessionStorage.setItem("antifraude:search", clean);
+          context.navigate("#/cases");
+        },
+      });
+    }
+    commands.push({
+      group: "Asistente",
+      label: `Preguntar: “${clean}”`,
+      hint: "Enter",
+      run: () => askAssistant(clean),
+    });
+  }
+  const normalized = clean.toLowerCase();
+  if (!normalized) return commands.slice(0, 10);
+  return commands
+    .filter((command) =>
+      `${command.group} ${command.label} ${command.hint || ""}`.toLowerCase().includes(normalized),
+    )
+    .slice(0, 10);
+}
+
+function runPaletteCommand() {
+  const command = state.paletteMatches[state.paletteIndex];
+  if (!command) return;
+  closePalette();
+  command.run();
+}
+
+function askAssistant(question) {
+  toggleAssistant(true);
+  const input = els.assistantForm?.querySelector("input");
+  if (!input) return;
+  input.value = question;
+  els.assistantForm.requestSubmit();
 }
 
 /* --------------------------------------------------------------- password */
