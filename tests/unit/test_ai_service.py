@@ -40,6 +40,19 @@ def _case() -> Case:
         retention_days=365,
         created_by="admin@antifraude.local",
         created_by_name="Administrador",
+        metadata={
+            "width": 512,
+            "height": 512,
+            "software": ["Adobe Photoshop 25.0"],
+            "exif_present": True,
+        },
+        detections={
+            "digital_manipulation": {
+                "label": "Manipulación digital",
+                "status": "available",
+                "alarming": True,
+            }
+        },
         explanation={
             "human_summary": "El modelo analizó la imagen completa.",
             "signals": ["El patrón global se parece a muestras sintéticas."],
@@ -152,6 +165,108 @@ def test_capacidad_que_requiere_proveedor_lo_usa_cuando_existe() -> None:
     assert result.status == "ok"
     assert result.text == "respuesta sintética"
     assert provider.calls == ["hola"]
+
+
+def test_asistente_explica_prioridad_con_citas() -> None:
+    # Arrange
+    service = _service(_Provider(available=False), _case())
+
+    # Act
+    result = service.run(
+        "review_chat",
+        AiContext(
+            capability="review_chat",
+            case_id="C-20261214-AAAAAA-0001",
+            question="¿Por qué este caso tiene esta prioridad?",
+        ),
+    )
+
+    # Assert
+    assert result.status == "ok"
+    assert "prioridad" in result.text.lower()
+    assert "campo:risk_level=high" in result.citations
+    assert result.details["grounded"] is True
+    assert result.details["decision"] == "humana"
+    assert result.details["suggestions"]
+
+
+def test_asistente_resume_metadatos_y_detectores() -> None:
+    # Arrange
+    service = _service(_Provider(available=False), _case())
+
+    # Act
+    result = service.run(
+        "review_chat",
+        AiContext(
+            capability="review_chat",
+            case_id="C-20261214-AAAAAA-0001",
+            question="¿Qué metadatos y detectores hay?",
+        ),
+    )
+
+    # Assert
+    assert "Adobe Photoshop" in result.text
+    assert "Manipulación digital" in result.text
+    assert "campo:metadata" in result.citations
+    assert "campo:detections" in result.citations
+
+
+def test_asistente_sin_caso_da_ayuda_general() -> None:
+    # Arrange
+    service = _service(_Provider(available=False))
+
+    # Act
+    result = service.run(
+        "review_chat",
+        AiContext(capability="review_chat", question="¿Qué puedes hacer?"),
+    )
+
+    # Assert
+    assert result.status == "ok"
+    assert result.details["grounded"] is False
+    assert "abre un caso" in result.text.lower()
+
+
+def test_asistente_exige_pregunta() -> None:
+    # Arrange
+    service = _service(_Provider(available=False))
+
+    # Act / Assert
+    with pytest.raises(ValidationError, match="pregunta"):
+        service.run("review_chat", AiContext(capability="review_chat"))
+
+
+def test_borrador_de_observacion_usa_el_proveedor() -> None:
+    # Arrange
+    provider = _Provider(available=True)
+    service = _service(provider, _case())
+
+    # Act
+    result = service.run(
+        "draft_note",
+        AiContext(capability="draft_note", case_id="C-20261214-AAAAAA-0001"),
+    )
+
+    # Assert
+    assert result.status == "ok"
+    assert result.text == "respuesta sintética"
+    assert result.details["draft"] is True
+    assert result.details["requires_human_approval"] is True
+    assert "no afirmes fraude" in provider.calls[0].lower()
+
+
+def test_borrador_no_disponible_sin_proveedor() -> None:
+    # Arrange
+    service = _service(_Provider(available=False), _case())
+
+    # Act
+    result = service.run(
+        "draft_note",
+        AiContext(capability="draft_note", case_id="C-20261214-AAAAAA-0001"),
+    )
+
+    # Assert
+    assert result.status == "not_available"
 
 
 def test_capacidad_desconocida_es_error_de_validacion() -> None:

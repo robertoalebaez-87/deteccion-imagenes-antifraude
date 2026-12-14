@@ -241,6 +241,20 @@ y área activa. Son indicadores de priorización, no conclusiones forenses.
   relacionadas**. Los casos existentes sin pHash pueden completarse con
   `uv run python scripts/backfill_phash.py`.
 
+### Asistente de revisión (IA opcional)
+
+- `GET /api/ai/capabilities` y `POST /api/ai/run` ejecutan las capacidades
+  registradas en `services/ai_service.py` (contrato en `domain/ai.py`).
+- Sin proveedor (`DETECCION_AI_PROVIDER=none`, por defecto) funcionan las
+  capacidades deterministas: `explain_case` y `review_chat`, que responde con las
+  señales registradas del caso y cita los campos que usó.
+- Con `DETECCION_AI_PROVIDER=ollama` (`DETECCION_OLLAMA_URL`,
+  `DETECCION_OLLAMA_MODEL`) se habilita `draft_note`, que redacta una observación
+  editable a partir del contexto del caso. Nunca se guarda sola: el analista la
+  revisa y decide.
+- La SPA incluye un panel contextual que sigue el caso abierto y muestra las
+  citas; el historial de conversación vive en la sesión del navegador.
+
 ## 8. Detectores
 
 Contrato en `domain/detection.py`:

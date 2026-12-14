@@ -517,6 +517,14 @@ export async function openCaseDetail(caseId, ctx, onChanged) {
     size: "xl",
   });
 
+  // El asistente global sigue el caso abierto, se cierre por donde se cierre.
+  const closeModal = modal.close;
+  modal.close = () => {
+    closeModal();
+    window.dispatchEvent(new CustomEvent("case:context", { detail: { caseId: null } }));
+  };
+  window.dispatchEvent(new CustomEvent("case:context", { detail: { caseId } }));
+
   const tabs = [...body.querySelectorAll("[role='tab']")];
   const panels = [...body.querySelectorAll("[data-panel]")];
   panels.forEach((panel) => {

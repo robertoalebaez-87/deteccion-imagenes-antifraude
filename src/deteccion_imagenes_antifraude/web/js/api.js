@@ -132,6 +132,17 @@ export const api = {
   health() {
     return request("/api/health");
   },
+  aiRun({ capability, caseId, question, screen } = {}) {
+    return request("/api/ai/run", {
+      method: "POST",
+      body: {
+        capability,
+        case_id: caseId || null,
+        question: question || null,
+        screen: screen || null,
+      },
+    });
+  },
 
   // ----------------------------------------------------------- análisis
   analyze(file, { tau, assignedTo, confirmDuplicate } = {}) {

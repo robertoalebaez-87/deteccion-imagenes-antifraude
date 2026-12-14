@@ -121,6 +121,8 @@ const state = {
   capabilities: null,
   current: null,
   pendingCase: null,
+  assistantCase: null,
+  assistantHistory: [],
 };
 
 const els = {
@@ -139,6 +141,13 @@ const els = {
   userMenu: document.getElementById("user-menu"),
   banner: document.getElementById("password-banner"),
   footer: document.getElementById("footer-meta"),
+  assistant: document.getElementById("assistant"),
+  assistantToggle: document.getElementById("assistant-toggle"),
+  assistantClose: document.getElementById("assistant-close"),
+  assistantLog: document.getElementById("assistant-log"),
+  assistantSuggestions: document.getElementById("assistant-suggestions"),
+  assistantForm: document.getElementById("assistant-form"),
+  assistantContext: document.getElementById("assistant-context"),
 };
 
 /* ------------------------------------------------------------------ sesión */
@@ -438,6 +447,8 @@ function wireShell() {
     button.addEventListener("click", () => openPasswordModal(false));
   });
 
+  wireAssistant();
+
   window.addEventListener("hashchange", route);
   window.addEventListener("api:unauthorized", () => {
     if (!state.user) return;
@@ -450,6 +461,7 @@ function wireShell() {
     if (event.key === "Escape") {
       dropdown.hidden = true;
       userMenu?.setAttribute("aria-expanded", "false");
+      if (els.assistant && !els.assistant.hidden) toggleAssistant(false);
       closeSidebar();
     }
     if (event.key === "/" && document.activeElement?.tagName !== "INPUT") {
@@ -473,6 +485,143 @@ async function logout() {
   sessionStorage.removeItem("antifraude:search");
   showLogin();
   toast("Sesión cerrada.", "ok");
+}
+
+/* ------------------------------------------------------------- asistente */
+const ASSISTANT_PROMPTS = [
+  "¿Por qué este caso tiene esta prioridad?",
+  "¿Qué significan el score y el umbral?",
+  "¿Qué debo revisar primero?",
+  "Resume la evidencia del caso",
+];
+
+function wireAssistant() {
+  if (!els.assistant || !els.assistantToggle) return;
+  els.assistantToggle.addEventListener("click", () => toggleAssistant());
+  els.assistantClose?.addEventListener("click", () => toggleAssistant(false));
+  els.assistantForm?.addEventListener("submit", submitAssistantMessage);
+  els.assistantSuggestions?.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-suggestion]");
+    if (!button) return;
+    const input = els.assistantForm.querySelector("input");
+    input.value = button.textContent;
+    els.assistantForm.requestSubmit();
+  });
+  els.assistant.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    // Cierra solo el asistente, no el modal del caso que queda detrás.
+    event.stopPropagation();
+    toggleAssistant(false);
+  });
+  window.addEventListener("case:context", (event) => {
+    state.assistantCase = event.detail?.caseId || null;
+    if (els.assistantContext) {
+      els.assistantContext.textContent = state.assistantCase
+        ? `Caso ${state.assistantCase}`
+        : "Sin caso abierto";
+    }
+    loadAssistantHistory();
+  });
+  renderAssistantSuggestions();
+  loadAssistantHistory();
+}
+
+function toggleAssistant(force) {
+  if (!els.assistant) return;
+  const open = force ?? els.assistant.hidden;
+  els.assistant.hidden = !open;
+  els.assistantToggle?.setAttribute("aria-expanded", String(open));
+  if (open) {
+    loadAssistantHistory();
+    els.assistantForm?.querySelector("input")?.focus();
+  }
+}
+
+function assistantKey() {
+  return `antifraude:assistant:${state.assistantCase || "global"}`;
+}
+
+function loadAssistantHistory() {
+  try {
+    const raw = sessionStorage.getItem(assistantKey());
+    state.assistantHistory = raw ? JSON.parse(raw) : [];
+  } catch {
+    state.assistantHistory = [];
+  }
+  renderAssistantLog();
+}
+
+function saveAssistantHistory() {
+  try {
+    sessionStorage.setItem(
+      assistantKey(),
+      JSON.stringify(state.assistantHistory.slice(-40)),
+    );
+  } catch {
+    /* almacenamiento no disponible: el chat sigue en memoria */
+  }
+}
+
+function renderAssistantLog() {
+  if (!els.assistantLog) return;
+  els.assistantLog.innerHTML = state.assistantHistory.length
+    ? state.assistantHistory.map(assistantMessageHtml).join("")
+    : `<p class="assistant__empty">Pregunta por el score, la prioridad, los metadatos o los pasos de revisión.</p>`;
+  els.assistantLog.scrollTop = els.assistantLog.scrollHeight;
+}
+
+function assistantMessageHtml(message) {
+  const citations = message.citations || [];
+  return `
+    <div class="assistant__msg assistant__msg--${message.role === "user" ? "user" : "bot"}">
+      <p>${esc(message.text)}</p>
+      ${
+        citations.length
+          ? `<p class="assistant__cites">${citations
+              .map((citation) => `<span>${esc(citation)}</span>`)
+              .join("")}</p>`
+          : ""
+      }
+    </div>`;
+}
+
+function renderAssistantSuggestions(items) {
+  if (!els.assistantSuggestions) return;
+  els.assistantSuggestions.innerHTML = (items || ASSISTANT_PROMPTS)
+    .map((text) => `<button type="button" data-suggestion>${esc(text)}</button>`)
+    .join("");
+}
+
+async function submitAssistantMessage(event) {
+  event.preventDefault();
+  const input = els.assistantForm.querySelector("input");
+  const message = input.value.trim();
+  if (!message) return;
+  input.value = "";
+  state.assistantHistory.push({ role: "user", text: message });
+  renderAssistantLog();
+  const button = els.assistantForm.querySelector("button[type='submit']");
+  setBusy(button, true);
+  try {
+    const result = await api.aiRun({
+      capability: "review_chat",
+      caseId: state.assistantCase,
+      question: message,
+      screen: state.current,
+    });
+    state.assistantHistory.push({
+      role: "bot",
+      text: result.text,
+      citations: result.citations || [],
+    });
+    renderAssistantSuggestions(result.details?.suggestions);
+  } catch (error) {
+    state.assistantHistory.push({ role: "bot", text: error.message });
+  } finally {
+    saveAssistantHistory();
+    renderAssistantLog();
+    setBusy(button, false);
+  }
 }
 
 /* --------------------------------------------------------------- password */

@@ -168,6 +168,40 @@
       </div>
     </div>
 
+    <button
+      class="assistant-fab"
+      id="assistant-toggle"
+      type="button"
+      aria-label="Abrir asistente de revisión"
+      aria-expanded="false"
+      aria-controls="assistant"
+    >
+      <span aria-hidden="true">✦</span>
+    </button>
+    <aside class="assistant" id="assistant" aria-label="Asistente de revisión" hidden>
+      <header class="assistant__head">
+        <div>
+          <strong>Asistente de revisión</strong>
+          <small id="assistant-context">Sin caso abierto</small>
+        </div>
+        <button class="icon-btn" id="assistant-close" type="button" aria-label="Cerrar asistente">
+          ×
+        </button>
+      </header>
+      <div class="assistant__log" id="assistant-log" role="log" aria-live="polite"></div>
+      <div class="assistant__suggestions" id="assistant-suggestions"></div>
+      <form class="assistant__form" id="assistant-form">
+        <input
+          class="input"
+          name="message"
+          placeholder="Pregunta sobre el caso…"
+          autocomplete="off"
+          aria-label="Mensaje para el asistente"
+        />
+        <button class="btn btn--primary btn--sm" type="submit">Enviar</button>
+      </form>
+    </aside>
+
     <div id="toasts" class="toasts" aria-live="polite" aria-atomic="false"></div>
     <div id="modal-root"></div>
 
