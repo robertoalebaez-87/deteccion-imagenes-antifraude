@@ -1326,6 +1326,8 @@ def test_ai_capabilities_y_explicacion_de_caso(client: TestClient) -> None:
     # Act
     capabilities = client.get("/api/ai/capabilities")
     run = client.post("/api/ai/run", json={"capability": "explain_case", "case_id": case_id})
+    search = client.get("/api/ai/search?q=documento")
+    index = client.post("/api/ai/index")
     chat = client.post(
         "/api/ai/run",
         json={
@@ -1347,6 +1349,12 @@ def test_ai_capabilities_y_explicacion_de_caso(client: TestClient) -> None:
     assert any(
         item["key"] == "draft_note" and not item["available"] for item in body["capabilities"]
     )
+    assert search.status_code == 200, search.text
+    assert search.json()["available"] is False
+    assert search.json()["hint"]
+    assert index.status_code == 200, index.text
+    assert index.json()["available"] is False
+    assert client.get("/api/ai/search?q=").status_code == 422
     assert chat.status_code == 200, chat.text
     assert chat.json()["details"]["decision"] == "humana"
     assert unknown.status_code == 422

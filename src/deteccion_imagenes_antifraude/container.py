@@ -8,13 +8,19 @@ from pathlib import Path
 from typing import Any
 
 from .db.database import Database
-from .infrastructure.llm import OllamaProvider, UnavailableProvider
+from .infrastructure.llm import (
+    OllamaEmbeddingProvider,
+    OllamaProvider,
+    UnavailableEmbeddingProvider,
+    UnavailableProvider,
+)
 from .infrastructure.mailer import SmtpMailer
 from .infrastructure.storage import CaseStorage
 from .infrastructure.url_fetcher import UrlImageFetcher
 from .repositories.analytics_repository import AnalyticsRepository
 from .repositories.audit_repository import AuditRepository
 from .repositories.case_repository import CaseRepository
+from .repositories.embedding_repository import EmbeddingRepository
 from .repositories.user_repository import UserRepository
 from .services.ai_service import AiService
 from .services.alert_service import AlertService
@@ -27,6 +33,7 @@ from .services.case_service import CaseService
 from .services.dashboard_service import DashboardService
 from .services.detection_service import DetectionService
 from .services.report_service import ReportService
+from .services.semantic_search_service import SemanticSearchService
 from .settings import Settings, load_settings
 
 
@@ -43,6 +50,7 @@ class Container:
     audit: AuditService
     ai: AiService
     alerts: AlertService
+    semantic: SemanticSearchService
     auth: AuthService
     cases: CaseService
     storage: CaseStorage
@@ -76,6 +84,13 @@ class Container:
         audit = AuditService(audit_repository)
         ai = AiService(cases_repository, provider=_ai_provider(resolved))
         alerts = AlertService(cases_repository, resolved)
+        embedding_provider = _embedding_provider(resolved)
+        semantic = SemanticSearchService(
+            cases_repository,
+            EmbeddingRepository(database),
+            embedding_provider,
+            model=resolved.ollama_embedding_model or embedding_provider.key,
+        )
         auth = AuthService(users, audit, resolved)
         cases = CaseService(cases_repository, users, audit)
         storage = CaseStorage(resolved.storage_dir)
@@ -121,6 +136,7 @@ class Container:
             audit=audit,
             ai=ai,
             alerts=alerts,
+            semantic=semantic,
             auth=auth,
             cases=cases,
             storage=storage,
@@ -150,3 +166,16 @@ def _ai_provider(settings: Settings) -> OllamaProvider | UnavailableProvider:
             timeout=settings.ai_timeout_seconds,
         )
     return UnavailableProvider()
+
+
+def _embedding_provider(
+    settings: Settings,
+) -> OllamaEmbeddingProvider | UnavailableEmbeddingProvider:
+    """Embeddings para busqueda semantica; sin modelo se declara no disponible."""
+    if settings.embedding_provider == "ollama":
+        return OllamaEmbeddingProvider(
+            model=settings.ollama_embedding_model,
+            base_url=settings.ollama_url,
+            timeout=settings.ai_timeout_seconds,
+        )
+    return UnavailableEmbeddingProvider()

@@ -146,6 +146,12 @@ export const api = {
       },
     });
   },
+  semanticSearch(query, limit = 8) {
+    return request(`/api/ai/search?q=${encodeURIComponent(query)}&limit=${limit}`);
+  },
+  semanticIndex() {
+    return request("/api/ai/index", { method: "POST" });
+  },
 
   // ----------------------------------------------------------- análisis
   analyze(file, { tau, assignedTo, confirmDuplicate } = {}) {

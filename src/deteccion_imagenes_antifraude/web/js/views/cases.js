@@ -1,4 +1,5 @@
 import { api, downloadBlob } from "../api.js";
+import { dictate } from "../dictation.js";
 import {
   PERMISSIONS,
   badgeDetection,
@@ -1068,7 +1069,8 @@ function renderNotes(data, ctx) {
                  <span class="field__label">Nueva observación</span>
                  <textarea class="textarea" name="note" maxlength="2000" placeholder="Describe el hallazgo, el contexto o la decisión tomada…" required></textarea>
                </label>
-               <div style="display:flex;justify-content:flex-end">
+               <div style="display:flex;justify-content:flex-end;gap:8px">
+                 <button class="btn btn--ghost" type="button" data-note-mic aria-label="Dictar observación" aria-pressed="false">🎤 Dictar</button>
                  <button class="btn btn--dark" type="submit">Agregar observación</button>
                </div>
              </form>`
@@ -1525,6 +1527,21 @@ function wireNotes(body, data, ctx, modal, onChanged) {
   });
   const form = body.querySelector("[data-note-form]");
   if (!form) return;
+  const mic = form.querySelector("[data-note-mic]");
+  mic?.addEventListener("click", () =>
+    dictate({
+      onText: (text) => {
+        const field = form.querySelector("textarea[name='note']");
+        if (!field) return;
+        field.value = field.value.trim() ? `${field.value.trim()} ${text}` : text;
+        field.focus();
+      },
+      onState: (active) => {
+        mic.classList.toggle("is-active", active);
+        mic.setAttribute("aria-pressed", String(active));
+      },
+    }),
+  );
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const button = form.querySelector("button[type='submit']");

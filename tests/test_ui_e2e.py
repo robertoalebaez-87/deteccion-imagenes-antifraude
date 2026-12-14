@@ -616,6 +616,35 @@ def test_explicabilidad_comparativa_y_fundamentos(
     assistant = page.locator("#assistant")
     expect(assistant).to_be_visible()
     expect(page.locator("#assistant-context")).to_contain_text(case_id)
+    expect(page.locator("#assistant-avatar")).to_be_visible()
+
+    # Voz: se simula la síntesis del navegador y se comprueba que solo se usa
+    # una voz local y que la respuesta se pronuncia.
+    page.evaluate(
+        """() => {
+            window.__spoken = [];
+            Object.defineProperty(window, "speechSynthesis", {
+              configurable: true,
+              value: {
+                speak: (utterance) => window.__spoken.push(utterance.text),
+                cancel: () => {},
+                getVoices: () => [{ name: "Voz local", lang: "es-CO", localService: true }],
+              },
+            });
+            Object.defineProperty(window, "SpeechSynthesisUtterance", {
+              configurable: true,
+              value: class {
+                constructor(text) {
+                  this.text = text;
+                }
+              },
+            });
+        }"""
+    )
+    page.click("#assistant-voice")
+    expect(page.locator("#assistant-voice")).to_have_attribute("aria-pressed", "true")
+    spoken = page.evaluate("() => window.__spoken.length")
+
     page.fill(
         "#assistant-form input[name='message']",
         "¿Por qué este caso tiene esta prioridad?",
@@ -623,6 +652,8 @@ def test_explicabilidad_comparativa_y_fundamentos(
     page.click("#assistant-form button[type='submit']")
     expect(assistant).to_contain_text("prioridad de revisión")
     expect(assistant.locator(".assistant__cites")).to_contain_text("campo:risk_level")
+    assert page.evaluate("() => window.__spoken.length") > spoken
+    assert "prioridad" in page.evaluate("() => window.__spoken.at(-1)").lower()
 
     # Concepto con documentación pública citada y retroalimentación.
     page.fill("#assistant-form input[name='message']", "¿Qué es ELA?")
@@ -640,6 +671,92 @@ def test_explicabilidad_comparativa_y_fundamentos(
     expect(modal).to_be_visible()
 
     _close_modal(page)
+    assert browser_errors == [], "\n".join(browser_errors)
+
+
+def test_paleta_de_comandos_navega_y_consulta(
+    browser_errors: list[str], page: Any, base_url: str
+) -> None:
+    _go(page, base_url, "dashboard")
+
+    # Navegación por comando: "casos" ejecuta la ruta, no la pregunta libre.
+    page.keyboard.press("Control+k")
+    palette = page.locator("#command-palette")
+    expect(palette).to_be_visible()
+    page.fill("#palette-input", "casos")
+    page.keyboard.press("Enter")
+    expect(palette).to_be_hidden()
+    assert "#/cases" in page.url
+    expect(page.locator("#view h1")).to_have_text("Bandeja de revisión")
+
+    # Texto libre: se convierte en pregunta al asistente de revisión.
+    page.keyboard.press("Control+k")
+    page.fill("#palette-input", "¿Qué es ELA?")
+    page.keyboard.press("Enter")
+    expect(page.locator("#assistant")).to_be_visible()
+    expect(page.locator("#assistant")).to_contain_text("Error Level Analysis")
+    page.keyboard.press("Escape")
+
+    assert browser_errors == [], "\n".join(browser_errors)
+
+
+def _stub_speech_recognition(page: Any, transcript: str) -> None:
+    page.evaluate(
+        """(transcript) => {
+            const Stub = class {
+              start() {
+                setTimeout(() => this.onresult({ results: [[{ transcript }]] }), 10);
+              }
+              stop() {}
+            };
+            Object.defineProperty(window, "SpeechRecognition", { configurable: true, value: Stub });
+            Object.defineProperty(window, "webkitSpeechRecognition", {
+              configurable: true,
+              value: Stub,
+            });
+        }""",
+        transcript,
+    )
+
+
+def test_paleta_dicta_comandos_con_voz(browser_errors: list[str], page: Any, base_url: str) -> None:
+    _go(page, base_url, "dashboard")
+    page.evaluate("() => localStorage.removeItem('antifraude:voice-input')")
+    _stub_speech_recognition(page, "abre casos")
+
+    page.keyboard.press("Control+k")
+    page.click("#palette-mic")
+    dialog = page.get_by_role("dialog", name="Dictado por voz")
+    expect(dialog).to_be_visible()
+    dialog.get_by_role("button", name="Aceptar y dictar").click()
+
+    # El dictado "abre casos" ejecuta la navegación (comando seguro).
+    expect(page.locator("#command-palette")).to_be_hidden()
+    expect(page.locator("#view h1")).to_have_text("Bandeja de revisión")
+
+    assert browser_errors == [], "\n".join(browser_errors)
+
+
+def test_dicta_una_observacion_en_el_caso(
+    browser_errors: list[str], page: Any, base_url: str, sample_image: Path
+) -> None:
+    case_id = _create_case(page, base_url, sample_image)
+    _go(page, base_url, "cases")
+    _open_case(page, case_id)
+    page.click("[data-tab='6']")
+    page.evaluate("() => localStorage.removeItem('antifraude:voice-input')")
+    _stub_speech_recognition(page, "nota dictada para el caso")
+
+    page.click("[data-note-mic]")
+    dialog = page.get_by_role("dialog", name="Dictado por voz")
+    expect(dialog).to_be_visible()
+    dialog.get_by_role("button", name="Aceptar y dictar").click()
+
+    note_field = page.locator("[data-note-form] textarea[name='note']")
+    expect(note_field).to_have_value("nota dictada para el caso")
+    page.click("[data-note-form] button[type='submit']")
+    expect(page.locator("[data-notes]")).to_contain_text("nota dictada para el caso")
+
     assert browser_errors == [], "\n".join(browser_errors)
 
 
@@ -687,8 +804,13 @@ def test_inteligencia_bi_filtros_tema_y_explorador(
     page.click("#theme-toggle")
     expect(page.locator("html")).to_have_attribute("data-theme", "light")
 
-    # Assert: el explorador hace drill-through al detalle del caso.
+    # Assert: el explorador declara honestamente la búsqueda semántica y hace
+    # drill-through al detalle del caso.
     _go(page, base_url, "explorer")
+    expect(page.locator("[data-semantic]")).to_contain_text("Búsqueda semántica")
+    page.fill("[data-semantic-form] input[name='query']", "documento alterado")
+    page.click("[data-semantic-form] button[type='submit']")
+    expect(page.locator("[data-semantic-results]")).to_contain_text("no disponible")
     row = page.locator(f"[data-case='{case_id}']")
     expect(row).to_be_visible()
     row.click()
