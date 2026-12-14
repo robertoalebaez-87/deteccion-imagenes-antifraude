@@ -700,6 +700,38 @@ def test_paleta_de_comandos_navega_y_consulta(
     assert browser_errors == [], "\n".join(browser_errors)
 
 
+def test_paleta_dicta_comandos_con_voz(browser_errors: list[str], page: Any, base_url: str) -> None:
+    _go(page, base_url, "dashboard")
+    page.evaluate("() => localStorage.removeItem('antifraude:voice-input')")
+    page.evaluate(
+        """() => {
+            const Stub = class {
+              start() {
+                setTimeout(() => this.onresult({ results: [[{ transcript: "abre casos" }]] }), 10);
+              }
+              stop() {}
+            };
+            Object.defineProperty(window, "SpeechRecognition", { configurable: true, value: Stub });
+            Object.defineProperty(window, "webkitSpeechRecognition", {
+              configurable: true,
+              value: Stub,
+            });
+        }"""
+    )
+
+    page.keyboard.press("Control+k")
+    page.click("#palette-mic")
+    dialog = page.get_by_role("dialog", name="Dictado por voz")
+    expect(dialog).to_be_visible()
+    dialog.get_by_role("button", name="Aceptar y dictar").click()
+
+    # El dictado "abre casos" ejecuta la navegación (comando seguro).
+    expect(page.locator("#command-palette")).to_be_hidden()
+    expect(page.locator("#view h1")).to_have_text("Bandeja de revisión")
+
+    assert browser_errors == [], "\n".join(browser_errors)
+
+
 def test_tablero_muestra_sla_y_responsables(page: Any, base_url: str) -> None:
     _go(page, base_url, "dashboard")
 

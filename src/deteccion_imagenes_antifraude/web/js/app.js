@@ -158,6 +158,7 @@ const els = {
   palette: document.getElementById("command-palette"),
   paletteInput: document.getElementById("palette-input"),
   paletteList: document.getElementById("palette-list"),
+  paletteMic: document.getElementById("palette-mic"),
 };
 
 /* ------------------------------------------------------------------ sesión */
@@ -943,6 +944,7 @@ function wirePalette() {
   els.palette.querySelectorAll("[data-palette-close]").forEach((node) => {
     node.addEventListener("click", closePalette);
   });
+  els.paletteMic?.addEventListener("click", () => void toggleDictation());
 }
 
 function togglePalette() {
@@ -1013,6 +1015,7 @@ function paletteCommands(query) {
       group: "Ir a",
       label: route.title,
       hint: route.group,
+      safe: true,
       run: () => context.navigate(`#/${key}`),
     });
   });
@@ -1021,18 +1024,21 @@ function paletteCommands(query) {
       group: "Asistente",
       label: "Abrir el asistente de revisión",
       hint: "✦",
+      safe: true,
       run: () => toggleAssistant(true),
     },
     {
       group: "Tema",
       label: "Cambiar entre tema claro y oscuro",
       hint: "☾",
+      safe: true,
       run: () => applyTheme(currentTheme() === "dark" ? "light" : "dark"),
     },
     {
       group: "Alertas",
       label: "Actualizar alertas operativas",
       hint: "🔔",
+      safe: true,
       run: () => {
         void loadAlerts();
         toast("Alertas actualizadas.", "ok");
@@ -1051,25 +1057,29 @@ function paletteCommands(query) {
         group: "Caso abierto",
         label: "¿Por qué este caso tiene esta prioridad?",
         hint: state.assistantCase,
+        safe: true,
         run: () => askAssistant("¿Por qué este caso tiene esta prioridad?"),
       },
       {
         group: "Caso abierto",
         label: "Resumir la evidencia del caso",
         hint: state.assistantCase,
+        safe: true,
         run: () => askAssistant("Resume la evidencia del caso"),
       },
     );
   }
   const clean = (query || "").trim();
   if (clean) {
-    if (/^C-\d{8}-/i.test(clean)) {
+    const caseId = /(C-\d{8}-[A-Z0-9]{4,})/i.exec(clean)?.[1] || null;
+    if (caseId) {
       commands.unshift({
         group: "Casos",
-        label: `Buscar el caso ${clean.toUpperCase()}`,
+        label: `Buscar el caso ${caseId.toUpperCase()}`,
         hint: "Enter",
+        safe: true,
         run: () => {
-          sessionStorage.setItem("antifraude:search", clean);
+          sessionStorage.setItem("antifraude:search", caseId);
           context.navigate("#/cases");
         },
       });
@@ -1081,13 +1091,76 @@ function paletteCommands(query) {
       run: () => askAssistant(clean),
     });
   }
-  const normalized = clean.toLowerCase();
-  if (!normalized) return commands.slice(0, 10);
+  if (!clean) return commands.slice(0, 10);
+  const tokens = _commandTokens(clean);
+  if (!tokens.length) {
+    const normalized = clean.toLowerCase();
+    return commands
+      .filter((command) =>
+        `${command.group} ${command.label} ${command.hint || ""}`.toLowerCase().includes(normalized),
+      )
+      .slice(0, 10);
+  }
   return commands
-    .filter((command) =>
-      `${command.group} ${command.label} ${command.hint || ""}`.toLowerCase().includes(normalized),
-    )
+    .map((command, order) => ({ command, order, score: _commandScore(command, tokens) }))
+    .filter((entry) => entry.score > 0)
+    .sort((a, b) => b.score - a.score || a.order - b.order)
+    .map((entry) => entry.command)
     .slice(0, 10);
+}
+
+const _COMMAND_STOPWORDS = new Set([
+  "abre",
+  "abrir",
+  "busca",
+  "buscar",
+  "como",
+  "con",
+  "cual",
+  "dame",
+  "de",
+  "del",
+  "el",
+  "en",
+  "es",
+  "esa",
+  "ese",
+  "eso",
+  "ir",
+  "la",
+  "las",
+  "los",
+  "me",
+  "muestra",
+  "mostrar",
+  "o",
+  "para",
+  "por",
+  "que",
+  "quiero",
+  "un",
+  "una",
+  "ve",
+  "y",
+  "ya",
+]);
+
+function _commandTokens(text) {
+  const normalized = text
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+  return normalized
+    .split(/[^a-z0-9]+/)
+    .filter((token) => token.length > 2 && !_COMMAND_STOPWORDS.has(token));
+}
+
+function _commandScore(command, tokens) {
+  const haystack = `${command.group} ${command.label} ${command.hint || ""}`
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+  return tokens.reduce((total, token) => total + (haystack.includes(token) ? 1 : 0), 0);
 }
 
 function runPaletteCommand() {
@@ -1103,6 +1176,105 @@ function askAssistant(question) {
   if (!input) return;
   input.value = question;
   els.assistantForm.requestSubmit();
+}
+
+/* ----------------------------------------------------------- dictado por voz */
+const VOICE_INPUT_KEY = "antifraude:voice-input";
+let dictation = null;
+
+async function toggleDictation() {
+  if (dictation) {
+    dictation.stop();
+    dictation = null;
+    setMicState(false);
+    return;
+  }
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Recognition) {
+    toast("Este navegador no ofrece dictado por voz.", "warn");
+    return;
+  }
+  if (!voiceInputAllowed() && !(await askVoiceConsent())) return;
+  const recognition = new Recognition();
+  dictation = recognition;
+  recognition.lang = "es-CO";
+  recognition.interimResults = false;
+  recognition.maxAlternatives = 1;
+  recognition.onresult = (event) => {
+    const text = String(event.results?.[0]?.[0]?.transcript || "").trim();
+    dictation = null;
+    setMicState(false);
+    if (text) runVoiceCommand(text);
+  };
+  recognition.onerror = () => {
+    dictation = null;
+    setMicState(false);
+    toast("No se pudo dictar; revisa el micrófono.", "warn");
+  };
+  recognition.onend = () => {
+    dictation = null;
+    setMicState(false);
+  };
+  try {
+    recognition.start();
+    setMicState(true);
+  } catch {
+    dictation = null;
+    setMicState(false);
+  }
+}
+
+function setMicState(active) {
+  els.paletteMic?.classList.toggle("is-active", active);
+  els.paletteMic?.setAttribute("aria-pressed", String(active));
+}
+
+function voiceInputAllowed() {
+  try {
+    return localStorage.getItem(VOICE_INPUT_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function askVoiceConsent() {
+  return new Promise((resolve) => {
+    const dialog = openModal({
+      title: "Dictado por voz",
+      subtitle: "Opcional · el audio no se guarda",
+      body: `<p style="font-size:13px;line-height:1.6">El reconocimiento de voz lo hace tu navegador. En algunos navegadores el audio puede enviarse a los servidores de su fabricante para transcribirlo; esta aplicación no lo recibe ni lo almacena.</p>`,
+      footer: `
+        <button class="btn" data-cancel type="button">Cancelar</button>
+        <button class="btn btn--primary" data-accept type="button">Aceptar y dictar</button>
+      `,
+    });
+    dialog.element.querySelector("[data-cancel]").addEventListener("click", () => {
+      dialog.close();
+      resolve(false);
+    });
+    dialog.element.querySelector("[data-accept]").addEventListener("click", () => {
+      try {
+        localStorage.setItem(VOICE_INPUT_KEY, "1");
+      } catch {
+        /* sin almacenamiento: vale para esta sesión */
+      }
+      dialog.close();
+      resolve(true);
+    });
+  });
+}
+
+function runVoiceCommand(text) {
+  els.paletteInput.value = text;
+  state.paletteIndex = 0;
+  renderPalette();
+  const command = state.paletteMatches[0];
+  if (command?.safe) {
+    runPaletteCommand();
+    return;
+  }
+  els.paletteInput.focus();
+  toast("Pulsa Enter para ejecutar lo dictado.", "info");
 }
 
 /* --------------------------------------------------------------- password */
