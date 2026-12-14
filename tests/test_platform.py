@@ -396,6 +396,22 @@ def test_post_sin_token_csrf_se_rechaza(client: TestClient) -> None:
     assert con_token.status_code == 200
 
 
+def test_sesion_sin_cookie_csrf_se_regenera(client: TestClient) -> None:
+    # Arrange: simula una sesion creada antes de existir la cookie CSRF.
+    login(client)
+    client.cookies.delete("antifraude_csrf")
+
+    # Act: una carga segura vuelve a emitir la cookie.
+    client.get("/api/auth/me")
+    token = client.cookies.get("antifraude_csrf")
+    client.headers["x-csrf-token"] = token
+    logout = client.post("/api/auth/logout")
+
+    # Assert
+    assert token
+    assert logout.status_code == 200
+
+
 def test_post_con_origen_ajeno_se_rechaza(client: TestClient) -> None:
     login(client)
 
@@ -409,7 +425,7 @@ def test_post_con_origen_ajeno_se_rechaza(client: TestClient) -> None:
     )
 
     assert ajeno.status_code == 403
-    assert ajeno.json()["error"] == "origen o token CSRF no valido"
+    assert ajeno.json()["error"] == "origen no permitido"
     assert propio.status_code == 200
 
 
@@ -1494,3 +1510,41 @@ def test_watchlist_crud_y_permisos(client: TestClient) -> None:
     assert updated.status_code == 200
     assert updated.json()["active"] is False
     assert forbidden.status_code == 403
+
+
+def test_acciones_masivas_reportan_resultado_por_caso(client: TestClient) -> None:
+    # Arrange
+    login(client)
+    _team(client)
+    first = analyze(client, assigned_to=ANALYST)["case"]["id"]
+    second = analyze(
+        client,
+        name="patron.png",
+        assigned_to=ANALYST,
+        payload=_pattern_image_bytes(),
+    )["case"]["id"]
+
+    # Act
+    assigned = client.post(
+        "/api/cases/bulk/assign",
+        json={"case_ids": [first, second, "C-20260101-NOEXISTE-0001"], "email": SUPERVISOR},
+    )
+    risk = client.post(
+        "/api/cases/bulk/risk",
+        json={
+            "case_ids": [first, second],
+            "risk_level": "medium",
+            "reason": "Lote de prueba",
+        },
+    )
+
+    # Assert
+    assert assigned.status_code == 200, assigned.text
+    body = assigned.json()
+    assert body["total"] == 3
+    assert body["succeeded"] == 2
+    assert body["failed"] == 1
+    assert client.get(f"/api/cases/{first}").json()["assigned_to"] == SUPERVISOR
+    assert risk.status_code == 200, risk.text
+    assert risk.json()["succeeded"] == 2
+    assert client.get(f"/api/cases/{first}").json()["risk_level"] == "medium"

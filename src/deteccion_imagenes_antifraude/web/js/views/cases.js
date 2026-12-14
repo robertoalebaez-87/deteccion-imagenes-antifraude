@@ -145,6 +145,7 @@ function consumeSearch() {
 export async function renderCases(host, ctx) {
   consumeSearch();
   const responsibles = await loadResponsibles();
+  const selected = new Set();
   host.innerHTML = pageHeader({
     eyebrow: "Gestión de casos",
     title: "Bandeja de revisión",
@@ -231,6 +232,12 @@ export async function renderCases(host, ctx) {
         <option value="updated" ${filters.sort === "updated" ? "selected" : ""}>Actualizados</option>
       </select>
     </div>
+    <div class="toolbar" data-bulk hidden>
+      <span class="muted"><b data-bulk-count>0</b> seleccionados</span>
+      <button class="btn btn--sm" type="button" data-bulk-action="assign">Asignar responsable</button>
+      <button class="btn btn--sm" type="button" data-bulk-action="risk">Cambiar prioridad</button>
+      <button class="btn btn--ghost btn--sm" type="button" data-bulk-clear>Limpiar</button>
+    </div>
     <div data-table>${skeletonTable(7)}</div>
     <div class="pagination" data-pagination hidden></div>
   `;
@@ -285,8 +292,20 @@ export async function renderCases(host, ctx) {
 
   const tableHost = wrapper.querySelector("[data-table]");
   const pagination = wrapper.querySelector("[data-pagination]");
+  const bulkBar = wrapper.querySelector("[data-bulk]");
+  const bulkCount = wrapper.querySelector("[data-bulk-count]");
+
+  const updateBulk = () => {
+    bulkBar.hidden = selected.size === 0;
+    bulkCount.textContent = String(selected.size);
+    const boxes = [...tableHost.querySelectorAll("[data-select]")];
+    const all = tableHost.querySelector("[data-select-all]");
+    if (all) all.checked = boxes.length > 0 && boxes.every((box) => box.checked);
+  };
 
   const load = async () => {
+    selected.clear();
+    updateBulk();
     tableHost.innerHTML = skeletonTable(7);
     pagination.hidden = true;
     try {
@@ -328,6 +347,23 @@ export async function renderCases(host, ctx) {
         return;
       }
       tableHost.innerHTML = renderTable(data.items);
+      const boxes = [...tableHost.querySelectorAll("[data-select]")];
+      boxes.forEach((box) => {
+        box.addEventListener("click", (event) => event.stopPropagation());
+        box.addEventListener("change", () => {
+          if (box.checked) selected.add(box.dataset.select);
+          else selected.delete(box.dataset.select);
+          updateBulk();
+        });
+      });
+      tableHost.querySelector("[data-select-all]")?.addEventListener("change", (event) => {
+        boxes.forEach((box) => {
+          box.checked = event.currentTarget.checked;
+          if (box.checked) selected.add(box.dataset.select);
+          else selected.delete(box.dataset.select);
+        });
+        updateBulk();
+      });
       tableHost.querySelectorAll("[data-case]").forEach((row) => {
         const open = () => openCaseDetail(row.dataset.case, ctx, load);
         row.addEventListener("click", open);
@@ -344,6 +380,112 @@ export async function renderCases(host, ctx) {
     }
   };
 
+  wrapper.querySelector("[data-bulk-clear]").addEventListener("click", () => {
+    selected.clear();
+    tableHost.querySelectorAll("[data-select]").forEach((box) => {
+      box.checked = false;
+    });
+    updateBulk();
+  });
+
+  wrapper.querySelector("[data-bulk-action='assign']").addEventListener("click", () => {
+    if (!selected.size) return;
+    const form = document.createElement("form");
+    form.innerHTML = `
+      <label class="field">
+        <span class="field__label">Responsable</span>
+        <select class="select" name="email">
+          ${responsibles
+            .map(
+              (item) =>
+                `<option value="${esc(item.email)}">${esc(item.full_name)} · ${esc(item.email)}</option>`,
+            )
+            .join("")}
+        </select>
+      </label>
+      <p class="muted" style="font-size:12px;margin-top:8px">
+        Se aplicará a ${selected.size} caso(s). Los que no permitan asignación se informarán aparte.
+      </p>
+    `;
+    const dialog = openModal({
+      title: "Asignar casos",
+      subtitle: `${selected.size} caso(s) seleccionados`,
+      body: form,
+      footer:
+        '<button class="btn" data-cancel type="button">Cancelar</button>' +
+        '<button class="btn btn--primary" data-save type="button">Asignar</button>',
+    });
+    dialog.element.querySelector("[data-cancel]").addEventListener("click", dialog.close);
+    dialog.element.querySelector("[data-save]").addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      setBusy(button, true);
+      try {
+        const result = await api.cases.bulkAssign([...selected], form.email.value);
+        toast(
+          `Asignados ${result.succeeded} de ${result.total}.`,
+          result.failed ? "warn" : "ok",
+        );
+        dialog.close();
+        selected.clear();
+        await load();
+      } catch (error) {
+        toast(error.message, "error");
+        setBusy(button, false);
+      }
+    });
+  });
+
+  wrapper.querySelector("[data-bulk-action='risk']").addEventListener("click", () => {
+    if (!selected.size) return;
+    const form = document.createElement("form");
+    form.innerHTML = `
+      <label class="field">
+        <span class="field__label">Nueva prioridad</span>
+        <select class="select" name="risk_level">
+          <option value="low">Bajo</option>
+          <option value="medium">Medio</option>
+          <option value="high">Alto</option>
+          <option value="critical">Crítico</option>
+        </select>
+      </label>
+      <label class="field">
+        <span class="field__label">Motivo</span>
+        <textarea class="textarea" name="reason" maxlength="2000"
+          placeholder="Contexto del ajuste de prioridad…"></textarea>
+      </label>
+    `;
+    const dialog = openModal({
+      title: "Cambiar prioridad",
+      subtitle: `${selected.size} caso(s) seleccionados`,
+      body: form,
+      footer:
+        '<button class="btn" data-cancel type="button">Cancelar</button>' +
+        '<button class="btn btn--primary" data-save type="button">Aplicar</button>',
+    });
+    dialog.element.querySelector("[data-cancel]").addEventListener("click", dialog.close);
+    dialog.element.querySelector("[data-save]").addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      setBusy(button, true);
+      try {
+        const result = await api.cases.bulkRisk(
+          [...selected],
+          form.risk_level.value,
+          form.reason.value.trim(),
+        );
+        toast(
+          `Actualizados ${result.succeeded} de ${result.total}.`,
+          result.failed ? "warn" : "ok",
+        );
+        dialog.close();
+        selected.clear();
+        await load();
+      } catch (error) {
+        toast(error.message, "error");
+        setBusy(button, false);
+      }
+    });
+  });
+
   await load();
 }
 
@@ -353,6 +495,9 @@ function renderTable(items) {
       <table class="table">
         <thead>
           <tr>
+            <th style="width:28px">
+              <input type="checkbox" data-select-all aria-label="Seleccionar todos los casos de la página" />
+            </th>
             <th>Caso</th><th>Resultado</th><th>Score</th><th>Riesgo</th>
             <th>Estado</th><th>Creado</th><th>Responsable</th><th></th>
           </tr>
@@ -362,6 +507,9 @@ function renderTable(items) {
             .map(
               (item) => `
             <tr data-case="${esc(item.id)}" tabindex="0">
+              <td>
+                <input type="checkbox" data-select="${esc(item.id)}" aria-label="Seleccionar caso ${esc(item.id)}" />
+              </td>
               <td>
                 <div class="table__case">
                   <strong>${esc(item.id)}</strong>

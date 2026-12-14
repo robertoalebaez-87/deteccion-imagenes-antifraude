@@ -36,6 +36,8 @@ from ..deps import client_meta, get_container, require
 from ..schemas import (
     AssignRequest,
     AuditEventResponse,
+    BulkAssignRequest,
+    BulkRiskRequest,
     CaseDetail,
     CaseFeedbackRequest,
     CaseFeedbackResponse,
@@ -290,6 +292,47 @@ def list_responsibles(
         )
         for user in sorted(candidates, key=lambda item: item.full_name.lower())
     ]
+
+
+@router.post(
+    "/bulk/assign",
+    summary="Asignar un responsable a varios casos",
+)
+def bulk_assign(
+    payload: BulkAssignRequest,
+    request: Request,
+    user: User = Depends(require(CASES_ASSIGN)),
+    container: Container = Depends(get_container),
+) -> dict:
+    ip, agent = client_meta(request)
+    return container.cases.bulk_assign(
+        payload.case_ids,
+        payload.email,
+        user,
+        ip_address=ip,
+        user_agent=agent,
+    )
+
+
+@router.post(
+    "/bulk/risk",
+    summary="Cambiar la prioridad de varios casos",
+)
+def bulk_risk(
+    payload: BulkRiskRequest,
+    request: Request,
+    user: User = Depends(require(CASES_CHANGE_RISK)),
+    container: Container = Depends(get_container),
+) -> dict:
+    ip, agent = client_meta(request)
+    return container.cases.bulk_change_risk(
+        payload.case_ids,
+        payload.risk_level,
+        user,
+        reason=payload.reason,
+        ip_address=ip,
+        user_agent=agent,
+    )
 
 
 @router.get(

@@ -271,3 +271,10 @@ def test_hosts_permitidos_y_docs_desactivables(tmp_path: Path) -> None:
         assert client.get("/api/health", headers={"host": "otro.test"}).status_code == 400
         docs = client.get("/api/openapi.json", headers={"host": "permitido.test"})
         assert docs.status_code == 404
+
+
+def test_static_revalida_para_no_servir_codigo_viejo(client: TestClient) -> None:
+    response = client.get("/static/js/api.js")
+
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-cache"

@@ -205,6 +205,18 @@ export const api = {
         body: { email },
       });
     },
+    bulkAssign(caseIds, email) {
+      return request("/api/cases/bulk/assign", {
+        method: "POST",
+        body: { case_ids: caseIds, email },
+      });
+    },
+    bulkRisk(caseIds, riskLevel, reason = "") {
+      return request("/api/cases/bulk/risk", {
+        method: "POST",
+        body: { case_ids: caseIds, risk_level: riskLevel, reason },
+      });
+    },
     notes(caseId) {
       return request(`/api/cases/${encodeURIComponent(caseId)}/notes`);
     },

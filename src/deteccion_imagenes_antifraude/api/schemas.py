@@ -293,6 +293,21 @@ class CaseFeedbackRequest(BaseModel):
     reason: str = Field(default="", max_length=1000)
 
 
+class BulkAssignRequest(BaseModel):
+    """Asignacion masiva de casos."""
+
+    case_ids: list[str] = Field(min_length=1, max_length=50)
+    email: str = Field(min_length=3, max_length=254)
+
+
+class BulkRiskRequest(BaseModel):
+    """Cambio masivo de prioridad."""
+
+    case_ids: list[str] = Field(min_length=1, max_length=50)
+    risk_level: RiskName
+    reason: str = Field(default="", max_length=2000)
+
+
 class WatchlistEntryRequest(BaseModel):
     """Nueva entrada de vigilancia."""
 
