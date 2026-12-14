@@ -340,6 +340,13 @@ export const api = {
     },
   },
 
+  // ------------------------------------------------------------ ortografía
+  spelling: {
+    check(text) {
+      return request("/api/spelling/check", { method: "POST", body: { text } });
+    },
+  },
+
   // ---------------------------------------------------------- auditoría
   audit: {
     list(params) {

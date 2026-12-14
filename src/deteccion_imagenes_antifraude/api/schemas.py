@@ -369,6 +369,27 @@ class WatchlistEntryResponse(BaseModel):
     updated_at: str
 
 
+class SpellingCheckRequest(BaseModel):
+    """Texto de una observacion que se quiere revisar."""
+
+    text: str = Field(min_length=1, max_length=2000)
+
+
+class SpellingSuggestionResponse(BaseModel):
+    """Palabra dudosa y reemplazos propuestos."""
+
+    word: str
+    start: int
+    end: int
+    suggestions: list[str]
+
+
+class SpellingCheckResponse(BaseModel):
+    """Lista de sugerencias sin aplicar."""
+
+    suggestions: list[SpellingSuggestionResponse]
+
+
 class CaseLinkRequest(BaseModel):
     """Vinculo explicito con otro caso."""
 

@@ -24,6 +24,7 @@ dependencies = [
     "openpyxl>=3.1.5",
     "pillow>=13.0.0",
     "pyjwt>=2.15.1",
+    "pyspellchecker>=0.9.1",
     "python-dotenv>=1.2.4",
     "python-multipart>=0.0.34",
     "pyyaml>=6.0.4",

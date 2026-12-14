@@ -31,6 +31,7 @@ from .services.dashboard_service import DashboardService
 from .services.detection_service import DetectionService
 from .services.feedback_service import FeedbackService
 from .services.report_service import ReportService
+from .services.spelling_service import SpellingService
 from .services.watchlist_service import WatchlistService
 from .settings import Settings, load_settings
 
@@ -54,6 +55,7 @@ class Container:
     detection: DetectionService
     feedback: FeedbackService
     links: CaseLinkService
+    spelling: SpellingService
     watchlist: WatchlistService
     analysis: AnalysisService
     dashboard: DashboardService
@@ -102,6 +104,7 @@ class Container:
             audit,
         )
         watchlist = WatchlistService(WatchlistRepository(database), audit)
+        spelling = SpellingService()
         analysis_kwargs: dict[str, Any] = {}
         if metadata_analyzer is not None:
             analysis_kwargs["metadata_analyzer"] = metadata_analyzer
@@ -146,6 +149,7 @@ class Container:
             detection=detection,
             feedback=feedback,
             links=links,
+            spelling=spelling,
             watchlist=watchlist,
             analysis=analysis,
             dashboard=dashboard,

@@ -35,6 +35,7 @@ from .routers import (
     dashboard,
     legacy,
     reports,
+    spelling,
     system,
     users,
     watchlist,
@@ -161,6 +162,7 @@ def _register_routes(app: FastAPI) -> None:
     app.include_router(reports.router, prefix="/api")
     app.include_router(users.router, prefix="/api")
     app.include_router(watchlist.router, prefix="/api")
+    app.include_router(spelling.router, prefix="/api")
     # Compatibilidad: mismos paths y forma de respuesta que el piloto.
     app.include_router(legacy.router)
 

@@ -1664,3 +1664,24 @@ def test_exportacion_siem_es_incremental(client: TestClient) -> None:
     assert second.status_code == 200
     newer = [json.loads(line)["id"] for line in second.text.splitlines() if line]
     assert all(identifier > last for identifier in newer)
+
+
+def test_revision_ortografica_sugiere_sin_modificar(client: TestClient) -> None:
+    # Arrange
+    login(client)
+
+    # Act
+    response = client.post("/api/spelling/check", json={"text": "holaa equipo"})
+
+    # Assert
+    assert response.status_code == 200
+    suggestions = response.json()["suggestions"]
+    assert suggestions[0]["word"] == "holaa"
+    assert "hola" in suggestions[0]["suggestions"]
+
+
+def test_revision_ortografica_requiere_sesion_y_limite(client: TestClient) -> None:
+    # Sin sesión
+    assert client.post("/api/spelling/check", json={"text": "hola"}).status_code == 401
+    login(client)
+    assert client.post("/api/spelling/check", json={"text": "a" * 2001}).status_code == 422

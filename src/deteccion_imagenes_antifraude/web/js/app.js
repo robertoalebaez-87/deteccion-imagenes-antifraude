@@ -13,6 +13,7 @@ import {
   setBusy,
   toast,
 } from "./components.js";
+import { attachSpelling } from "./spelling.js";
 import { openCaseDetail, renderCases } from "./views/cases.js";
 import { renderDashboard } from "./views/dashboard.js";
 import { renderAnalyze } from "./views/analyze.js";
@@ -703,6 +704,18 @@ if (globalSearch) {
     if (value) sessionStorage.setItem("antifraude:search", value);
   });
 }
+
+/* ------------------------------------------------------------ ortografía */
+let spellingFrame = 0;
+const spellingObserver = new MutationObserver(() => {
+  if (spellingFrame) return;
+  spellingFrame = requestAnimationFrame(() => {
+    spellingFrame = 0;
+    attachSpelling(document);
+  });
+});
+spellingObserver.observe(document.body, { childList: true, subtree: true });
+attachSpelling(document);
 
 /* --------------------------------------------------------------- arranque */
 boot();

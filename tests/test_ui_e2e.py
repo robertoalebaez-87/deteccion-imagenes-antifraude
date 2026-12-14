@@ -1302,3 +1302,19 @@ def test_watchlist_crea_y_elimina(page: Any, base_url: str) -> None:
     page.on("dialog", lambda dialog: dialog.accept())
     page.click("[data-delete]")
     expect(page.locator("[data-table]")).not_to_contain_text("demo.ejemplo.test")
+
+
+def test_ortografia_sugiere_en_observaciones(page: Any, base_url: str, sample_image: Path) -> None:
+    case_id = _create_case(page, base_url, sample_image)
+    _go(page, base_url, "cases")
+    _open_case(page, case_id)
+    modal = page.get_by_role("dialog", name="Detalle del caso")
+    modal.locator("[data-tab='6']").click()
+    form = modal.locator("[data-note-form]")
+    expect(form).to_be_visible()
+    form.locator("textarea[name='note']").fill("holaa equipo")
+    form.locator("[data-spelling-check]").click()
+    apply = form.locator("[data-apply]").first
+    expect(apply).to_be_visible()
+    apply.click()
+    expect(form.locator("textarea[name='note']")).to_have_value("hola equipo")

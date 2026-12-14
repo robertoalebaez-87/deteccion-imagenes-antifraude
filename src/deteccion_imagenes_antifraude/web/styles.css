@@ -2865,3 +2865,40 @@ html[data-theme="dark"] .table tbody tr:hover {
 html[data-theme="dark"] .bi-tabs {
   background: var(--paper-deep);
 }
+
+/* ------------------------------------------------------- ortografía */
+.spelling {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.spelling__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.spelling__status {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.spelling__results {
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--surface);
+}
+
+.spelling__results ul {
+  margin: 0 0 6px;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+}
+
+.spelling__results li {
+  font-size: 12.5px;
+}
