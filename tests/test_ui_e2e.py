@@ -376,6 +376,15 @@ def _close_modal(page: Any) -> None:
 def test_todas_las_vistas_cargan_sin_errores(
     browser_errors: list[str], page: Any, base_url: str
 ) -> None:
+    _go(page, base_url, "dashboard")
+
+    # Alertas in-app: se abren, declaran el estado vacío y se cierran con Escape.
+    page.click("#alerts-toggle")
+    expect(page.locator("#alerts-menu")).to_be_visible()
+    expect(page.locator("#alerts-menu")).to_contain_text("Sin alertas pendientes.")
+    page.keyboard.press("Escape")
+    expect(page.locator("#alerts-menu")).to_be_hidden()
+
     for route in (
         "dashboard",
         "analyze",

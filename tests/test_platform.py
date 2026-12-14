@@ -1208,6 +1208,23 @@ def test_case_export_csv(client: TestClient) -> None:
     assert "hash_sha256" in response.text
 
 
+def test_alerts_endpoint_resume_alertas_operativas(client: TestClient) -> None:
+    # Arrange
+    assert client.get("/api/alerts").status_code == 401
+    login(client)
+    analyze(client)
+
+    # Act
+    response = client.get("/api/alerts")
+
+    # Assert
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert set(body["by_severity"]) == {"critical", "warning", "info"}
+    assert isinstance(body["alerts"], list)
+    assert body["generated_at"]
+
+
 # ------------------------------------------------------------ inteligencia
 def test_analytics_endpoints_and_executive_exports(client: TestClient) -> None:
     # Arrange: un caso cerrado y clasificado alimenta la matriz de confusion.

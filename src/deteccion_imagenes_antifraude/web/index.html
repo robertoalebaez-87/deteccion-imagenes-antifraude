@@ -130,6 +130,19 @@
           <div class="topbar__right">
             <span class="pill pill--live"><span class="dot"></span> Sesión segura</span>
             <button
+              class="icon-btn icon-btn--alert"
+              id="alerts-toggle"
+              type="button"
+              aria-label="Alertas operativas"
+              aria-haspopup="true"
+              aria-expanded="false"
+              title="Alertas operativas"
+            >
+              <span aria-hidden="true">🔔</span>
+              <span class="alerts__count" id="alerts-count" hidden>0</span>
+            </button>
+            <div class="menu alerts__menu" id="alerts-menu" role="menu" hidden></div>
+            <button
               class="icon-btn theme-toggle"
               id="theme-toggle"
               type="button"
