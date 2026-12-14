@@ -39,6 +39,8 @@ prohibidos.
 ## 📚 Documentación técnica
 
 - [Índice de documentación](README.md): convenciones y reglas de la carpeta `docs/`.
+- [Documentación completa del proyecto](DOCUMENTACION_COMPLETA_PROYECTO_ANTIFRAUDE.md):
+  requerimientos funcionales y no funcionales, módulos y lectura para audiencias no técnicas.
 - [Uso de la CLI](uso-cli.md): evaluación de imágenes y salida auditable.
 - [Model card](model-card.md): ficha técnica del modelo base y disponibilidad MaaS.
 - [Conjunto de referencia](dataset-referencia.md): procedencia y exactitud (SC-004).
