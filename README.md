@@ -216,9 +216,12 @@ Guía completa: [`docs/uso-cli.md`](./docs/uso-cli.md).
 | `make serve-dev` | Igual que `serve`, con recarga automática. |
 | `make build` | Construye el paquete (sdist + wheel). |
 | `make dataset` | Estandariza y divide `Real/Fake` en validación/test (`DATASET=data/raw`). |
+| `make scores` | Calcula `scores.json` (`sha256 → score`) desde el manifiesto. |
 | `make evaluate` | Calibra el umbral en validación y evalúa test (`SCORES=scores.json`). |
 
-> `make dataset` acepta `DATASET` (entrada), `PROCESSED` y `MANIFEST`; `make evaluate`
+> `make dataset` acepta `DATASET` (entrada), `PROCESSED` y `MANIFEST`; `make scores`
+> escribe `SCORES_OUT` (`data/scores.json` por defecto) y acepta `SCORES_ARGS`
+> (`--resume`, `--limit`, `--skip-errors`); `make evaluate`
 > exige `SCORES` (JSON `sha256 → score`) y acepta `THRESHOLD` y `REPORT`. Los argumentos
 > adicionales se pasan con `SPLIT_ARGS` y `EVAL_ARGS`.
 
