@@ -163,6 +163,8 @@ function renderSnapshot(data) {
       )}
     </section>
 
+    ${comparisonCard(data.comparison)}
+
     <section class="grid grid--main" style="margin-top:16px">
       <article class="card">
         <div class="card__head">
@@ -331,6 +333,60 @@ function renderSnapshot(data) {
       }
     </section>
   `;
+}
+
+const COMPARISON_LABELS = [
+  ["total", "Casos analizados", (value) => fmtNumber(value)],
+  ["fake", "Casos Fake", (value) => fmtNumber(value)],
+  ["critical", "Prioridad crítica", (value) => fmtNumber(value)],
+  ["open_cases", "Abiertos", (value) => fmtNumber(value)],
+  ["pending_validation", "Pendientes de auditoría", (value) => fmtNumber(value)],
+  ["definitive", "Cierres definitivos", (value) => fmtNumber(value)],
+  ["avg_score", "Score promedio", (value) => (value == null ? "—" : Number(value).toFixed(2))],
+];
+
+function deltaCell(item) {
+  if (!item || item.delta == null) {
+    return '<span class="delta delta--flat">sin base</span>';
+  }
+  const value = Number(item.delta);
+  if (value === 0) return '<span class="delta delta--flat">= sin cambio</span>';
+  const arrow = value > 0 ? "↑" : "↓";
+  const absolute = Math.abs(value);
+  const formatted = Number.isInteger(absolute) ? fmtNumber(absolute) : absolute.toFixed(2);
+  const rate = item.rate == null ? "" : ` (${(Math.abs(item.rate) * 100).toFixed(1)} %)`;
+  return `<span class="delta delta--${value > 0 ? "up" : "down"}">${arrow} ${formatted}${rate}</span>`;
+}
+
+function comparisonCard(comparison) {
+  if (!comparison?.available) return "";
+  return `
+    <article class="card" style="margin-top:16px" data-comparison>
+      <div class="card__head">
+        <div>
+          <h2>Comparación con el periodo anterior</h2>
+          <p class="muted">${esc(comparison.previous_period.date_from)} → ${esc(
+            comparison.previous_period.date_to,
+          )} frente a ${esc(comparison.period.date_from)} → ${esc(comparison.period.date_to)}</p>
+        </div>
+      </div>
+      <div class="card__body">
+        <table class="table">
+          <thead><tr><th>Indicador</th><th>Actual</th><th>Anterior</th><th>Variación</th></tr></thead>
+          <tbody>
+            ${COMPARISON_LABELS.map(([key, label, format]) => {
+              const item = comparison.deltas[key] || {};
+              return `<tr>
+                <td>${esc(label)}</td>
+                <td><b>${format(item.current)}</b></td>
+                <td class="muted">${format(item.previous)}</td>
+                <td>${deltaCell(item)}</td>
+              </tr>`;
+            }).join("")}
+          </tbody>
+        </table>
+      </div>
+    </article>`;
 }
 
 function kpi(label, value, hint, tone) {
