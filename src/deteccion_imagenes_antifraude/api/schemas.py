@@ -670,3 +670,7 @@ class CapabilitiesResponse(BaseModel):
     risk_levels: list[str]
     max_upload_bytes: int
     max_batch_files: int
+    threshold: float
+    threshold_source: str = "config/threshold.yaml"
+    frozen_threshold: float | None = None
+    threshold_consistent: bool | None = None

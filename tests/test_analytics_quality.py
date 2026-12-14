@@ -9,12 +9,20 @@ Cubre los calculos que no dependen de la base de datos:
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
+import pytest
+
 from deteccion_imagenes_antifraude.services.analytics_service import (
+    MINIMUM_METRIC_SAMPLE,
     _bootstrap_intervals,
     _calibration_quality,
+    _frozen_report,
     _kappa,
     _reviewer_summary,
     _reviewers_payload,
+    threshold_summary,
 )
 
 
@@ -126,3 +134,96 @@ def test_payload_de_revisor_normaliza_tasas() -> None:
     assert reviewer["audit_confirmation_rate"] == 0.5
     assert summary["labeled"] == 4
     assert summary["small_sample"] is True
+
+
+def test_threshold_summary_compara_operativo_y_congelado() -> None:
+    # Arrange
+    frozen = {"available": True, "threshold": 0.939982}
+
+    # Act
+    summary = threshold_summary(0.5, frozen)
+
+    # Assert
+    assert summary == {"active": 0.5, "frozen": 0.939982, "consistent": False}
+
+
+def test_threshold_summary_sin_reporte_no_afirma_consistencia() -> None:
+    # Arrange
+    frozen = {"available": False, "path": "reports/test_frozen.json"}
+
+    # Act
+    summary = threshold_summary(0.5, frozen)
+
+    # Assert
+    assert summary["frozen"] is None
+    assert summary["consistent"] is None
+
+
+def test_reporte_congelado_marca_muestra_insuficiente(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange: reporte con solo 3 casos de test.
+    monkeypatch.chdir(tmp_path)
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    (reports / "test_frozen.json").write_text(
+        json.dumps(
+            {
+                "threshold": 0.94,
+                "calibrated_on": "val",
+                "feasible": True,
+                "test": {
+                    "total": 3,
+                    "recall_fake": 0.0,
+                    "fpr_real": 0.0,
+                    "accuracy": 0.666667,
+                    "confusion_matrix": {
+                        "true_positive": 0,
+                        "false_negative": 1,
+                        "false_positive": 0,
+                        "true_negative": 2,
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # Act
+    frozen = _frozen_report()
+
+    # Assert
+    assert frozen["available"] is True
+    assert frozen["sample_size"] == 3
+    assert frozen["minimum_sample"] == MINIMUM_METRIC_SAMPLE
+    assert frozen["conclusive"] is False
+
+
+def test_reporte_congelado_concluyente_con_muestra_suficiente(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    monkeypatch.chdir(tmp_path)
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    (reports / "test_frozen.json").write_text(
+        json.dumps(
+            {
+                "threshold": 0.5,
+                "test": {
+                    "total": MINIMUM_METRIC_SAMPLE,
+                    "recall_fake": 0.8,
+                    "fpr_real": 0.05,
+                    "accuracy": 0.9,
+                    "confusion_matrix": {},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # Act
+    frozen = _frozen_report()
+
+    # Assert
+    assert frozen["conclusive"] is True

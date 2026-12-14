@@ -252,6 +252,20 @@ function frozenCard(frozen) {
       </article>`;
   }
   const matrix = frozen.confusion_matrix || {};
+  const badge =
+    frozen.conclusive === false
+      ? '<span class="badge badge--warning">Muestra insuficiente</span>'
+      : `<span class="badge badge--${frozen.feasible ? "ok" : "warning"}">${
+          frozen.feasible ? "Factible" : "No factible"
+        }</span>`;
+  const caveat =
+    frozen.conclusive === false
+      ? `<p class="muted" style="margin-top:10px">n = ${fmtNumber(
+          frozen.sample_size,
+        )} &lt; ${fmtNumber(
+          frozen.minimum_sample,
+        )}: los porcentajes son anecdóticos. No los uses para afirmar desempeño del modelo.</p>`
+      : "";
   return `
     <article class="card bi-span-6">
       <div class="card__head">
@@ -259,9 +273,7 @@ function frozenCard(frozen) {
           <p class="muted">Umbral ${fmtNumber(frozen.threshold)} · calibrado en ${esc(
             frozen.calibrated_on || "-",
           )} · ${fmtNumber(frozen.total)} casos</p></div>
-        <span class="badge badge--${frozen.feasible ? "ok" : "warning"}">${
-          frozen.feasible ? "Factible" : "No factible"
-        }</span>
+        ${badge}
       </div>
       <div class="card__body grid grid--two">
         <p><span class="muted">Recall Fake</span><br /><b>${fmtPct(frozen.recall_fake)}</b></p>
@@ -273,6 +285,7 @@ function frozenCard(frozen) {
           matrix.false_negative,
         )} · TN ${fmtNumber(matrix.true_negative)}</b></p>
       </div>
+      ${caveat}
     </article>`;
 }
 

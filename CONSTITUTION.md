@@ -276,6 +276,7 @@ git push
 | 2026-12-13 | Lotes de análisis asíncronos con jobs persistidos y recuperación al reinicio; métricas del modelo separadas por fuente y lectura de la evaluación congelada | Evita timeouts en lotes de 20 imágenes y hace explícita la diferencia entre modelo local, respaldo externo y desempeño publicado |
 | 2026-12-14 | Analítica de calidad por revisor (kappa, anulaciones, baja confianza, validación del auditor), intervalos bootstrap y ECE/Brier del score; detección de C2PA y de fechas EXIF inconsistentes | La decisión es humana: hay que medir la referencia, no solo el modelo, y evitar conclusiones con muestras pequeñas |
 | 2026-12-14 | OCR documental opcional (extra `document`, RapidOCR/ONNX) como detector de consistencia: totales contradictorios, fechas futuras, campos repetidos y montos ilegibles; el texto completo no se persiste | Convierte documentos editados en indicios concretos sin frenar la instalación base ni exponer datos personales |
+| 2026-12-14 | Guardia de red compartida (`infrastructure/net_guard.py`) para ingesta por URL y webhooks salientes; umbral operativo único expuesto en `/api/capabilities` con aviso al arrancar si difiere del congelado; métricas congeladas marcadas como muestra insuficiente con menos de 30 casos | Cierra el SSRF de los webhooks, evita interpretar 3 casos como desempeño del modelo y elimina el `0.5` hardcodeado de la analítica |
 
 ## 10. Notas y tareas pendientes
 

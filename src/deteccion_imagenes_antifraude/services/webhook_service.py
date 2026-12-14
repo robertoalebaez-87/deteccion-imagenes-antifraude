@@ -5,16 +5,21 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-import urllib.error
-import urllib.request
+import ssl
 from collections.abc import Callable
 from datetime import datetime, timedelta
-from urllib.parse import urlsplit
 
 from ..domain.clock import utc_now
 from ..domain.enums import AuditAction
 from ..domain.errors import NotFoundError, ValidationError
 from ..domain.models import User
+from ..infrastructure.net_guard import (
+    PinnedHTTPConnection,
+    PinnedHTTPSConnection,
+    ensure_public_host,
+    parse_target,
+    resolve_address,
+)
 from ..repositories.webhook_repository import Delivery, Webhook, WebhookRepository
 from .audit_service import AuditService
 
@@ -232,22 +237,48 @@ def _signature(secret: str, body: bytes) -> str:
 
 
 def _post_json(url: str, body: bytes, headers: dict[str, str]) -> int:
-    request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    """Entrega firmada con la conexion fijada a la IP publica validada.
+
+    No sigue redirecciones: un 3xx cuenta como fallo para el reintento con
+    backoff, de modo que el destino final nunca se resuelve fuera de la
+    guardia anti-SSRF.
+    """
+    target = parse_target(url)
+    address = resolve_address(target.host)
+    if target.scheme == "https":
+        connection = PinnedHTTPSConnection(
+            target.host,
+            target.port,
+            str(address),
+            timeout=10.0,
+            context=ssl.create_default_context(),
+        )
+    else:
+        connection = PinnedHTTPConnection(
+            target.host,
+            target.port,
+            str(address),
+            timeout=10.0,
+        )
     try:
-        with urllib.request.urlopen(request, timeout=10) as response:
-            return int(response.status)
-    except urllib.error.HTTPError as exc:
-        return int(exc.code)
+        connection.request("POST", target.request_path, body=body, headers=headers)
+        response = connection.getresponse()
+        # La respuesta no se usa: se drena un maximo acotado antes de cerrar.
+        response.read(64 * 1024)
+        return int(response.status)
+    finally:
+        connection.close()
 
 
 def _validate_url(value: str) -> str:
     clean = (value or "").strip()
     if len(clean) > 500:
         raise ValidationError("la URL del webhook es demasiado larga")
-    parsed = urlsplit(clean)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        raise ValidationError("la URL del webhook debe ser http o https")
-    return clean
+    # Rechaza credenciales, hosts locales y direcciones literales no publicas;
+    # el DNS se revalida en cada entrega.
+    target = parse_target(clean)
+    ensure_public_host(target.host)
+    return target.url
 
 
 def _validate_secret(value: str) -> str:

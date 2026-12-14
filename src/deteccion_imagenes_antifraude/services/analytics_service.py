@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import random
 import statistics
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -49,6 +50,9 @@ RISK_COLORS = {
 }
 RESULT_COLORS = {"fake": "#a97c25", "real": "#2f6b4f"}
 
+#: Minimo de casos para que las metricas de un split sean concluyentes.
+MINIMUM_METRIC_SAMPLE = 30
+
 
 class AnalyticsService:
     """Casos de uso de analitica avanzada sobre casos y auditoria."""
@@ -58,10 +62,15 @@ class AnalyticsService:
         repository: AnalyticsRepository,
         cases: CaseRepository,
         settings: Settings,
+        *,
+        threshold_provider: Callable[[], float] | None = None,
     ) -> None:
         self._repository = repository
         self._cases = cases
         self._settings = settings
+        # Fuente unica del umbral operativo (config/threshold.yaml en la app);
+        # las pruebas pueden inyectar un proveedor determinista.
+        self._threshold_provider = threshold_provider or (lambda: 0.5)
 
     # ------------------------------------------------------------- filtros
     def filters(
@@ -420,9 +429,20 @@ class AnalyticsService:
         cases = self._cases.iter_all(_case_query(filters, page_size=10_000))
         return [_case_row(case) for case in cases]
 
+    def frozen_report(self) -> dict[str, Any]:
+        """Evaluacion congelada publicada o su ausencia declarada."""
+        return _frozen_report()
+
+    def threshold_summary(self) -> dict[str, Any]:
+        """Umbral operativo frente al del reporte congelado."""
+        return threshold_summary(self._threshold(), _frozen_report())
+
     # ------------------------------------------------------------ internos
     def _threshold(self) -> float:
-        return 0.5
+        try:
+            return float(self._threshold_provider())
+        except (TypeError, ValueError):
+            return 0.5
 
     def _summaries(
         self,
@@ -867,6 +887,7 @@ def _frozen_report() -> dict[str, Any]:
     required = {"total", "recall_fake", "fpr_real", "accuracy", "confusion_matrix"}
     if not isinstance(data, dict) or not required <= set(test):
         return {"available": False, "path": path.as_posix(), "error": "esquema invalido"}
+    total = _int(test.get("total"))
     return {
         "available": True,
         "path": path.as_posix(),
@@ -875,11 +896,37 @@ def _frozen_report() -> dict[str, Any]:
         "target_recall": data.get("target_recall"),
         "max_fpr": data.get("max_fpr"),
         "feasible": data.get("feasible"),
-        "total": test.get("total"),
+        "total": total,
+        "sample_size": total,
+        "minimum_sample": MINIMUM_METRIC_SAMPLE,
+        # Con pocas muestras el porcentaje es anecdota, no desempeno medido.
+        "conclusive": total >= MINIMUM_METRIC_SAMPLE,
         "recall_fake": test.get("recall_fake"),
         "fpr_real": test.get("fpr_real"),
         "accuracy": test.get("accuracy"),
         "confusion_matrix": test.get("confusion_matrix"),
+    }
+
+
+def threshold_summary(active: float, frozen: dict[str, Any]) -> dict[str, Any]:
+    """Compara el umbral operativo con el congelado y resume su consistencia.
+
+    Devuelve ``consistent=None`` cuando no hay reporte congelado legible: la
+    ausencia de evidencia no se interpreta como coincidencia.
+    """
+    frozen_threshold: float | None = None
+    if frozen.get("available"):
+        try:
+            frozen_threshold = float(frozen.get("threshold"))
+        except (TypeError, ValueError):
+            frozen_threshold = None
+    consistent: bool | None = None
+    if frozen_threshold is not None:
+        consistent = abs(frozen_threshold - float(active)) < 1e-6
+    return {
+        "active": round(float(active), 4),
+        "frozen": round(frozen_threshold, 6) if frozen_threshold is not None else None,
+        "consistent": consistent,
     }
 
 
