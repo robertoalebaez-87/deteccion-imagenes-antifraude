@@ -287,8 +287,10 @@ git push
 - [x] Añadir *fixtures* sintéticos y pruebas de inferencia.
 - [x] Ejecutar la auditoría de seguridad y fijar los controles con pruebas
   (`docs/seguridad/2026-12-08-auditoria.md`).
-- [ ] Generar el diagrama de arquitectura con Archify (`docs/arquitectura.*`).
-- [ ] Publicar en GitHub y proteger `main`.
+- [x] Generar el diagrama de arquitectura con Archify (`docs/arquitectura.html` y
+  `docs/arquitectura.json`).
+- [ ] Publicar en GitHub y proteger `main` (GitHub Pages ya publica el sitio; queda
+  habilitar la regla de protección de rama sobre `main`).
 
 ## 11. Configuración local (no trackear)
 
