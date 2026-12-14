@@ -611,6 +611,34 @@ def test_explicabilidad_comparativa_y_fundamentos(
     expect(evidence).to_contain_text("Alertas forenses")
     expect(evidence).to_contain_text("Casos similares")
 
+    # Asistente contextual: sigue el caso abierto y cita los campos usados.
+    page.click("#assistant-toggle")
+    assistant = page.locator("#assistant")
+    expect(assistant).to_be_visible()
+    expect(page.locator("#assistant-context")).to_contain_text(case_id)
+    page.fill(
+        "#assistant-form input[name='message']",
+        "¿Por qué este caso tiene esta prioridad?",
+    )
+    page.click("#assistant-form button[type='submit']")
+    expect(assistant).to_contain_text("prioridad de revisión")
+    expect(assistant.locator(".assistant__cites")).to_contain_text("campo:risk_level")
+
+    # Concepto con documentación pública citada y retroalimentación.
+    page.fill("#assistant-form input[name='message']", "¿Qué es ELA?")
+    page.click("#assistant-form button[type='submit']")
+    expect(assistant).to_contain_text("Error Level Analysis")
+    expect(assistant.locator(".assistant__sources a").last).to_have_attribute(
+        "href", "https://fotoforensics.com/tutorial.php"
+    )
+    expect(
+        assistant.locator(".assistant__feedback button[data-feedback='up']").last
+    ).to_be_visible()
+
+    page.press("#assistant-form input[name='message']", "Escape")
+    expect(assistant).to_be_hidden()
+    expect(modal).to_be_visible()
+
     _close_modal(page)
     assert browser_errors == [], "\n".join(browser_errors)
 

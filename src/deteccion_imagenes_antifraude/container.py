@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .db.database import Database
-from .infrastructure.llm import UnavailableProvider
+from .infrastructure.llm import OllamaProvider, UnavailableProvider
 from .infrastructure.mailer import SmtpMailer
 from .infrastructure.storage import CaseStorage
 from .infrastructure.url_fetcher import UrlImageFetcher
@@ -74,7 +74,7 @@ class Container:
         audit_repository = AuditRepository(database)
         analytics_repository = AnalyticsRepository(database)
         audit = AuditService(audit_repository)
-        ai = AiService(cases_repository, provider=UnavailableProvider())
+        ai = AiService(cases_repository, provider=_ai_provider(resolved))
         alerts = AlertService(cases_repository, resolved)
         auth = AuthService(users, audit, resolved)
         cases = CaseService(cases_repository, users, audit)
@@ -139,3 +139,14 @@ class Container:
         applied = self.database.migrate()
         self.auth.ensure_seed_admin()
         return applied
+
+
+def _ai_provider(settings: Settings) -> OllamaProvider | UnavailableProvider:
+    """Proveedor de IA segun configuracion; sin modelo no hay IA generativa."""
+    if settings.ai_provider == "ollama":
+        return OllamaProvider(
+            model=settings.ollama_model,
+            base_url=settings.ollama_url,
+            timeout=settings.ai_timeout_seconds,
+        )
+    return UnavailableProvider()
