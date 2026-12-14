@@ -589,6 +589,8 @@ def test_explicabilidad_comparativa_y_fundamentos(
 
     panel = page.locator("[data-panel='2']")
     expect(panel).to_contain_text("Fundamentos de priorización")
+    expect(panel).to_contain_text("Regla aplicada")
+    expect(panel).to_contain_text("no un veredicto de fraude")
     expect(panel).to_contain_text("Concentración de atención")
     expect(panel).to_contain_text("Región con mayor activación")
     expect(panel).to_contain_text("No son conclusiones forenses")

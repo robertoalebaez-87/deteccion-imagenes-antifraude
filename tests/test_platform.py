@@ -380,6 +380,10 @@ def test_analyze_creates_auditable_case(client: TestClient) -> None:
 
     detail = client.get(f"/api/cases/{case['id']}")
     assert detail.status_code == 200
+    priority = detail.json()["explanation"]["priority"]
+    assert priority["level"] == "critical"
+    assert priority["is_fraud_verdict"] is False
+    assert priority["reasons"]
     assert detail.json()["history"][0]["action"] == "case.created"
     assert detail.json()["history"][1]["action"] == "case.assigned"
     assert detail.json()["image_url"].startswith("/api/cases/")
