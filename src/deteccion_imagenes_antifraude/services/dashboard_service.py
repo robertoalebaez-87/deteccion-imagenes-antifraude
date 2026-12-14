@@ -56,6 +56,19 @@ class DashboardService:
         daily = _fill_days(aggregates["by_day"], start, end, today)
         monthly = _monthly_series(aggregates["by_month"])
         bins = [int(aggregates["score_bins"].get(index, 0)) for index in range(10)]
+        comparison = self._comparison(
+            start,
+            end,
+            {
+                "total": total,
+                "fake": fake,
+                "critical": critical,
+                "open_cases": int(totals.get("open_cases") or 0),
+                "pending_validation": int(totals.get("pending_validation") or 0),
+                "definitive": int(totals.get("definitive") or 0),
+                "avg_score": _round(totals.get("mean_score")),
+            },
+        )
 
         return {
             "generated_at": to_iso(utc_now()),
@@ -97,6 +110,7 @@ class DashboardService:
             "daily": daily,
             "monthly": monthly,
             "sla": sla,
+            "comparison": comparison,
             "by_responsible": by_responsible,
             "recent_cases": [case.as_summary() for case in self._repository.recent(8)],
         }
@@ -151,6 +165,52 @@ class DashboardService:
                 "overdue": sum(1 for item in closed_items if item["state"] == "overdue"),
             },
             "compliance_rate": _rate(closed_ok, len(closed_items)),
+        }
+
+    def _comparison(
+        self,
+        start: str | None,
+        end: str | None,
+        current: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Variación frente al periodo anterior de igual duración.
+
+        Sin ventana temporal explícita no hay comparación posible: se declara
+        en lugar de comparar contra un periodo inventado.
+        """
+        first = _parse_day(start) if start else None
+        last = _parse_day(end) if end else None
+        if first is None or last is None or last < first:
+            return {"available": False, "reason": "sin ventana temporal comparable"}
+        span = (last - first).days + 1
+        previous_end = first - timedelta(days=1)
+        previous_start = previous_end - timedelta(days=span - 1)
+        totals = self._repository.aggregates(
+            CaseQuery(
+                date_from=previous_start.isoformat(),
+                date_to=previous_end.isoformat(),
+                page_size=1,
+            )
+        )["totals"]
+        previous = {
+            "total": int(totals.get("total") or 0),
+            "fake": int(totals.get("fake") or 0),
+            "critical": int(totals.get("critical") or 0),
+            "open_cases": int(totals.get("open_cases") or 0),
+            "pending_validation": int(totals.get("pending_validation") or 0),
+            "definitive": int(totals.get("definitive") or 0),
+            "avg_score": _round(totals.get("mean_score")),
+        }
+        return {
+            "available": True,
+            "period": {"date_from": first.isoformat(), "date_to": last.isoformat(), "days": span},
+            "previous_period": {
+                "date_from": previous_start.isoformat(),
+                "date_to": previous_end.isoformat(),
+                "days": span,
+            },
+            "previous": previous,
+            "deltas": {key: _delta(current.get(key), previous.get(key)) for key in previous},
         }
 
     @staticmethod
@@ -291,3 +351,17 @@ def _round(value: Any) -> float | None:
 def _mean(values: list[float | None]) -> float | None:
     clean = [float(value) for value in values if value is not None]
     return round(sum(clean) / len(clean), 1) if clean else None
+
+
+def _delta(current: Any, previous: Any) -> dict[str, Any]:
+    """Diferencia absoluta y relativa; sin base no se inventa un porcentaje."""
+    if current is None or previous is None:
+        return {"current": current, "previous": previous, "delta": None, "rate": None}
+    difference = round(float(current) - float(previous), 4)
+    base = float(previous)
+    return {
+        "current": current,
+        "previous": previous,
+        "delta": difference,
+        "rate": round(difference / base, 4) if base else None,
+    }

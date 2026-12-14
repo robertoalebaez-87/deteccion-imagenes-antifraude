@@ -381,6 +381,7 @@ class DashboardResponse(BaseModel):
     daily: list[dict[str, Any]]
     monthly: list[dict[str, Any]]
     sla: dict[str, Any] = Field(default_factory=dict)
+    comparison: dict[str, Any] = Field(default_factory=dict)
     by_responsible: list[dict[str, Any]] = Field(default_factory=list)
     recent_cases: list[CaseSummary]
 
