@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .db.database import Database
+from .infrastructure.llm import OllamaProvider, UnavailableProvider
 from .infrastructure.mailer import SmtpMailer
 from .infrastructure.storage import CaseStorage
 from .infrastructure.url_fetcher import UrlImageFetcher
@@ -15,6 +16,8 @@ from .repositories.analytics_repository import AnalyticsRepository
 from .repositories.audit_repository import AuditRepository
 from .repositories.case_repository import CaseRepository
 from .repositories.user_repository import UserRepository
+from .services.ai_service import AiService
+from .services.alert_service import AlertService
 from .services.analysis_service import AnalysisService, Evaluator, Saliency
 from .services.analytics_export_service import AnalyticsExportService
 from .services.analytics_service import AnalyticsService
@@ -38,6 +41,8 @@ class Container:
     audit_repository: AuditRepository
     analytics_repository: AnalyticsRepository
     audit: AuditService
+    ai: AiService
+    alerts: AlertService
     auth: AuthService
     cases: CaseService
     storage: CaseStorage
@@ -69,6 +74,8 @@ class Container:
         audit_repository = AuditRepository(database)
         analytics_repository = AnalyticsRepository(database)
         audit = AuditService(audit_repository)
+        ai = AiService(cases_repository, provider=_ai_provider(resolved))
+        alerts = AlertService(cases_repository, resolved)
         auth = AuthService(users, audit, resolved)
         cases = CaseService(cases_repository, users, audit)
         storage = CaseStorage(resolved.storage_dir)
@@ -112,6 +119,8 @@ class Container:
             audit_repository=audit_repository,
             analytics_repository=analytics_repository,
             audit=audit,
+            ai=ai,
+            alerts=alerts,
             auth=auth,
             cases=cases,
             storage=storage,
@@ -130,3 +139,14 @@ class Container:
         applied = self.database.migrate()
         self.auth.ensure_seed_admin()
         return applied
+
+
+def _ai_provider(settings: Settings) -> OllamaProvider | UnavailableProvider:
+    """Proveedor de IA segun configuracion; sin modelo no hay IA generativa."""
+    if settings.ai_provider == "ollama":
+        return OllamaProvider(
+            model=settings.ollama_model,
+            base_url=settings.ollama_url,
+            timeout=settings.ai_timeout_seconds,
+        )
+    return UnavailableProvider()
