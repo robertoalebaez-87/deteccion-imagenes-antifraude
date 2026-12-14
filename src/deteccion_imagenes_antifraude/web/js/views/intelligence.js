@@ -132,7 +132,30 @@ export async function renderBiOverview(host, ctx) {
 function overviewHtml(data) {
   const k = data.kpis;
   const today = k.today ?? 0;
+  const summary = data.executive_summary || {};
   return `
+    ${
+      summary.headline
+        ? `<section class="card" style="margin-bottom:16px" data-executive-summary>
+             <div class="card__head">
+               <div>
+                 <h2>Resumen ejecutivo</h2>
+                 <p class="muted">Lectura automática de las cifras del periodo con reglas fijas, sin IA generativa.</p>
+               </div>
+             </div>
+             <div class="card__body">
+               <p style="font-size:14px;line-height:1.6">${esc(summary.headline)}</p>
+               ${
+                 (summary.bullets || []).length
+                   ? `<ul style="margin:10px 0 0;padding-left:18px;display:grid;gap:6px;font-size:13px">
+                        ${summary.bullets.map((item) => `<li>${esc(item)}</li>`).join("")}
+                      </ul>`
+                   : ""
+               }
+             </div>
+           </section>`
+        : ""
+    }
     <section class="grid grid--kpis" aria-label="Indicadores de inteligencia">
       ${kpiCard({
         label: "Casos analizados",

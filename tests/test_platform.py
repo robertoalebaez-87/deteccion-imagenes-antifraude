@@ -380,6 +380,10 @@ def test_analyze_creates_auditable_case(client: TestClient) -> None:
 
     detail = client.get(f"/api/cases/{case['id']}")
     assert detail.status_code == 200
+    priority = detail.json()["explanation"]["priority"]
+    assert priority["level"] == "critical"
+    assert priority["is_fraud_verdict"] is False
+    assert priority["reasons"]
     assert detail.json()["history"][0]["action"] == "case.created"
     assert detail.json()["history"][1]["action"] == "case.assigned"
     assert detail.json()["image_url"].startswith("/api/cases/")
@@ -388,12 +392,16 @@ def test_analyze_creates_auditable_case(client: TestClient) -> None:
     assert image.status_code == 200
     assert image.headers["content-type"].startswith("image/")
 
-    dashboard = client.get("/api/dashboard")
+    dashboard = client.get("/api/dashboard?days=30")
     assert dashboard.status_code == 200
     body = dashboard.json()
     assert body["kpis"]["total"] == 1
     assert body["kpis"]["fake"] == 1
     assert body["risk_distribution"]["critical"] == 1
+    comparison = body["comparison"]
+    assert comparison["available"] is True
+    assert comparison["previous_period"]["date_to"] < comparison["period"]["date_from"]
+    assert set(comparison["deltas"]) >= {"total", "fake", "critical", "avg_score"}
 
     audit = client.get("/api/audit")
     assert audit.status_code == 200
@@ -1208,6 +1216,23 @@ def test_case_export_csv(client: TestClient) -> None:
     assert "hash_sha256" in response.text
 
 
+def test_alerts_endpoint_resume_alertas_operativas(client: TestClient) -> None:
+    # Arrange
+    assert client.get("/api/alerts").status_code == 401
+    login(client)
+    analyze(client)
+
+    # Act
+    response = client.get("/api/alerts")
+
+    # Assert
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert set(body["by_severity"]) == {"critical", "warning", "info"}
+    assert isinstance(body["alerts"], list)
+    assert body["generated_at"]
+
+
 # ------------------------------------------------------------ inteligencia
 def test_analytics_endpoints_and_executive_exports(client: TestClient) -> None:
     # Arrange: un caso cerrado y clasificado alimenta la matriz de confusion.
@@ -1234,6 +1259,9 @@ def test_analytics_endpoints_and_executive_exports(client: TestClient) -> None:
     assert body["score"]["histogram"]["bins"] == 20
     assert body["daily"]
     assert "critical" in body["attention"]
+    assert body["executive_summary"]["source"] == "rules"
+    assert body["executive_summary"]["headline"]
+    assert body["executive_summary"]["bullets"]
 
     assert trends.status_code == 200, trends.text
     assert trends.json()["period"] == "week"
@@ -1286,6 +1314,42 @@ def test_analytics_rejects_invalid_filters(client: TestClient) -> None:
     # Assert
     assert inverted.status_code == 422
     assert invalid_risk.status_code == 422
+
+
+# ---------------------------------------------------------------------- IA
+def test_ai_capabilities_y_explicacion_de_caso(client: TestClient) -> None:
+    # Arrange
+    assert client.get("/api/ai/capabilities").status_code == 401
+    login(client)
+    case_id = analyze(client)["case"]["id"]
+
+    # Act
+    capabilities = client.get("/api/ai/capabilities")
+    run = client.post("/api/ai/run", json={"capability": "explain_case", "case_id": case_id})
+    chat = client.post(
+        "/api/ai/run",
+        json={
+            "capability": "review_chat",
+            "case_id": case_id,
+            "question": "¿Qué debo revisar primero?",
+        },
+    )
+    unknown = client.post("/api/ai/run", json={"capability": "no-existe"})
+
+    # Assert
+    assert capabilities.status_code == 200, capabilities.text
+    body = capabilities.json()
+    assert body["provider"]["key"] == "none"
+    assert any(item["key"] == "explain_case" and item["available"] for item in body["capabilities"])
+    assert run.status_code == 200, run.text
+    assert run.json()["status"] == "ok"
+    assert run.json()["citations"]
+    assert any(
+        item["key"] == "draft_note" and not item["available"] for item in body["capabilities"]
+    )
+    assert chat.status_code == 200, chat.text
+    assert chat.json()["details"]["decision"] == "humana"
+    assert unknown.status_code == 422
 
 
 # ------------------------------------------------------------------ API v1

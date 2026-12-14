@@ -74,6 +74,13 @@ class DeliveryError(PlatformError):
     code = 3
 
 
+class AiProviderError(PlatformError):
+    """El proveedor de IA no respondió o devolvió datos inválidos."""
+
+    status_code = 503
+    code = 3
+
+
 class StorageError(PlatformError):
     """Fallo al persistir evidencia."""
 
