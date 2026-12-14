@@ -674,6 +674,64 @@ def test_explicabilidad_comparativa_y_fundamentos(
     assert browser_errors == [], "\n".join(browser_errors)
 
 
+def test_paleta_de_comandos_navega_y_consulta(
+    browser_errors: list[str], page: Any, base_url: str
+) -> None:
+    _go(page, base_url, "dashboard")
+
+    # Navegación por comando: "casos" ejecuta la ruta, no la pregunta libre.
+    page.keyboard.press("Control+k")
+    palette = page.locator("#command-palette")
+    expect(palette).to_be_visible()
+    page.fill("#palette-input", "casos")
+    page.keyboard.press("Enter")
+    expect(palette).to_be_hidden()
+    assert "#/cases" in page.url
+    expect(page.locator("#view h1")).to_have_text("Bandeja de revisión")
+
+    # Texto libre: se convierte en pregunta al asistente de revisión.
+    page.keyboard.press("Control+k")
+    page.fill("#palette-input", "¿Qué es ELA?")
+    page.keyboard.press("Enter")
+    expect(page.locator("#assistant")).to_be_visible()
+    expect(page.locator("#assistant")).to_contain_text("Error Level Analysis")
+    page.keyboard.press("Escape")
+
+    assert browser_errors == [], "\n".join(browser_errors)
+
+
+def test_paleta_dicta_comandos_con_voz(browser_errors: list[str], page: Any, base_url: str) -> None:
+    _go(page, base_url, "dashboard")
+    page.evaluate("() => localStorage.removeItem('antifraude:voice-input')")
+    page.evaluate(
+        """() => {
+            const Stub = class {
+              start() {
+                setTimeout(() => this.onresult({ results: [[{ transcript: "abre casos" }]] }), 10);
+              }
+              stop() {}
+            };
+            Object.defineProperty(window, "SpeechRecognition", { configurable: true, value: Stub });
+            Object.defineProperty(window, "webkitSpeechRecognition", {
+              configurable: true,
+              value: Stub,
+            });
+        }"""
+    )
+
+    page.keyboard.press("Control+k")
+    page.click("#palette-mic")
+    dialog = page.get_by_role("dialog", name="Dictado por voz")
+    expect(dialog).to_be_visible()
+    dialog.get_by_role("button", name="Aceptar y dictar").click()
+
+    # El dictado "abre casos" ejecuta la navegación (comando seguro).
+    expect(page.locator("#command-palette")).to_be_hidden()
+    expect(page.locator("#view h1")).to_have_text("Bandeja de revisión")
+
+    assert browser_errors == [], "\n".join(browser_errors)
+
+
 def test_tablero_muestra_sla_y_responsables(page: Any, base_url: str) -> None:
     _go(page, base_url, "dashboard")
 
@@ -718,8 +776,13 @@ def test_inteligencia_bi_filtros_tema_y_explorador(
     page.click("#theme-toggle")
     expect(page.locator("html")).to_have_attribute("data-theme", "light")
 
-    # Assert: el explorador hace drill-through al detalle del caso.
+    # Assert: el explorador declara honestamente la búsqueda semántica y hace
+    # drill-through al detalle del caso.
     _go(page, base_url, "explorer")
+    expect(page.locator("[data-semantic]")).to_contain_text("Búsqueda semántica")
+    page.fill("[data-semantic-form] input[name='query']", "documento alterado")
+    page.click("[data-semantic-form] button[type='submit']")
+    expect(page.locator("[data-semantic-results]")).to_contain_text("no disponible")
     row = page.locator(f"[data-case='{case_id}']")
     expect(row).to_be_visible()
     row.click()

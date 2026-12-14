@@ -243,6 +243,39 @@
       </form>
     </aside>
 
+    <div class="palette" id="command-palette" hidden>
+      <div class="palette__backdrop" data-palette-close></div>
+      <div class="palette__panel" role="dialog" aria-modal="true" aria-label="Paleta de comandos">
+        <div class="palette__search">
+          <span class="palette__mark" aria-hidden="true">⌘</span>
+          <input
+            class="palette__input"
+            id="palette-input"
+            type="text"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls="palette-list"
+            aria-autocomplete="list"
+            autocomplete="off"
+            placeholder="Ir a una vista, ejecutar una acción o preguntar al asistente…"
+          />
+          <button
+            class="icon-btn palette__mic"
+            id="palette-mic"
+            type="button"
+            aria-label="Dictar comando"
+            aria-pressed="false"
+            title="Dictar comando"
+          >
+            <span aria-hidden="true">🎤</span>
+          </button>
+          <kbd>Esc</kbd>
+        </div>
+        <ul class="palette__list" id="palette-list" role="listbox" aria-label="Comandos"></ul>
+        <p class="palette__foot">↑↓ mover · Enter ejecutar · Ctrl+K abrir o cerrar</p>
+      </div>
+    </div>
+
     <div id="toasts" class="toasts" aria-live="polite" aria-atomic="false"></div>
     <div id="modal-root"></div>
 

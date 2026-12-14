@@ -7,7 +7,7 @@ concreta (modelo local o API compatible) se inyecta en la raiz de composicion.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
@@ -69,6 +69,22 @@ class LlmProvider(Protocol):
 
 
 @runtime_checkable
+class EmbeddingProvider(Protocol):
+    """Genera vectores para busqueda semantica local."""
+
+    key: str
+    label: str
+
+    def available(self) -> bool:
+        """Indica si puede generar embeddings en este despliegue."""
+        ...
+
+    def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        """Devuelve un vector por texto, en el mismo orden."""
+        ...
+
+
+@runtime_checkable
 class AiCapability(Protocol):
     """Unidad de IA registrable, análoga a los detectores de imagen."""
 
@@ -89,5 +105,6 @@ __all__ = [
     "AiCapability",
     "AiContext",
     "AiResult",
+    "EmbeddingProvider",
     "LlmProvider",
 ]
