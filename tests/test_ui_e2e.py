@@ -376,6 +376,15 @@ def _close_modal(page: Any) -> None:
 def test_todas_las_vistas_cargan_sin_errores(
     browser_errors: list[str], page: Any, base_url: str
 ) -> None:
+    _go(page, base_url, "dashboard")
+
+    # Alertas in-app: se abren, declaran el estado vacío y se cierran con Escape.
+    page.click("#alerts-toggle")
+    expect(page.locator("#alerts-menu")).to_be_visible()
+    expect(page.locator("#alerts-menu")).to_contain_text("Sin alertas pendientes.")
+    page.keyboard.press("Escape")
+    expect(page.locator("#alerts-menu")).to_be_hidden()
+
     for route in (
         "dashboard",
         "analyze",
@@ -589,6 +598,8 @@ def test_explicabilidad_comparativa_y_fundamentos(
 
     panel = page.locator("[data-panel='2']")
     expect(panel).to_contain_text("Fundamentos de priorización")
+    expect(panel).to_contain_text("Regla aplicada")
+    expect(panel).to_contain_text("no un veredicto de fraude")
     expect(panel).to_contain_text("Concentración de atención")
     expect(panel).to_contain_text("Región con mayor activación")
     expect(panel).to_contain_text("No son conclusiones forenses")
@@ -625,6 +636,9 @@ def test_inteligencia_bi_filtros_tema_y_explorador(
     # Assert: la página de resumen monta pestañas y una visualización real.
     expect(page.locator("#view .bi-tabs")).to_be_visible()
     expect(page.locator("#view [data-chart] canvas").first).to_be_visible(timeout=20_000)
+    summary = page.locator("[data-executive-summary]")
+    expect(summary).to_contain_text("Resumen ejecutivo")
+    expect(summary).to_contain_text("casos")
 
     # Act: el filtro global vuelve a consultar la API con el riesgo elegido.
     page.select_option("[data-bi-filters] [data-filter='risk']", "critical")
