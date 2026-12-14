@@ -392,12 +392,16 @@ def test_analyze_creates_auditable_case(client: TestClient) -> None:
     assert image.status_code == 200
     assert image.headers["content-type"].startswith("image/")
 
-    dashboard = client.get("/api/dashboard")
+    dashboard = client.get("/api/dashboard?days=30")
     assert dashboard.status_code == 200
     body = dashboard.json()
     assert body["kpis"]["total"] == 1
     assert body["kpis"]["fake"] == 1
     assert body["risk_distribution"]["critical"] == 1
+    comparison = body["comparison"]
+    assert comparison["available"] is True
+    assert comparison["previous_period"]["date_to"] < comparison["period"]["date_from"]
+    assert set(comparison["deltas"]) >= {"total", "fake", "critical", "avg_score"}
 
     audit = client.get("/api/audit")
     assert audit.status_code == 200

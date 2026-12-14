@@ -620,6 +620,7 @@ def test_tablero_muestra_sla_y_responsables(page: Any, base_url: str) -> None:
 
     view = page.locator("#view")
     expect(view).to_contain_text("Acuerdo de nivel de servicio (SLA)")
+    expect(view).to_contain_text("Comparación con el periodo anterior")
     expect(view).to_contain_text("Por responsable")
     expect(view).to_contain_text("Dentro del SLA")
     expect(view).to_contain_text("Próximo a vencer")
