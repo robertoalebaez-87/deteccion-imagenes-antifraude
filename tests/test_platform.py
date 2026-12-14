@@ -380,6 +380,10 @@ def test_analyze_creates_auditable_case(client: TestClient) -> None:
 
     detail = client.get(f"/api/cases/{case['id']}")
     assert detail.status_code == 200
+    priority = detail.json()["explanation"]["priority"]
+    assert priority["level"] == "critical"
+    assert priority["is_fraud_verdict"] is False
+    assert priority["reasons"]
     assert detail.json()["history"][0]["action"] == "case.created"
     assert detail.json()["history"][1]["action"] == "case.assigned"
     assert detail.json()["image_url"].startswith("/api/cases/")
@@ -1212,6 +1216,23 @@ def test_case_export_csv(client: TestClient) -> None:
     assert "hash_sha256" in response.text
 
 
+def test_alerts_endpoint_resume_alertas_operativas(client: TestClient) -> None:
+    # Arrange
+    assert client.get("/api/alerts").status_code == 401
+    login(client)
+    analyze(client)
+
+    # Act
+    response = client.get("/api/alerts")
+
+    # Assert
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert set(body["by_severity"]) == {"critical", "warning", "info"}
+    assert isinstance(body["alerts"], list)
+    assert body["generated_at"]
+
+
 # ------------------------------------------------------------ inteligencia
 def test_analytics_endpoints_and_executive_exports(client: TestClient) -> None:
     # Arrange: un caso cerrado y clasificado alimenta la matriz de confusion.
@@ -1238,6 +1259,9 @@ def test_analytics_endpoints_and_executive_exports(client: TestClient) -> None:
     assert body["score"]["histogram"]["bins"] == 20
     assert body["daily"]
     assert "critical" in body["attention"]
+    assert body["executive_summary"]["source"] == "rules"
+    assert body["executive_summary"]["headline"]
+    assert body["executive_summary"]["bullets"]
 
     assert trends.status_code == 200, trends.text
     assert trends.json()["period"] == "week"

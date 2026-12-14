@@ -392,6 +392,7 @@ class AnalyticsOverviewResponse(BaseModel):
     generated_at: str
     filters: dict[str, Any]
     kpis: dict[str, Any]
+    executive_summary: dict[str, Any] = Field(default_factory=dict)
     risk_distribution: dict[str, Any]
     status_distribution: dict[str, Any]
     label_distribution: dict[str, int]
@@ -460,6 +461,27 @@ class AnalyticsAuditResponse(BaseModel):
     by_hour: list[dict[str, Any]]
     activity_heatmap: dict[str, Any]
     recent: list[dict[str, Any]]
+
+
+class AlertItem(BaseModel):
+    """Alerta operativa con los casos que la motivan."""
+
+    key: str
+    severity: str
+    title: str
+    detail: str
+    count: int
+    case_ids: list[str] = Field(default_factory=list)
+    action: str | None = None
+
+
+class AlertsResponse(BaseModel):
+    """Alertas vigentes derivadas de reglas sobre los casos."""
+
+    generated_at: str
+    total: int
+    by_severity: dict[str, int]
+    alerts: list[AlertItem] = Field(default_factory=list)
 
 
 class CapabilitiesResponse(BaseModel):
