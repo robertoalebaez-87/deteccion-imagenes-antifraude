@@ -4,6 +4,7 @@
  */
 
 import { api, ApiError } from "./api.js";
+import { dictate } from "./dictation.js";
 import {
   PERMISSIONS,
   esc,
@@ -944,7 +945,15 @@ function wirePalette() {
   els.palette.querySelectorAll("[data-palette-close]").forEach((node) => {
     node.addEventListener("click", closePalette);
   });
-  els.paletteMic?.addEventListener("click", () => void toggleDictation());
+  els.paletteMic?.addEventListener("click", () =>
+    dictate({
+      onText: runVoiceCommand,
+      onState: (active) => {
+        els.paletteMic?.classList.toggle("is-active", active);
+        els.paletteMic?.setAttribute("aria-pressed", String(active));
+      },
+    }),
+  );
 }
 
 function togglePalette() {
@@ -1179,91 +1188,6 @@ function askAssistant(question) {
 }
 
 /* ----------------------------------------------------------- dictado por voz */
-const VOICE_INPUT_KEY = "antifraude:voice-input";
-let dictation = null;
-
-async function toggleDictation() {
-  if (dictation) {
-    dictation.stop();
-    dictation = null;
-    setMicState(false);
-    return;
-  }
-  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!Recognition) {
-    toast("Este navegador no ofrece dictado por voz.", "warn");
-    return;
-  }
-  if (!voiceInputAllowed() && !(await askVoiceConsent())) return;
-  const recognition = new Recognition();
-  dictation = recognition;
-  recognition.lang = "es-CO";
-  recognition.interimResults = false;
-  recognition.maxAlternatives = 1;
-  recognition.onresult = (event) => {
-    const text = String(event.results?.[0]?.[0]?.transcript || "").trim();
-    dictation = null;
-    setMicState(false);
-    if (text) runVoiceCommand(text);
-  };
-  recognition.onerror = () => {
-    dictation = null;
-    setMicState(false);
-    toast("No se pudo dictar; revisa el micrófono.", "warn");
-  };
-  recognition.onend = () => {
-    dictation = null;
-    setMicState(false);
-  };
-  try {
-    recognition.start();
-    setMicState(true);
-  } catch {
-    dictation = null;
-    setMicState(false);
-  }
-}
-
-function setMicState(active) {
-  els.paletteMic?.classList.toggle("is-active", active);
-  els.paletteMic?.setAttribute("aria-pressed", String(active));
-}
-
-function voiceInputAllowed() {
-  try {
-    return localStorage.getItem(VOICE_INPUT_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function askVoiceConsent() {
-  return new Promise((resolve) => {
-    const dialog = openModal({
-      title: "Dictado por voz",
-      subtitle: "Opcional · el audio no se guarda",
-      body: `<p style="font-size:13px;line-height:1.6">El reconocimiento de voz lo hace tu navegador. En algunos navegadores el audio puede enviarse a los servidores de su fabricante para transcribirlo; esta aplicación no lo recibe ni lo almacena.</p>`,
-      footer: `
-        <button class="btn" data-cancel type="button">Cancelar</button>
-        <button class="btn btn--primary" data-accept type="button">Aceptar y dictar</button>
-      `,
-    });
-    dialog.element.querySelector("[data-cancel]").addEventListener("click", () => {
-      dialog.close();
-      resolve(false);
-    });
-    dialog.element.querySelector("[data-accept]").addEventListener("click", () => {
-      try {
-        localStorage.setItem(VOICE_INPUT_KEY, "1");
-      } catch {
-        /* sin almacenamiento: vale para esta sesión */
-      }
-      dialog.close();
-      resolve(true);
-    });
-  });
-}
-
 function runVoiceCommand(text) {
   els.paletteInput.value = text;
   state.paletteIndex = 0;

@@ -700,14 +700,12 @@ def test_paleta_de_comandos_navega_y_consulta(
     assert browser_errors == [], "\n".join(browser_errors)
 
 
-def test_paleta_dicta_comandos_con_voz(browser_errors: list[str], page: Any, base_url: str) -> None:
-    _go(page, base_url, "dashboard")
-    page.evaluate("() => localStorage.removeItem('antifraude:voice-input')")
+def _stub_speech_recognition(page: Any, transcript: str) -> None:
     page.evaluate(
-        """() => {
+        """(transcript) => {
             const Stub = class {
               start() {
-                setTimeout(() => this.onresult({ results: [[{ transcript: "abre casos" }]] }), 10);
+                setTimeout(() => this.onresult({ results: [[{ transcript }]] }), 10);
               }
               stop() {}
             };
@@ -716,8 +714,15 @@ def test_paleta_dicta_comandos_con_voz(browser_errors: list[str], page: Any, bas
               configurable: true,
               value: Stub,
             });
-        }"""
+        }""",
+        transcript,
     )
+
+
+def test_paleta_dicta_comandos_con_voz(browser_errors: list[str], page: Any, base_url: str) -> None:
+    _go(page, base_url, "dashboard")
+    page.evaluate("() => localStorage.removeItem('antifraude:voice-input')")
+    _stub_speech_recognition(page, "abre casos")
 
     page.keyboard.press("Control+k")
     page.click("#palette-mic")
@@ -728,6 +733,29 @@ def test_paleta_dicta_comandos_con_voz(browser_errors: list[str], page: Any, bas
     # El dictado "abre casos" ejecuta la navegación (comando seguro).
     expect(page.locator("#command-palette")).to_be_hidden()
     expect(page.locator("#view h1")).to_have_text("Bandeja de revisión")
+
+    assert browser_errors == [], "\n".join(browser_errors)
+
+
+def test_dicta_una_observacion_en_el_caso(
+    browser_errors: list[str], page: Any, base_url: str, sample_image: Path
+) -> None:
+    case_id = _create_case(page, base_url, sample_image)
+    _go(page, base_url, "cases")
+    _open_case(page, case_id)
+    page.click("[data-tab='6']")
+    page.evaluate("() => localStorage.removeItem('antifraude:voice-input')")
+    _stub_speech_recognition(page, "nota dictada para el caso")
+
+    page.click("[data-note-mic]")
+    dialog = page.get_by_role("dialog", name="Dictado por voz")
+    expect(dialog).to_be_visible()
+    dialog.get_by_role("button", name="Aceptar y dictar").click()
+
+    note_field = page.locator("[data-note-form] textarea[name='note']")
+    expect(note_field).to_have_value("nota dictada para el caso")
+    page.click("[data-note-form] button[type='submit']")
+    expect(page.locator("[data-notes]")).to_contain_text("nota dictada para el caso")
 
     assert browser_errors == [], "\n".join(browser_errors)
 
