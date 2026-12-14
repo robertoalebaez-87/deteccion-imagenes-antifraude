@@ -313,6 +313,8 @@ function currentRouteKey() {
   return ROUTES[key] ? key : "dashboard";
 }
 
+let routeSequence = 0;
+
 async function route() {
   if (!state.user) return;
   const key = currentRouteKey();
@@ -324,6 +326,7 @@ async function route() {
       return;
     }
   }
+  const sequence = ++routeSequence;
   state.current = key;
   markActive(key);
   window.closeSidebarInApp?.();
@@ -334,10 +337,16 @@ async function route() {
   try {
     await routeDef.render(els.view, context);
   } catch (error) {
+    if (sequence !== routeSequence) return;
     els.view.innerHTML = `<div class="card"><div class="card__body"><p class="form-error">${esc(
       error.message,
     )}</p></div></div>`;
     toast(error.message, "error");
+    return;
+  }
+  if (sequence !== routeSequence) {
+    // Otra navegación ocurrió mientras esta vista pintaba: la última gana.
+    void route();
   }
 }
 

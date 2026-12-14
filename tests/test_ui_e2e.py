@@ -687,6 +687,7 @@ def test_paleta_de_comandos_navega_y_consulta(
     page.keyboard.press("Enter")
     expect(palette).to_be_hidden()
     assert "#/cases" in page.url
+    expect(page.locator("#view h1")).to_have_text("Bandeja de revisión")
 
     # Texto libre: se convierte en pregunta al asistente de revisión.
     page.keyboard.press("Control+k")
