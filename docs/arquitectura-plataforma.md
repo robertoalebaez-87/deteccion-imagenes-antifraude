@@ -255,6 +255,22 @@ y área activa. Son indicadores de priorización, no conclusiones forenses.
 - La SPA incluye un panel contextual que sigue el caso abierto y muestra las
   citas; el historial de conversación vive en la sesión del navegador.
 
+### Búsqueda semántica local (RAG)
+
+- `GET /api/ai/search?q=...` recupera casos por significado y
+  `POST /api/ai/index` reindexa de forma incremental (`analysis:run`).
+- Los vectores se guardan en SQLite (`case_embeddings`, migración 017) como
+  float32 y la similitud se calcula con coseno en memoria: sin servidor
+  vectorial ni extensiones nativas.
+- Los embeddings son opcionales: `DETECCION_EMBEDDING_PROVIDER=ollama` con
+  `DETECCION_OLLAMA_EMBEDDING_MODEL`. Sin proveedor, la API y la UI declaran la
+  búsqueda como no disponible en lugar de simularla.
+- El documento indexado solo contiene campos ya registrados del caso (score,
+  estado, resultado, explicación, señales, software y herramientas
+  generativas); el hash del documento evita reindexar lo que no cambió.
+- La vista de Explorador ofrece la consulta y la indexación; los resultados
+  abren el detalle del caso.
+
 ## 8. Detectores
 
 Contrato en `domain/detection.py`:

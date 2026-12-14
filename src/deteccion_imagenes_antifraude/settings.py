@@ -61,6 +61,8 @@ _ENV_KEYS = {
     "ollama_url": "DETECCION_OLLAMA_URL",
     "ollama_model": "DETECCION_OLLAMA_MODEL",
     "ai_timeout_seconds": "DETECCION_AI_TIMEOUT_SECONDS",
+    "embedding_provider": "DETECCION_EMBEDDING_PROVIDER",
+    "ollama_embedding_model": "DETECCION_OLLAMA_EMBEDDING_MODEL",
 }
 
 _INT_KEYS = frozenset(
@@ -111,6 +113,9 @@ class Settings:
     ollama_url: str = "http://127.0.0.1:11434"
     ollama_model: str = ""
     ai_timeout_seconds: float = 60.0
+    #: Proveedor de embeddings para búsqueda semántica: "none" u "ollama".
+    embedding_provider: str = "none"
+    ollama_embedding_model: str = ""
 
     def __post_init__(self) -> None:
         if not self.jwt_secret:
@@ -141,6 +146,12 @@ class Settings:
             raise ValueError("ollama_url debe usar http:// o https://")
         if self.ai_timeout_seconds <= 0:
             raise ValueError("ai_timeout_seconds debe ser mayor que 0")
+        if self.embedding_provider not in {"none", "ollama"}:
+            raise ValueError("embedding_provider debe ser 'none' u 'ollama'")
+        if self.embedding_provider == "ollama" and not self.ollama_embedding_model.strip():
+            raise ValueError(
+                "ollama_embedding_model es obligatorio cuando embedding_provider=ollama"
+            )
 
     @property
     def smtp_configured(self) -> bool:
@@ -197,6 +208,8 @@ def load_settings(
         "ollama_url": "http://127.0.0.1:11434",
         "ollama_model": "",
         "ai_timeout_seconds": 60.0,
+        "embedding_provider": "none",
+        "ollama_embedding_model": "",
     }
     values.update(_read_platform_section(source))
     values.update(_environment_overrides(env))
@@ -231,6 +244,8 @@ def load_settings(
             ollama_url=str(values["ollama_url"]),
             ollama_model=str(values["ollama_model"]),
             ai_timeout_seconds=float(values["ai_timeout_seconds"]),
+            embedding_provider=str(values["embedding_provider"]).strip().lower(),
+            ollama_embedding_model=str(values["ollama_embedding_model"]),
         )
     except (TypeError, ValueError) as exc:
         raise ConfigurationError(f"configuracion de plataforma invalida: {exc}") from exc

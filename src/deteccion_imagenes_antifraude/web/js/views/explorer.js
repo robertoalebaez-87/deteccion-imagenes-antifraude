@@ -139,6 +139,36 @@ export async function renderExplorer(host, ctx) {
         <div class="bi-chip-row" data-active-filters></div>
       </div>
     </section>
+    <section class="card" style="margin-top:16px" data-semantic>
+      <div class="card__head">
+        <div>
+          <h2>Búsqueda semántica</h2>
+          <p class="muted">
+            Encuentra casos por significado, no solo por palabras exactas. Usa embeddings
+            locales; si no hay proveedor configurado, lo declara en lugar de simularlo.
+          </p>
+        </div>
+        ${
+          hasPermission(ctx.state.user, PERMISSIONS.analysisRun)
+            ? '<button class="btn btn--ghost btn--sm" type="button" data-semantic-index>Indexar casos</button>'
+            : ""
+        }
+      </div>
+      <div class="card__body">
+        <form class="toolbar" data-semantic-form>
+          <input
+            class="input"
+            type="search"
+            name="query"
+            placeholder="Ej.: documento con totales alterados…"
+            aria-label="Búsqueda semántica"
+          />
+          <button class="btn btn--primary" type="submit">Buscar</button>
+        </form>
+        <div data-semantic-results style="margin-top:12px"></div>
+      </div>
+    </section>
+
     <div style="margin-top:16px">${bookmarkBar()}</div>
     <section class="card" style="margin-top:16px">
       <div data-table>${skeletonTable(8)}</div>
@@ -153,6 +183,7 @@ export async function renderExplorer(host, ctx) {
   host.querySelector("[data-action='new']")?.addEventListener("click", () => {
     ctx.navigate("#/analyze");
   });
+  wireSemantic(host, ctx);
 
   const exportParams = () => ({
     status: filters.status,
@@ -432,4 +463,81 @@ async function loadResponsibles() {
   } catch {
     return [];
   }
+}
+
+async function wireSemantic(host, ctx) {
+  const form = host.querySelector("[data-semantic-form]");
+  const results = host.querySelector("[data-semantic-results]");
+  const indexButton = host.querySelector("[data-semantic-index]");
+  if (!form || !results) return;
+
+  const render = (data) => {
+    if (!data.available) {
+      results.innerHTML = `<p class="muted" style="font-size:12.5px">Búsqueda semántica no disponible: ${esc(
+        data.hint || "configura un proveedor de embeddings local.",
+      )}</p>`;
+      return;
+    }
+    if (!data.results.length) {
+      results.innerHTML = `<p class="muted" style="font-size:12.5px">${esc(
+        data.hint || "Sin coincidencias. Ajusta la consulta o indexa los casos.",
+      )}</p>`;
+      return;
+    }
+    results.innerHTML = `<div style="display:grid;gap:8px">
+      ${data.results
+        .map(
+          (item) => `
+        <button class="alert-item" type="button" data-semantic-case="${esc(
+          item.case_id,
+        )}" style="border:1px solid var(--line)">
+          <span class="alert-item__title">
+            ${esc(item.case_id)} · ${esc(item.filename)}
+            <span class="muted">(${(Number(item.similarity) * 100).toFixed(1)} %)</span>
+          </span>
+          <span class="alert-item__detail">
+            ${esc(item.status_label)} · ${esc(item.result_label)} · riesgo ${esc(
+              item.risk_level,
+            )} · score ${Number(item.score).toFixed(2)}
+          </span>
+        </button>`,
+        )
+        .join("")}
+    </div>`;
+    results.querySelectorAll("[data-semantic-case]").forEach((button) => {
+      button.addEventListener("click", () => ctx.openCase(button.dataset.semanticCase));
+    });
+  };
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const query = new FormData(form).get("query")?.toString().trim();
+    if (!query) return;
+    const button = form.querySelector("button[type='submit']");
+    setBusy(button, true);
+    try {
+      render(await api.semanticSearch(query));
+    } catch (error) {
+      toast(error.message, "error");
+    } finally {
+      setBusy(button, false);
+    }
+  });
+
+  indexButton?.addEventListener("click", async () => {
+    setBusy(indexButton, true);
+    try {
+      const data = await api.semanticIndex();
+      toast(
+        data.available
+          ? `Indexados ${data.indexed} casos (${data.skipped} sin cambios).`
+          : "Configura un proveedor de embeddings local para indexar.",
+        data.available ? "ok" : "warn",
+      );
+    } catch (error) {
+      toast(error.message, "error");
+    } finally {
+      setBusy(indexButton, false);
+    }
+  });
 }
