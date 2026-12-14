@@ -129,8 +129,22 @@ export const api = {
   capabilities() {
     return request("/api/capabilities");
   },
+  alerts() {
+    return request("/api/alerts");
+  },
   health() {
     return request("/api/health");
+  },
+  aiRun({ capability, caseId, question, screen } = {}) {
+    return request("/api/ai/run", {
+      method: "POST",
+      body: {
+        capability,
+        case_id: caseId || null,
+        question: question || null,
+        screen: screen || null,
+      },
+    });
   },
 
   // ----------------------------------------------------------- análisis
