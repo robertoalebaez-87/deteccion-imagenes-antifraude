@@ -313,8 +313,28 @@ function currentRouteKey() {
   return ROUTES[key] ? key : "dashboard";
 }
 
+let routeInFlight = false;
+let routeAgain = false;
+
 async function route() {
   if (!state.user) return;
+  if (routeInFlight) {
+    // Hay una vista pintando: al terminar se repinta la ruta vigente.
+    routeAgain = true;
+    return;
+  }
+  routeInFlight = true;
+  try {
+    do {
+      routeAgain = false;
+      await renderRoute();
+    } while (routeAgain);
+  } finally {
+    routeInFlight = false;
+  }
+}
+
+async function renderRoute() {
   const key = currentRouteKey();
   const routeDef = ROUTES[key];
   if (!hasPermission(state.user, routeDef.permission)) {
