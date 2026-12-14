@@ -3177,3 +3177,63 @@ html[data-theme="dark"] .bi-tabs {
   color: var(--muted);
   font-style: italic;
 }
+
+/* -------------------------------------------------- avatar y voz del asistente */
+.assistant__avatar {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  border-radius: 50%;
+  overflow: hidden;
+}
+
+.assistant__avatar svg {
+  display: block;
+}
+
+.assistant__identity {
+  flex: 1;
+  min-width: 0;
+}
+
+.assistant__tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.assistant__voice.is-active {
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+}
+
+.assistant__avatar[data-state="thinking"] {
+  animation: assistant-pulse 1s ease-in-out infinite;
+}
+
+.assistant__avatar[data-state="speaking"] .assistant__mouth {
+  animation: assistant-talk 0.32s ease-in-out infinite alternate;
+}
+
+@keyframes assistant-pulse {
+  50% {
+    transform: scale(1.06);
+  }
+}
+
+@keyframes assistant-talk {
+  from {
+    transform: translateY(0);
+  }
+
+  to {
+    transform: translateY(-1px) scaleY(0.6);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .assistant__avatar[data-state="thinking"],
+  .assistant__avatar[data-state="speaking"] .assistant__mouth {
+    animation: none;
+  }
+}

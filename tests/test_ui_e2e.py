@@ -616,6 +616,35 @@ def test_explicabilidad_comparativa_y_fundamentos(
     assistant = page.locator("#assistant")
     expect(assistant).to_be_visible()
     expect(page.locator("#assistant-context")).to_contain_text(case_id)
+    expect(page.locator("#assistant-avatar")).to_be_visible()
+
+    # Voz: se simula la síntesis del navegador y se comprueba que solo se usa
+    # una voz local y que la respuesta se pronuncia.
+    page.evaluate(
+        """() => {
+            window.__spoken = [];
+            Object.defineProperty(window, "speechSynthesis", {
+              configurable: true,
+              value: {
+                speak: (utterance) => window.__spoken.push(utterance.text),
+                cancel: () => {},
+                getVoices: () => [{ name: "Voz local", lang: "es-CO", localService: true }],
+              },
+            });
+            Object.defineProperty(window, "SpeechSynthesisUtterance", {
+              configurable: true,
+              value: class {
+                constructor(text) {
+                  this.text = text;
+                }
+              },
+            });
+        }"""
+    )
+    page.click("#assistant-voice")
+    expect(page.locator("#assistant-voice")).to_have_attribute("aria-pressed", "true")
+    spoken = page.evaluate("() => window.__spoken.length")
+
     page.fill(
         "#assistant-form input[name='message']",
         "¿Por qué este caso tiene esta prioridad?",
@@ -623,6 +652,8 @@ def test_explicabilidad_comparativa_y_fundamentos(
     page.click("#assistant-form button[type='submit']")
     expect(assistant).to_contain_text("prioridad de revisión")
     expect(assistant.locator(".assistant__cites")).to_contain_text("campo:risk_level")
+    assert page.evaluate("() => window.__spoken.length") > spoken
+    assert "prioridad" in page.evaluate("() => window.__spoken.at(-1)").lower()
 
     # Concepto con documentación pública citada y retroalimentación.
     page.fill("#assistant-form input[name='message']", "¿Qué es ELA?")

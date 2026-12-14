@@ -151,6 +151,8 @@ const els = {
   assistantSuggestions: document.getElementById("assistant-suggestions"),
   assistantForm: document.getElementById("assistant-form"),
   assistantContext: document.getElementById("assistant-context"),
+  assistantAvatar: document.getElementById("assistant-avatar"),
+  assistantVoice: document.getElementById("assistant-voice"),
 };
 
 /* ------------------------------------------------------------------ sesión */
@@ -528,6 +530,18 @@ function wireAssistant() {
   els.assistantToggle.addEventListener("click", () => toggleAssistant());
   els.assistantClose?.addEventListener("click", () => toggleAssistant(false));
   els.assistantForm?.addEventListener("submit", submitAssistantMessage);
+  state.voiceEnabled = voicePreference();
+  updateVoiceButton();
+  els.assistantVoice?.addEventListener("click", () => {
+    state.voiceEnabled = !state.voiceEnabled;
+    saveVoicePreference(state.voiceEnabled);
+    updateVoiceButton();
+    if (state.voiceEnabled) {
+      speakAssistant("Voz local activada.");
+    } else {
+      stopSpeaking();
+    }
+  });
   els.assistantSuggestions?.addEventListener("click", (event) => {
     const button = event.target.closest("[data-suggestion]");
     if (!button) return;
@@ -573,7 +587,86 @@ function toggleAssistant(force) {
   if (open) {
     loadAssistantHistory();
     els.assistantForm?.querySelector("input")?.focus();
+  } else {
+    stopSpeaking();
   }
+}
+
+/* ------------------------------------------------------ voz y avatar local */
+const VOICE_KEY = "antifraude:assistant:voice";
+
+function voicePreference() {
+  try {
+    return localStorage.getItem(VOICE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function saveVoicePreference(value) {
+  try {
+    localStorage.setItem(VOICE_KEY, value ? "1" : "0");
+  } catch {
+    /* sin almacenamiento: vale solo para esta sesión */
+  }
+}
+
+function updateVoiceButton() {
+  if (!els.assistantVoice) return;
+  els.assistantVoice.setAttribute("aria-pressed", String(state.voiceEnabled));
+  els.assistantVoice.setAttribute(
+    "aria-label",
+    state.voiceEnabled ? "Desactivar voz local" : "Activar voz local",
+  );
+  els.assistantVoice.classList.toggle("is-active", state.voiceEnabled);
+}
+
+function localVoice() {
+  const synth = window.speechSynthesis;
+  if (!synth?.getVoices) return null;
+  // Solo voces instaladas en el equipo: nunca se envía el texto a la nube.
+  const voices = (synth.getVoices() || []).filter((voice) => voice.localService);
+  return (
+    voices.find((voice) => String(voice.lang).toLowerCase().startsWith("es")) ||
+    voices[0] ||
+    null
+  );
+}
+
+function speakAssistant(text) {
+  if (!state.voiceEnabled || !text) return;
+  const synth = window.speechSynthesis;
+  if (!synth || typeof window.SpeechSynthesisUtterance !== "function") {
+    toast("Este navegador no ofrece síntesis de voz.", "warn");
+    return;
+  }
+  const voice = localVoice();
+  if (!voice) {
+    toast("No hay una voz local instalada; no se enviará el texto a voces en la nube.", "warn");
+    return;
+  }
+  synth.cancel();
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.voice = voice;
+  utterance.lang = voice.lang || "es-CO";
+  utterance.rate = 1;
+  utterance.onstart = () => setAssistantAvatar("speaking");
+  utterance.onend = () => setAssistantAvatar("idle");
+  utterance.onerror = () => setAssistantAvatar("idle");
+  synth.speak(utterance);
+}
+
+function stopSpeaking() {
+  try {
+    window.speechSynthesis?.cancel();
+  } catch {
+    /* navegador sin soporte */
+  }
+  setAssistantAvatar("idle");
+}
+
+function setAssistantAvatar(value) {
+  els.assistantAvatar?.setAttribute("data-state", value);
 }
 
 function assistantKey() {
@@ -674,6 +767,7 @@ async function submitAssistantMessage(event) {
     typing: true,
   });
   renderAssistantLog();
+  setAssistantAvatar("thinking");
   const button = els.assistantForm.querySelector("button[type='submit']");
   setBusy(button, true);
   const removeTyping = () => {
@@ -694,8 +788,11 @@ async function submitAssistantMessage(event) {
       sources: result.details?.sources || [],
     });
     renderAssistantSuggestions(result.details?.suggestions);
+    setAssistantAvatar("idle");
+    speakAssistant(result.text);
   } catch (error) {
     removeTyping();
+    setAssistantAvatar("idle");
     state.assistantHistory.push({ role: "bot", text: error.message });
   } finally {
     saveAssistantHistory();
