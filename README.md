@@ -93,6 +93,9 @@ uv sync
 uv run pre-commit install   # equivalente a: make dev
 ```
 
+Extras opcionales: `uv sync --extra external` (respaldo MaaS) y
+`uv sync --extra document` (OCR documental con RapidOCR/ONNX).
+
 ### Verificación
 
 ```bash
@@ -135,6 +138,10 @@ inicial:
   la decisión sigue siendo humana.
 - **Explicabilidad:** factores y señales derivados del score, metadatos y forense; nunca
   se inventan hallazgos. Los detectores no disponibles se declaran como tales.
+- **Consistencia documental (OCR):** con el extra `document` se reconoce el texto y se buscan
+  totales contradictorios, fechas futuras, campos repetidos con valores distintos o montos
+  ilegibles. Sin el extra el detector se declara no disponible; el texto completo nunca se
+  persiste, solo los indicios.
 - **Reportes:** PDF profesional y envío por correo con evidencia adjunta (si hay SMTP).
 - **Roles:** Soporte TI (ingesta y asignación a analistas), Analista → Supervisor →
   Auditor, con asignación obligatoria, clasificación humana Real/Fake al cerrar,
@@ -195,7 +202,8 @@ La salida en texto es un reporte con veredicto, confianza y porcentajes Real/Fak
 se exponen con `--format json`. El tau (umbral) es ajustable (`--tau`, alias `--threshold`, o
 `DETECCION_THRESHOLD` / TOML). Códigos de salida: `0` éxito, `2` entrada inválida, `3` fuentes no
 disponibles, `4` error de configuración. El respaldo externo es **opt-in** (`--allow-external`) y
-requiere el extra `external` (`uv sync --extra external`). La revisión del modelo se fija con
+requiere el extra `external` (`uv sync --extra external`); el OCR documental es otro extra
+opcional (`uv sync --extra document`). La revisión del modelo se fija con
 `DETECCION_MODEL_REVISION` para que el mismo binario produzca el mismo score.
 Guía completa: [`docs/uso-cli.md`](./docs/uso-cli.md).
 
