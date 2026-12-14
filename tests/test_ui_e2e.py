@@ -1208,7 +1208,7 @@ def test_pestanas_del_caso_son_accesibles_por_teclado(
     _open_case(page, case_id)
 
     tabs = page.get_by_role("dialog", name="Detalle del caso").get_by_role("tab")
-    expect(tabs).to_have_count(8)
+    expect(tabs).to_have_count(9)
     expect(tabs.nth(0)).to_have_attribute("aria-selected", "true")
     expect(page.locator("[data-panel='1']")).to_have_attribute("role", "tabpanel")
 
@@ -1220,8 +1220,8 @@ def test_pestanas_del_caso_son_accesibles_por_teclado(
     expect(page.locator("[data-panel='1']")).to_be_hidden()
 
     page.keyboard.press("End")
-    expect(tabs.nth(7)).to_have_attribute("aria-selected", "true")
-    expect(page.locator("[data-panel='8']")).to_be_visible()
+    expect(tabs.nth(8)).to_have_attribute("aria-selected", "true")
+    expect(page.locator("[data-panel='9']")).to_be_visible()
 
 
 def test_el_foco_no_escapa_del_modal(page: Any, base_url: str, sample_image: Path) -> None:

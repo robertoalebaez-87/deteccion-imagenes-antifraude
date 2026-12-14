@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import io
+import json
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
+from fastapi.responses import StreamingResponse
 
 from ...container import Container
 from ...domain.models import User
@@ -51,6 +54,26 @@ def list_audit(
         page_size=page_size,
         pages=(total + page_size - 1) // page_size,
         items=[AuditEventResponse(**event.as_dict()) for event in events],
+    )
+
+
+@router.get(
+    "/siem",
+    response_class=StreamingResponse,
+    summary="Exportar eventos para SIEM (NDJSON incremental)",
+)
+def siem_export(
+    since_id: Annotated[int, Query(ge=0, description="Ultimo id ya procesado")] = 0,
+    limit: Annotated[int, Query(ge=1, le=500)] = 200,
+    _: User = Depends(require(AUDIT_READ)),
+    container: Container = Depends(get_container),
+) -> StreamingResponse:
+    events = container.audit.stream_since(since_id, limit)
+    body = "".join(json.dumps(event.as_dict(), ensure_ascii=False) + "\n" for event in events)
+    return StreamingResponse(
+        io.BytesIO(body.encode("utf-8")),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-store"},
     )
 
 

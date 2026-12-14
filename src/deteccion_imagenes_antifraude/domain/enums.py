@@ -157,6 +157,8 @@ class AuditAction(StrEnum):
     WATCHLIST_CREATED = "watchlist.created"
     WATCHLIST_UPDATED = "watchlist.updated"
     WATCHLIST_DELETED = "watchlist.deleted"
+    CASE_LINKED = "case.linked"
+    CASE_UNLINKED = "case.unlinked"
     REPORT_GENERATED = "report.generated"
     REPORT_SENT = "report.sent"
     ANALYSIS_COMPLETED = "analysis.completed"
@@ -266,6 +268,8 @@ _ACTION_LABELS = {
     AuditAction.WATCHLIST_CREATED: "Entrada creada en lista de vigilancia",
     AuditAction.WATCHLIST_UPDATED: "Entrada actualizada en lista de vigilancia",
     AuditAction.WATCHLIST_DELETED: "Entrada eliminada de lista de vigilancia",
+    AuditAction.CASE_LINKED: "Caso vinculado",
+    AuditAction.CASE_UNLINKED: "Caso desvinculado",
     AuditAction.REPORT_GENERATED: "Reporte generado",
     AuditAction.REPORT_SENT: "Reporte enviado",
     AuditAction.ANALYSIS_COMPLETED: "Análisis completado",

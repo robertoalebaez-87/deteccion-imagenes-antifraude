@@ -14,6 +14,7 @@ from .infrastructure.storage import CaseStorage
 from .infrastructure.url_fetcher import UrlImageFetcher
 from .repositories.analytics_repository import AnalyticsRepository
 from .repositories.audit_repository import AuditRepository
+from .repositories.case_link_repository import CaseLinkRepository
 from .repositories.case_repository import CaseRepository
 from .repositories.feedback_repository import FeedbackRepository
 from .repositories.token_repository import TokenRepository
@@ -24,6 +25,7 @@ from .services.analytics_export_service import AnalyticsExportService
 from .services.analytics_service import AnalyticsService
 from .services.audit_service import AuditService
 from .services.auth_service import AuthService
+from .services.case_link_service import CaseLinkService
 from .services.case_service import CaseService
 from .services.dashboard_service import DashboardService
 from .services.detection_service import DetectionService
@@ -51,6 +53,7 @@ class Container:
     url_fetcher: UrlImageFetcher
     detection: DetectionService
     feedback: FeedbackService
+    links: CaseLinkService
     watchlist: WatchlistService
     analysis: AnalysisService
     dashboard: DashboardService
@@ -91,6 +94,11 @@ class Container:
         feedback = FeedbackService(
             cases_repository,
             FeedbackRepository(database),
+            audit,
+        )
+        links = CaseLinkService(
+            cases_repository,
+            CaseLinkRepository(database),
             audit,
         )
         watchlist = WatchlistService(WatchlistRepository(database), audit)
@@ -137,6 +145,7 @@ class Container:
             url_fetcher=fetcher,
             detection=detection,
             feedback=feedback,
+            links=links,
             watchlist=watchlist,
             analysis=analysis,
             dashboard=dashboard,

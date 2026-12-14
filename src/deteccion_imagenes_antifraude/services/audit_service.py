@@ -55,6 +55,10 @@ class AuditService:
     def for_case(self, case_id: str) -> list[AuditEvent]:
         return self._repository.for_case(case_id)
 
+    def stream_since(self, since_id: int, limit: int = 200) -> list[AuditEvent]:
+        """Eventos posteriores a un id, para integraciones SIEM."""
+        return self._repository.stream_since(since_id, limit)
+
     def actions(self) -> list[tuple[str, str]]:
         return self._repository.actions()
 

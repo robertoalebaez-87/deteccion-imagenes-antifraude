@@ -185,6 +185,20 @@ class AuditRepository:
             ).fetchall()
         return [_event_from_row(row) for row in rows]
 
+    def stream_since(self, since_id: int, limit: int = 200) -> list[AuditEvent]:
+        """Eventos posteriores a un id, en orden ascendente (para SIEM)."""
+        with self._database.connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT * FROM audit_events
+                 WHERE id > ?
+                 ORDER BY id ASC
+                 LIMIT ?
+                """,
+                (max(0, int(since_id)), max(1, min(int(limit), 500))),
+            ).fetchall()
+        return [_event_from_row(row) for row in rows]
+
     def actions(self) -> list[tuple[str, str]]:
         """Acciones distintas registradas, para poblar filtros."""
         with self._database.connect() as connection:

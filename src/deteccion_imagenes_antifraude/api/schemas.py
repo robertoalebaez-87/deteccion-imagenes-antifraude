@@ -369,6 +369,31 @@ class WatchlistEntryResponse(BaseModel):
     updated_at: str
 
 
+class CaseLinkRequest(BaseModel):
+    """Vinculo explicito con otro caso."""
+
+    linked_case_id: str = Field(min_length=1, max_length=80)
+    reason: str = Field(default="", max_length=500)
+
+
+class CaseLinkResponse(BaseModel):
+    """Vinculo serializado con el resumen del caso relacionado."""
+
+    id: int
+    case_id: str
+    direction: str
+    reason: str
+    created_by: str
+    created_by_name: str
+    created_at: str
+    status: str
+    status_label: str
+    result: str
+    result_label: str
+    risk_level: str
+    assigned_to_name: str | None = None
+
+
 class StatusChangeRequest(BaseModel):
     """Transicion de estado con motivo auditable y clasificacion humana."""
 

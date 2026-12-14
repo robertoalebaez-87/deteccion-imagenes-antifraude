@@ -635,6 +635,7 @@ export async function openCaseDetail(caseId, ctx, onChanged) {
           "Observaciones",
           "Historial",
           "Retroalimentación",
+          "Vinculados",
         ]
           .map(
             (label, index) =>
@@ -654,6 +655,7 @@ export async function openCaseDetail(caseId, ctx, onChanged) {
         ${renderNotes(data, ctx)}
         ${renderHistory(data.history)}
         ${renderFeedback(data, ctx)}
+        ${renderLinks(data, ctx)}
       </div>
     </div>
   `;
@@ -712,6 +714,7 @@ export async function openCaseDetail(caseId, ctx, onChanged) {
   wireActions(body, data, ctx, modal, onChanged);
   wireNotes(body, data, ctx, modal, onChanged);
   wireFeedback(body, data, ctx, onChanged);
+  wireLinks(body, data, ctx, modal, onChanged);
 }
 
 function renderSummary(data) {
@@ -1300,6 +1303,113 @@ function wireFeedback(body, data, ctx, onChanged) {
       setBusy(button, false);
     }
   });
+}
+
+function renderLinks(data, ctx) {
+  const can = hasPermission(ctx.state.user, PERMISSIONS.casesComment);
+  return `
+    <section data-panel="9" class="tab-panel" hidden>
+      <p class="muted" style="margin-bottom:12px">
+        Vínculos explícitos decididos por el analista, además de la similitud visual automática.
+      </p>
+      <div data-links><p class="muted">Cargando vínculos…</p></div>
+      ${
+        can
+          ? `<form data-link-form style="margin-top:16px;display:grid;gap:8px;max-width:560px">
+               <label class="field">
+                 <span class="field__label">ID del caso a vincular</span>
+                 <input class="input" name="linked_case_id" placeholder="C-20261213-XXXXXX-0001" required />
+               </label>
+               <label class="field">
+                 <span class="field__label">Motivo</span>
+                 <input class="input" name="reason" maxlength="500" placeholder="Misma campaña, mismo documento, reingreso…" />
+               </label>
+               <div style="display:flex;justify-content:flex-end">
+                 <button class="btn btn--dark" type="submit">Vincular caso</button>
+               </div>
+             </form>`
+          : ""
+      }
+    </section>
+  `;
+}
+
+async function wireLinks(body, data, ctx, modal, onChanged) {
+  const host = body.querySelector("[data-links]");
+  const load = async () => {
+    try {
+      const items = await api.cases.links(data.id);
+      host.innerHTML = items.length
+        ? `<div class="grid grid--two">${items
+            .map(
+              (item) => `
+                <article class="card" style="padding:12px">
+                  <div style="display:flex;justify-content:space-between;gap:8px;align-items:center">
+                    <span style="font-family:var(--mono);font-size:12px">${esc(item.case_id)}</span>
+                    <span class="badge badge--${esc(item.status)}">${esc(item.status_label)}</span>
+                  </div>
+                  <p class="muted" style="font-size:11.5px;margin-top:4px">${esc(item.reason || "Sin motivo")}</p>
+                  <p class="muted" style="font-size:11px">${esc(item.created_by_name)} · ${esc(
+                    fmtDateTime(item.created_at),
+                  )}</p>
+                  <div style="display:flex;gap:6px;justify-content:flex-end;margin-top:6px">
+                    <button class="btn btn--ghost btn--sm" data-open-link="${esc(item.case_id)}">Abrir</button>
+                    ${
+                      hasPermission(ctx.state.user, PERMISSIONS.casesComment)
+                        ? `<button class="btn btn--ghost btn--sm" data-unlink="${esc(item.case_id)}">Desvincular</button>`
+                        : ""
+                    }
+                  </div>
+                </article>`,
+            )
+            .join("")}</div>`
+        : '<p class="muted">Este caso no tiene vínculos explícitos.</p>';
+      host.querySelectorAll("[data-open-link]").forEach((button) => {
+        button.addEventListener("click", () => {
+          modal.close();
+          ctx.openCase(button.dataset.openLink);
+        });
+      });
+      host.querySelectorAll("[data-unlink]").forEach((button) => {
+        button.addEventListener("click", async () => {
+          try {
+            await api.cases.unlinkCase(data.id, button.dataset.unlink);
+            toast("Vínculo eliminado.", "ok");
+            await load();
+            onChanged?.();
+          } catch (error) {
+            toast(error.message, "error");
+          }
+        });
+      });
+    } catch (error) {
+      host.innerHTML = `<p class="form-error">${esc(error.message)}</p>`;
+    }
+  };
+
+  const form = body.querySelector("[data-link-form]");
+  form?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = form.querySelector("button[type='submit']");
+    setBusy(button, true);
+    try {
+      await api.cases.linkCase(
+        data.id,
+        form.linked_case_id.value.trim(),
+        form.reason.value.trim(),
+      );
+      toast("Caso vinculado.", "ok");
+      form.reset();
+      await load();
+      onChanged?.();
+    } catch (error) {
+      toast(error.message, "error");
+    } finally {
+      setBusy(button, false);
+    }
+  });
+
+  await load();
 }
 
 function renderHistory(history) {

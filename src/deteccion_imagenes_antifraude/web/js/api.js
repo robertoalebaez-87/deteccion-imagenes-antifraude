@@ -256,6 +256,21 @@ export const api = {
         body: payload,
       });
     },
+    links(caseId) {
+      return request(`/api/cases/${encodeURIComponent(caseId)}/links`);
+    },
+    linkCase(caseId, linkedCaseId, reason = "") {
+      return request(`/api/cases/${encodeURIComponent(caseId)}/links`, {
+        method: "POST",
+        body: { linked_case_id: linkedCaseId, reason },
+      });
+    },
+    unlinkCase(caseId, linkedCaseId) {
+      return request(
+        `/api/cases/${encodeURIComponent(caseId)}/links/${encodeURIComponent(linkedCaseId)}`,
+        { method: "DELETE" },
+      );
+    },
     async report(caseId) {
       return request(`/api/cases/${encodeURIComponent(caseId)}/report`, { as: "blob" });
     },

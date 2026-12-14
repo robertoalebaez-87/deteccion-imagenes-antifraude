@@ -1598,3 +1598,69 @@ def test_mfa_activa_login_y_codigos_de_recuperacion(client: TestClient) -> None:
         json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD},
     )
     assert simple.status_code == 200
+
+
+def test_vincula_y_desvincula_casos(client: TestClient) -> None:
+    # Arrange
+    login(client)
+    _team(client)
+    first = analyze(client, assigned_to=ANALYST)["case"]["id"]
+    second = analyze(
+        client,
+        name="patron.png",
+        assigned_to=ANALYST,
+        payload=_pattern_image_bytes(),
+    )["case"]["id"]
+
+    # Act
+    linked = client.post(
+        f"/api/cases/{first}/links",
+        json={"linked_case_id": second, "reason": "Misma campaña de fraude"},
+    )
+    duplicate = client.post(
+        f"/api/cases/{first}/links",
+        json={"linked_case_id": second},
+    )
+    self_link = client.post(
+        f"/api/cases/{first}/links",
+        json={"linked_case_id": first},
+    )
+    reverse = client.get(f"/api/cases/{second}/links")
+    removed = client.delete(f"/api/cases/{first}/links/{second}")
+
+    # Assert
+    assert linked.status_code == 201, linked.text
+    assert linked.json()[0]["case_id"] == second
+    assert duplicate.status_code == 409
+    assert self_link.status_code == 422
+    assert reverse.status_code == 200
+    assert reverse.json()[0]["case_id"] == first
+    assert reverse.json()[0]["direction"] == "in"
+    assert removed.status_code == 204
+    assert client.get(f"/api/cases/{first}/links").json() == []
+    history = client.get(f"/api/cases/{first}/audit").json()
+    actions = {event["action"] for event in history}
+    assert {"case.linked", "case.unlinked"} <= actions
+
+
+def test_exportacion_siem_es_incremental(client: TestClient) -> None:
+    import json
+
+    # Arrange
+    login(client)
+
+    # Act
+    first = client.get("/api/audit/siem?since_id=0&limit=5")
+
+    # Assert
+    assert first.status_code == 200
+    assert first.headers["content-type"].startswith("application/x-ndjson")
+    events = [json.loads(line) for line in first.text.splitlines() if line]
+    assert events
+    ids = [event["id"] for event in events]
+    assert ids == sorted(ids)
+    last = ids[-1]
+    second = client.get(f"/api/audit/siem?since_id={last}&limit=5")
+    assert second.status_code == 200
+    newer = [json.loads(line)["id"] for line in second.text.splitlines() if line]
+    assert all(identifier > last for identifier in newer)

@@ -41,6 +41,8 @@ from ..schemas import (
     CaseDetail,
     CaseFeedbackRequest,
     CaseFeedbackResponse,
+    CaseLinkRequest,
+    CaseLinkResponse,
     CaseListResponse,
     CaseNoteResponse,
     CaseSummary,
@@ -734,6 +736,50 @@ def record_case_feedback(
         actor=user,
     )
     return CaseFeedbackResponse(**saved.as_dict())
+
+
+@router.get(
+    "/{case_id}/links",
+    response_model=list[CaseLinkResponse],
+    summary="Casos vinculados",
+)
+def case_links(
+    case_id: str,
+    _: User = Depends(require(CASES_READ)),
+    container: Container = Depends(get_container),
+) -> list[CaseLinkResponse]:
+    return [CaseLinkResponse(**item.as_dict()) for item in container.links.for_case(case_id)]
+
+
+@router.post(
+    "/{case_id}/links",
+    response_model=list[CaseLinkResponse],
+    status_code=201,
+    summary="Vincular un caso",
+)
+def link_case(
+    case_id: str,
+    payload: CaseLinkRequest,
+    user: User = Depends(require(CASES_COMMENT)),
+    container: Container = Depends(get_container),
+) -> list[CaseLinkResponse]:
+    container.links.link(case_id, payload.linked_case_id, payload.reason, user)
+    return [CaseLinkResponse(**item.as_dict()) for item in container.links.for_case(case_id)]
+
+
+@router.delete(
+    "/{case_id}/links/{linked_case_id}",
+    status_code=204,
+    summary="Desvincular un caso",
+)
+def unlink_case(
+    case_id: str,
+    linked_case_id: str,
+    user: User = Depends(require(CASES_COMMENT)),
+    container: Container = Depends(get_container),
+) -> Response:
+    container.links.unlink(case_id, linked_case_id, user)
+    return Response(status_code=204)
 
 
 def _verification_record(case: Case) -> dict[str, object]:
