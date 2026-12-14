@@ -376,6 +376,15 @@ def _close_modal(page: Any) -> None:
 def test_todas_las_vistas_cargan_sin_errores(
     browser_errors: list[str], page: Any, base_url: str
 ) -> None:
+    _go(page, base_url, "dashboard")
+
+    # Alertas in-app: se abren, declaran el estado vacío y se cierran con Escape.
+    page.click("#alerts-toggle")
+    expect(page.locator("#alerts-menu")).to_be_visible()
+    expect(page.locator("#alerts-menu")).to_contain_text("Sin alertas pendientes.")
+    page.keyboard.press("Escape")
+    expect(page.locator("#alerts-menu")).to_be_hidden()
+
     for route in (
         "dashboard",
         "analyze",
@@ -589,6 +598,8 @@ def test_explicabilidad_comparativa_y_fundamentos(
 
     panel = page.locator("[data-panel='2']")
     expect(panel).to_contain_text("Fundamentos de priorización")
+    expect(panel).to_contain_text("Regla aplicada")
+    expect(panel).to_contain_text("no un veredicto de fraude")
     expect(panel).to_contain_text("Concentración de atención")
     expect(panel).to_contain_text("Región con mayor activación")
     expect(panel).to_contain_text("No son conclusiones forenses")
@@ -600,6 +611,34 @@ def test_explicabilidad_comparativa_y_fundamentos(
     expect(evidence).to_contain_text("Alertas forenses")
     expect(evidence).to_contain_text("Casos similares")
 
+    # Asistente contextual: sigue el caso abierto y cita los campos usados.
+    page.click("#assistant-toggle")
+    assistant = page.locator("#assistant")
+    expect(assistant).to_be_visible()
+    expect(page.locator("#assistant-context")).to_contain_text(case_id)
+    page.fill(
+        "#assistant-form input[name='message']",
+        "¿Por qué este caso tiene esta prioridad?",
+    )
+    page.click("#assistant-form button[type='submit']")
+    expect(assistant).to_contain_text("prioridad de revisión")
+    expect(assistant.locator(".assistant__cites")).to_contain_text("campo:risk_level")
+
+    # Concepto con documentación pública citada y retroalimentación.
+    page.fill("#assistant-form input[name='message']", "¿Qué es ELA?")
+    page.click("#assistant-form button[type='submit']")
+    expect(assistant).to_contain_text("Error Level Analysis")
+    expect(assistant.locator(".assistant__sources a").last).to_have_attribute(
+        "href", "https://fotoforensics.com/tutorial.php"
+    )
+    expect(
+        assistant.locator(".assistant__feedback button[data-feedback='up']").last
+    ).to_be_visible()
+
+    page.press("#assistant-form input[name='message']", "Escape")
+    expect(assistant).to_be_hidden()
+    expect(modal).to_be_visible()
+
     _close_modal(page)
     assert browser_errors == [], "\n".join(browser_errors)
 
@@ -609,6 +648,7 @@ def test_tablero_muestra_sla_y_responsables(page: Any, base_url: str) -> None:
 
     view = page.locator("#view")
     expect(view).to_contain_text("Acuerdo de nivel de servicio (SLA)")
+    expect(view).to_contain_text("Comparación con el periodo anterior")
     expect(view).to_contain_text("Por responsable")
     expect(view).to_contain_text("Dentro del SLA")
     expect(view).to_contain_text("Próximo a vencer")
@@ -625,6 +665,9 @@ def test_inteligencia_bi_filtros_tema_y_explorador(
     # Assert: la página de resumen monta pestañas y una visualización real.
     expect(page.locator("#view .bi-tabs")).to_be_visible()
     expect(page.locator("#view [data-chart] canvas").first).to_be_visible(timeout=20_000)
+    summary = page.locator("[data-executive-summary]")
+    expect(summary).to_contain_text("Resumen ejecutivo")
+    expect(summary).to_contain_text("casos")
 
     # Act: el filtro global vuelve a consultar la API con el riesgo elegido.
     page.select_option("[data-bi-filters] [data-filter='risk']", "critical")

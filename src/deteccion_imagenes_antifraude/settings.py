@@ -57,6 +57,10 @@ _ENV_KEYS = {
     "smtp_ssl": "DETECCION_SMTP_SSL",
     "admin_email": "DETECCION_ADMIN_EMAIL",
     "admin_password": "DETECCION_ADMIN_PASSWORD",
+    "ai_provider": "DETECCION_AI_PROVIDER",
+    "ollama_url": "DETECCION_OLLAMA_URL",
+    "ollama_model": "DETECCION_OLLAMA_MODEL",
+    "ai_timeout_seconds": "DETECCION_AI_TIMEOUT_SECONDS",
 }
 
 _INT_KEYS = frozenset(
@@ -70,7 +74,7 @@ _INT_KEYS = frozenset(
         "sla_close_hours",
     }
 )
-_FLOAT_KEYS = frozenset({"url_fetch_timeout_seconds"})
+_FLOAT_KEYS = frozenset({"url_fetch_timeout_seconds", "ai_timeout_seconds"})
 _BOOL_KEYS = frozenset({"cookie_secure", "smtp_starttls", "smtp_ssl"})
 
 
@@ -102,6 +106,11 @@ class Settings:
     smtp_ssl: bool = False
     admin_email: str = DEFAULT_ADMIN_EMAIL
     admin_password: str = DEFAULT_ADMIN_PASSWORD
+    #: Proveedor de IA opcional: "none" (por defecto) u "ollama".
+    ai_provider: str = "none"
+    ollama_url: str = "http://127.0.0.1:11434"
+    ollama_model: str = ""
+    ai_timeout_seconds: float = 60.0
 
     def __post_init__(self) -> None:
         if not self.jwt_secret:
@@ -124,6 +133,14 @@ class Settings:
             not origin.strip().startswith(("http://", "https://")) for origin in self.cors_origins
         ):
             raise ValueError("cors_origins debe usar http:// o https://")
+        if self.ai_provider not in {"none", "ollama"}:
+            raise ValueError("ai_provider debe ser 'none' u 'ollama'")
+        if self.ai_provider == "ollama" and not self.ollama_model.strip():
+            raise ValueError("ollama_model es obligatorio cuando ai_provider=ollama")
+        if not self.ollama_url.strip().startswith(("http://", "https://")):
+            raise ValueError("ollama_url debe usar http:// o https://")
+        if self.ai_timeout_seconds <= 0:
+            raise ValueError("ai_timeout_seconds debe ser mayor que 0")
 
     @property
     def smtp_configured(self) -> bool:
@@ -176,6 +193,10 @@ def load_settings(
         "smtp_ssl": False,
         "admin_email": DEFAULT_ADMIN_EMAIL,
         "admin_password": DEFAULT_ADMIN_PASSWORD,
+        "ai_provider": "none",
+        "ollama_url": "http://127.0.0.1:11434",
+        "ollama_model": "",
+        "ai_timeout_seconds": 60.0,
     }
     values.update(_read_platform_section(source))
     values.update(_environment_overrides(env))
@@ -206,6 +227,10 @@ def load_settings(
             smtp_ssl=bool(values["smtp_ssl"]),
             admin_email=str(values["admin_email"]),
             admin_password=str(values["admin_password"]),
+            ai_provider=str(values["ai_provider"]).strip().lower(),
+            ollama_url=str(values["ollama_url"]),
+            ollama_model=str(values["ollama_model"]),
+            ai_timeout_seconds=float(values["ai_timeout_seconds"]),
         )
     except (TypeError, ValueError) as exc:
         raise ConfigurationError(f"configuracion de plataforma invalida: {exc}") from exc
