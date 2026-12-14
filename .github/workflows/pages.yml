@@ -35,7 +35,7 @@ jobs:
           destination: ./_site
 
       - name: Subir artefacto
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
 
   deploy:
     name: Desplegar en GitHub Pages
