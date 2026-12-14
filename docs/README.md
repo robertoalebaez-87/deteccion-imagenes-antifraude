@@ -27,6 +27,9 @@ Documentos de referencia:
   (autocontenido, generado con Archify desde `arquitectura.json`).
 - [`arquitectura-plataforma.md`](./arquitectura-plataforma.md): capas, API, roles, flujo
   de análisis y despliegue de la plataforma.
+- [`DOCUMENTACION_COMPLETA_PROYECTO_ANTIFRAUDE.md`](./DOCUMENTACION_COMPLETA_PROYECTO_ANTIFRAUDE.md):
+  documento funcional y técnico completo: requerimientos RF/RNF, módulos, perspectiva del
+  usuario, modelo de datos, roles, flujo del caso y limitaciones.
 - [`qa/evaluacion-forense.md`](./qa/evaluacion-forense.md): evaluación de QA con
   Chromium/Playwright, hallazgos corregidos y pruebas que los fijan.
 - [`uso-cli.md`](./uso-cli.md): uso del comando `deteccion-imagenes-antifraude`.
