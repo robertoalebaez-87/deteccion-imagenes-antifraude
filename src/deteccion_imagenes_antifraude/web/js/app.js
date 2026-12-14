@@ -313,10 +313,28 @@ function currentRouteKey() {
   return ROUTES[key] ? key : "dashboard";
 }
 
-let routeSequence = 0;
+let routeInFlight = false;
+let routeAgain = false;
 
 async function route() {
   if (!state.user) return;
+  if (routeInFlight) {
+    // Hay una vista pintando: al terminar se repinta la ruta vigente.
+    routeAgain = true;
+    return;
+  }
+  routeInFlight = true;
+  try {
+    do {
+      routeAgain = false;
+      await renderRoute();
+    } while (routeAgain);
+  } finally {
+    routeInFlight = false;
+  }
+}
+
+async function renderRoute() {
   const key = currentRouteKey();
   const routeDef = ROUTES[key];
   if (!hasPermission(state.user, routeDef.permission)) {
@@ -326,7 +344,6 @@ async function route() {
       return;
     }
   }
-  const sequence = ++routeSequence;
   state.current = key;
   markActive(key);
   window.closeSidebarInApp?.();
@@ -337,16 +354,10 @@ async function route() {
   try {
     await routeDef.render(els.view, context);
   } catch (error) {
-    if (sequence !== routeSequence) return;
     els.view.innerHTML = `<div class="card"><div class="card__body"><p class="form-error">${esc(
       error.message,
     )}</p></div></div>`;
     toast(error.message, "error");
-    return;
-  }
-  if (sequence !== routeSequence) {
-    // Otra navegación ocurrió mientras esta vista pintaba: la última gana.
-    void route();
   }
 }
 
