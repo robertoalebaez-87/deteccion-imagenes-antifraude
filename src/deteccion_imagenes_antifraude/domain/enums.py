@@ -166,6 +166,8 @@ class AuditAction(StrEnum):
     AUTH_LOGIN = "auth.login"
     AUTH_LOGIN_FAILED = "auth.login_failed"
     AUTH_LOGOUT = "auth.logout"
+    MFA_ENABLED = "auth.mfa_enabled"
+    MFA_DISABLED = "auth.mfa_disabled"
 
     @property
     def label(self) -> str:
@@ -273,4 +275,6 @@ _ACTION_LABELS = {
     AuditAction.AUTH_LOGIN: "Inicio de sesión",
     AuditAction.AUTH_LOGIN_FAILED: "Intento de acceso fallido",
     AuditAction.AUTH_LOGOUT: "Cierre de sesión",
+    AuditAction.MFA_ENABLED: "Autenticación en dos pasos activada",
+    AuditAction.MFA_DISABLED: "Autenticación en dos pasos desactivada",
 }

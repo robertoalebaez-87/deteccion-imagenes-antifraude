@@ -1548,3 +1548,53 @@ def test_acciones_masivas_reportan_resultado_por_caso(client: TestClient) -> Non
     assert risk.status_code == 200, risk.text
     assert risk.json()["succeeded"] == 2
     assert client.get(f"/api/cases/{first}").json()["risk_level"] == "medium"
+
+
+def test_mfa_activa_login_y_codigos_de_recuperacion(client: TestClient) -> None:
+    from deteccion_imagenes_antifraude.infrastructure.totp import totp
+
+    # Arrange: activa MFA desde una sesión ya establecida.
+    login(client)
+    setup = client.post("/api/auth/mfa/setup")
+    assert setup.status_code == 200
+    secret = setup.json()["secret"]
+    enabled = client.post("/api/auth/mfa/enable", json={"code": totp(secret)})
+    assert enabled.status_code == 200
+    codes = enabled.json()["recovery_codes"]
+    assert len(codes) == 8
+    client.post("/api/auth/logout")
+
+    # Act / Assert: sin código no hay sesión; con TOTP o recuperación sí.
+    missing = client.post(
+        "/api/auth/login",
+        json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD},
+    )
+    assert missing.status_code == 401
+
+    with_totp = client.post(
+        "/api/auth/login",
+        json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD, "otp": totp(secret)},
+    )
+    assert with_totp.status_code == 200
+    client.headers["x-csrf-token"] = client.cookies.get("antifraude_csrf", "")
+    client.post("/api/auth/logout")
+
+    with_recovery = client.post(
+        "/api/auth/login",
+        json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD, "otp": codes[0]},
+    )
+    assert with_recovery.status_code == 200
+    client.headers["x-csrf-token"] = client.cookies.get("antifraude_csrf", "")
+
+    # Desactiva MFA y vuelve al login simple.
+    disabled = client.post(
+        "/api/auth/mfa/disable",
+        json={"password": ADMIN_PASSWORD, "code": totp(secret)},
+    )
+    assert disabled.status_code == 200
+    client.post("/api/auth/logout")
+    simple = client.post(
+        "/api/auth/login",
+        json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD},
+    )
+    assert simple.status_code == 200

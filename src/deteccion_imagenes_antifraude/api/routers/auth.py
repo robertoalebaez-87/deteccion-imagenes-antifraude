@@ -13,6 +13,10 @@ from ..csrf import CSRF_COOKIE_NAME
 from ..deps import CurrentUser, client_meta, get_container
 from ..schemas import (
     LoginRequest,
+    MfaCodeRequest,
+    MfaDisableRequest,
+    MfaEnableResponse,
+    MfaSetupResponse,
     PasswordChangeRequest,
     SessionResponse,
     UserResponse,
@@ -38,7 +42,13 @@ def login(
     container: Container = Depends(get_container),
 ) -> SessionResponse:
     ip, agent = client_meta(request)
-    session = container.auth.login(payload.email, payload.password, ip_address=ip, user_agent=agent)
+    session = container.auth.login(
+        payload.email,
+        payload.password,
+        otp=payload.otp,
+        ip_address=ip,
+        user_agent=agent,
+    )
     settings = container.settings
     response.set_cookie(
         key=settings.cookie_name,
@@ -96,6 +106,45 @@ def logout(
 )
 def me(user: CurrentUser) -> UserResponse:
     return UserResponse(**public_user(user))
+
+
+@router.post(
+    "/mfa/setup",
+    response_model=MfaSetupResponse,
+    summary="Iniciar la configuracion de MFA",
+)
+def setup_mfa(
+    user: CurrentUser,
+    container: Container = Depends(get_container),
+) -> MfaSetupResponse:
+    return MfaSetupResponse(**container.auth.setup_mfa(user))
+
+
+@router.post(
+    "/mfa/enable",
+    response_model=MfaEnableResponse,
+    summary="Confirmar MFA y entregar codigos de recuperacion",
+)
+def enable_mfa(
+    payload: MfaCodeRequest,
+    user: CurrentUser,
+    container: Container = Depends(get_container),
+) -> MfaEnableResponse:
+    return MfaEnableResponse(recovery_codes=container.auth.enable_mfa(user, payload.code))
+
+
+@router.post(
+    "/mfa/disable",
+    response_model=dict[str, str],
+    summary="Desactivar MFA",
+)
+def disable_mfa(
+    payload: MfaDisableRequest,
+    user: CurrentUser,
+    container: Container = Depends(get_container),
+) -> dict[str, str]:
+    container.auth.disable_mfa(user, payload.password, payload.code)
+    return {"status": "ok", "message": "Autenticacion en dos pasos desactivada"}
 
 
 @router.post(

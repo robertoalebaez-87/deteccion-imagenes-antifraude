@@ -116,10 +116,10 @@ function query(params = {}) {
 
 export const api = {
   // ------------------------------------------------------------- sesión
-  login(email, password) {
+  login(email, password, otp) {
     return request("/api/auth/login", {
       method: "POST",
-      body: { email, password },
+      body: { email, password, ...(otp ? { otp } : {}) },
     });
   },
   logout() {
@@ -132,6 +132,18 @@ export const api = {
     return request("/api/auth/password", {
       method: "POST",
       body: { current_password: currentPassword, new_password: newPassword },
+    });
+  },
+  mfaSetup() {
+    return request("/api/auth/mfa/setup", { method: "POST" });
+  },
+  mfaEnable(code) {
+    return request("/api/auth/mfa/enable", { method: "POST", body: { code } });
+  },
+  mfaDisable(password, code) {
+    return request("/api/auth/mfa/disable", {
+      method: "POST",
+      body: { password, code },
     });
   },
 

@@ -55,6 +55,11 @@ class LoginRequest(BaseModel):
 
     email: Email
     password: str = Field(min_length=1, max_length=256)
+    otp: str | None = Field(
+        default=None,
+        max_length=32,
+        description="Codigo TOTP o de recuperacion, si la cuenta tiene MFA",
+    )
 
 
 class UserResponse(BaseModel):
@@ -69,6 +74,7 @@ class UserResponse(BaseModel):
     created_at: str
     last_login_at: str | None = None
     must_change_password: bool = False
+    mfa_enabled: bool = False
     permissions: list[str] = Field(default_factory=list)
 
 
@@ -87,6 +93,32 @@ class PasswordChangeRequest(BaseModel):
 
     current_password: str = Field(min_length=1, max_length=256)
     new_password: str = Field(min_length=10, max_length=256)
+
+
+class MfaCodeRequest(BaseModel):
+    """Codigo de seis digitos del autenticador."""
+
+    code: str = Field(min_length=6, max_length=32)
+
+
+class MfaDisableRequest(BaseModel):
+    """Desactivacion protegida por contrasena y segundo factor."""
+
+    password: str = Field(min_length=1, max_length=256)
+    code: str = Field(min_length=6, max_length=32)
+
+
+class MfaSetupResponse(BaseModel):
+    """Secreto y URI para configurar el autenticador."""
+
+    secret: str
+    otpauth_url: str
+
+
+class MfaEnableResponse(BaseModel):
+    """Codigos de recuperacion de un solo uso."""
+
+    recovery_codes: list[str]
 
 
 class CaseSummary(BaseModel):

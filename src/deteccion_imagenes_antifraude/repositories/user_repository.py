@@ -123,6 +123,80 @@ class UserRepository:
                 connection.commit()
         return self.get_by_id(user_id)
 
+    # --------------------------------------------------------------- MFA
+    def mfa_secret(self, user_id: str) -> str | None:
+        """Secreto TOTP vigente (aunque aun no este confirmado)."""
+        with self._database.connect() as connection:
+            row = connection.execute(
+                "SELECT mfa_secret FROM users WHERE id = ?",
+                (user_id,),
+            ).fetchone()
+        return str(row["mfa_secret"]) if row and row["mfa_secret"] else None
+
+    def set_mfa_secret(self, user_id: str, secret: str) -> None:
+        """Guarda un secreto pendiente sin activar el segundo factor."""
+        with self._database.connect() as connection:
+            connection.execute(
+                "UPDATE users SET mfa_secret = ?, mfa_enabled = 0 WHERE id = ?",
+                (secret, user_id),
+            )
+            connection.commit()
+
+    def set_mfa_enabled(self, user_id: str, enabled: bool) -> None:
+        with self._database.connect() as connection:
+            connection.execute(
+                "UPDATE users SET mfa_enabled = ? WHERE id = ?",
+                (int(enabled), user_id),
+            )
+            connection.commit()
+
+    def disable_mfa(self, user_id: str) -> None:
+        """Borra secreto, estado y codigos de recuperacion."""
+        with self._database.connect() as connection:
+            connection.execute(
+                "UPDATE users SET mfa_secret = NULL, mfa_enabled = 0 WHERE id = ?",
+                (user_id,),
+            )
+            connection.execute(
+                "DELETE FROM mfa_recovery_codes WHERE user_id = ?",
+                (user_id,),
+            )
+            connection.commit()
+
+    def replace_recovery_codes(
+        self,
+        user_id: str,
+        code_hashes: list[str],
+        created_at: datetime,
+    ) -> None:
+        with self._database.connect() as connection:
+            connection.execute(
+                "DELETE FROM mfa_recovery_codes WHERE user_id = ?",
+                (user_id,),
+            )
+            connection.executemany(
+                """
+                INSERT INTO mfa_recovery_codes (user_id, code_hash, created_at)
+                VALUES (?, ?, ?)
+                """,
+                [(user_id, code_hash, to_iso(created_at)) for code_hash in code_hashes],
+            )
+            connection.commit()
+
+    def consume_recovery_code(self, user_id: str, code_hash: str, at: datetime) -> bool:
+        """Marca un codigo como usado; devuelve si era valido y estaba libre."""
+        with self._database.connect() as connection:
+            cursor = connection.execute(
+                """
+                UPDATE mfa_recovery_codes
+                   SET used_at = ?
+                 WHERE user_id = ? AND code_hash = ? AND used_at IS NULL
+                """,
+                (to_iso(at), user_id, code_hash),
+            )
+            connection.commit()
+            return bool(cursor.rowcount)
+
 
 def _user_from_row(row: sqlite3.Row) -> User:
     return User(
@@ -134,4 +208,5 @@ def _user_from_row(row: sqlite3.Row) -> User:
         created_at=parse_iso(row["created_at"]) or datetime.min,
         last_login_at=parse_iso(row["last_login_at"]),
         must_change_password=bool(row["must_change_password"]),
+        mfa_enabled=bool(row["mfa_enabled"]),
     )

@@ -76,6 +76,19 @@
             </span>
           </label>
 
+          <label class="field">
+            <span class="field__label">Código MFA <span class="muted">(si está activo)</span></span>
+            <input
+              class="input"
+              type="text"
+              name="otp"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              maxlength="32"
+              placeholder="123456 o código de recuperación"
+            />
+          </label>
+
           <p id="login-error" class="form-error" role="alert" hidden></p>
 
           <button class="btn btn--primary btn--block" type="submit" id="login-submit">
@@ -148,6 +161,7 @@
             </button>
             <div class="menu" id="user-dropdown" role="menu" hidden>
               <button class="menu__item" role="menuitem" data-action="password">Cambiar contraseña</button>
+              <button class="menu__item" role="menuitem" data-action="mfa">Autenticación en dos pasos</button>
               <button class="menu__item" role="menuitem" data-action="logout">Cerrar sesión</button>
             </div>
           </div>
