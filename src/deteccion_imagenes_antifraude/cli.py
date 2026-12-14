@@ -63,6 +63,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Verifica la cadena de hashes del historial auditable.",
     )
     verify_parser.add_argument("--format", choices=("text", "json"), default="text")
+    webhook_parser = subparsers.add_parser(
+        "deliver-webhooks",
+        help="Encola eventos nuevos y entrega los webhooks pendientes.",
+    )
+    webhook_parser.add_argument("--limit", type=int, default=100)
+    webhook_parser.add_argument("--format", choices=("text", "json"), default="text")
     return parser
 
 
@@ -203,6 +209,24 @@ def _run_verify_audit(args: argparse.Namespace) -> int:
     return 0 if valid else 1
 
 
+def _run_deliver_webhooks(args: argparse.Namespace) -> int:
+    """Ejecuta una pasada del worker de webhooks."""
+    from .container import Container
+
+    container = Container.build()
+    container.database.migrate()
+    result = container.webhooks.run_once(limit=max(1, int(args.limit)))
+    if args.format == "json":
+        print(json.dumps(result, ensure_ascii=False))
+    else:
+        print(
+            "Webhooks: "
+            f"{result['enqueued']} encolados, {result['delivered']} entregados, "
+            f"{result['retried']} reintentos, {result['failed']} fallidos."
+        )
+    return 0 if result["failed"] == 0 else 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Punto de entrada de la CLI. Devuelve el codigo de salida."""
     parser = build_parser()
@@ -211,6 +235,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run_purge(args)
     if args.command == "verify-audit":
         return _run_verify_audit(args)
+    if args.command == "deliver-webhooks":
+        return _run_deliver_webhooks(args)
     if args.command != "evaluate":
         parser.error(f"comando no soportado: {args.command}")
     try:

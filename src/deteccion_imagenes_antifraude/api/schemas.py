@@ -340,6 +340,39 @@ class BulkRiskRequest(BaseModel):
     reason: str = Field(default="", max_length=2000)
 
 
+class WebhookRequest(BaseModel):
+    """Alta de un webhook saliente."""
+
+    url: str = Field(min_length=1, max_length=500)
+    secret: str = Field(min_length=16, max_length=200)
+    description: str = Field(default="", max_length=120)
+    events: list[str] = Field(default_factory=list, max_length=50)
+
+
+class WebhookUpdateRequest(BaseModel):
+    """Cambios permitidos sobre un webhook."""
+
+    url: str | None = Field(default=None, min_length=1, max_length=500)
+    secret: str | None = Field(default=None, min_length=16, max_length=200)
+    description: str | None = Field(default=None, max_length=120)
+    events: list[str] | None = Field(default=None, max_length=50)
+    active: bool | None = None
+
+
+class WebhookResponse(BaseModel):
+    """Webhook serializado sin exponer el secreto."""
+
+    id: int
+    url: str
+    description: str
+    events: list[str]
+    active: bool
+    last_audit_id: int
+    created_by: str
+    created_at: str
+    updated_at: str
+
+
 class WatchlistEntryRequest(BaseModel):
     """Nueva entrada de vigilancia."""
 

@@ -272,6 +272,7 @@ git push
 | 2026-12-12 | pHash de 64 bits para similitud visual (distancia de Hamming, sin N+1), metadatos de cámara/dispositivo, alertas forenses agregadas y reporte PDF con identificación digital y evidencias relacionadas | Detectar reutilización y cambios menores sin depender de la igualdad exacta del SHA-256, manteniendo la decisión en el analista |
 | 2026-12-12 | Capa de inteligencia operativa (`/api/analytics/*`) con agregados SQL, filtros compartidos y exportación PDF/Excel/CSV; ECharts, ApexCharts y Plotly alojados en `web/vendor/` | Dashboards multipágina tipo Power BI/Fabric sin CDNs (CSP `script-src 'self'`), sin build step y sin ceder la decisión al modelo |
 | 2026-12-13 | Endurecimiento operativo: revisión fija del modelo, umbral calibrado como fuente única, revocación JWT, purga por retención, cadena de hashes de auditoría, defensa CSRF por origen y lectura acotada de subidas | Reduce cambios silenciosos del score, protege datos personales y hace verificable el historial sin alterar el flujo de decisión humana |
+| 2026-12-13 | MFA TOTP, listas de vigilancia, vinculación de casos, webhooks firmados con reintentos, exportación SIEM incremental y corrección ortográfica asistida en observaciones | Cierra brechas de seguridad, trazabilidad e integración, y mejora la calidad del registro humano sin cederle la decisión al modelo |
 
 ## 10. Notas y tareas pendientes
 

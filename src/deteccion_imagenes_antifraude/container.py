@@ -20,6 +20,7 @@ from .repositories.feedback_repository import FeedbackRepository
 from .repositories.token_repository import TokenRepository
 from .repositories.user_repository import UserRepository
 from .repositories.watchlist_repository import WatchlistRepository
+from .repositories.webhook_repository import WebhookRepository
 from .services.analysis_service import AnalysisService, Evaluator, Saliency
 from .services.analytics_export_service import AnalyticsExportService
 from .services.analytics_service import AnalyticsService
@@ -33,6 +34,7 @@ from .services.feedback_service import FeedbackService
 from .services.report_service import ReportService
 from .services.spelling_service import SpellingService
 from .services.watchlist_service import WatchlistService
+from .services.webhook_service import WebhookService
 from .settings import Settings, load_settings
 
 
@@ -57,6 +59,7 @@ class Container:
     links: CaseLinkService
     spelling: SpellingService
     watchlist: WatchlistService
+    webhooks: WebhookService
     analysis: AnalysisService
     dashboard: DashboardService
     analytics: AnalyticsService
@@ -104,6 +107,7 @@ class Container:
             audit,
         )
         watchlist = WatchlistService(WatchlistRepository(database), audit)
+        webhooks = WebhookService(WebhookRepository(database), audit)
         spelling = SpellingService()
         analysis_kwargs: dict[str, Any] = {}
         if metadata_analyzer is not None:
@@ -151,6 +155,7 @@ class Container:
             links=links,
             spelling=spelling,
             watchlist=watchlist,
+            webhooks=webhooks,
             analysis=analysis,
             dashboard=dashboard,
             analytics=analytics,

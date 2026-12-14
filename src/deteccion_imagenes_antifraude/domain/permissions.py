@@ -27,6 +27,7 @@ DASHBOARD_READ = "dashboard:read"
 EXPORT_RUN = "export:run"
 USERS_MANAGE = "users:manage"
 WATCHLIST_MANAGE = "watchlist:manage"
+WEBHOOKS_MANAGE = "webhooks:manage"
 
 ALL_PERMISSIONS: frozenset[str] = frozenset(
     {
@@ -47,6 +48,7 @@ ALL_PERMISSIONS: frozenset[str] = frozenset(
         EXPORT_RUN,
         USERS_MANAGE,
         WATCHLIST_MANAGE,
+        WEBHOOKS_MANAGE,
     }
 )
 

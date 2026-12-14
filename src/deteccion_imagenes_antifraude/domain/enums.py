@@ -159,6 +159,9 @@ class AuditAction(StrEnum):
     WATCHLIST_DELETED = "watchlist.deleted"
     CASE_LINKED = "case.linked"
     CASE_UNLINKED = "case.unlinked"
+    WEBHOOK_CREATED = "webhook.created"
+    WEBHOOK_UPDATED = "webhook.updated"
+    WEBHOOK_DELETED = "webhook.deleted"
     REPORT_GENERATED = "report.generated"
     REPORT_SENT = "report.sent"
     ANALYSIS_COMPLETED = "analysis.completed"
@@ -270,6 +273,9 @@ _ACTION_LABELS = {
     AuditAction.WATCHLIST_DELETED: "Entrada eliminada de lista de vigilancia",
     AuditAction.CASE_LINKED: "Caso vinculado",
     AuditAction.CASE_UNLINKED: "Caso desvinculado",
+    AuditAction.WEBHOOK_CREATED: "Webhook creado",
+    AuditAction.WEBHOOK_UPDATED: "Webhook actualizado",
+    AuditAction.WEBHOOK_DELETED: "Webhook eliminado",
     AuditAction.REPORT_GENERATED: "Reporte generado",
     AuditAction.REPORT_SENT: "Reporte enviado",
     AuditAction.ANALYSIS_COMPLETED: "Análisis completado",

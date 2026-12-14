@@ -168,7 +168,13 @@ Mantenimiento y trazabilidad:
 uv run deteccion-imagenes-antifraude purge          # simula la purga por retención
 uv run deteccion-imagenes-antifraude purge --apply  # elimina evidencias vencidas
 uv run deteccion-imagenes-antifraude verify-audit   # verifica la cadena de hashes
+uv run deteccion-imagenes-antifraude deliver-webhooks --limit 100
 ```
+
+Los webhooks salientes se administran en `/api/webhooks` (solo administración). Cada entrega
+incluye `X-Antifraude-Event`, `X-Antifraude-Delivery` y `X-Antifraude-Signature`
+(HMAC-SHA256 del cuerpo), con reintentos y backoff. Para integraciones de solo lectura, el
+SIEM puede consumir `GET /api/audit/siem?since_id=<ultimo-id>` en NDJSON incremental.
 
 Configura `image_dir` (en `.deteccion/config.toml` o `DETECCION_IMAGE_DIR`) para evaluar con solo el
 nombre, o usa el atajo `make run IMAGEN=foto_local.jpg`.

@@ -1685,3 +1685,32 @@ def test_revision_ortografica_requiere_sesion_y_limite(client: TestClient) -> No
     assert client.post("/api/spelling/check", json={"text": "hola"}).status_code == 401
     login(client)
     assert client.post("/api/spelling/check", json={"text": "a" * 2001}).status_code == 422
+
+
+def test_webhooks_crud_y_permisos(client: TestClient) -> None:
+    # Arrange
+    login(client)
+
+    # Act
+    created = client.post(
+        "/api/webhooks",
+        json={
+            "url": "https://siem.example/hook",
+            "secret": "secreto-de-prueba-1234567890",
+            "description": "SIEM",
+            "events": ["case.created"],
+        },
+    )
+    entry = created.json()
+    listed = client.get("/api/webhooks")
+    updated = client.patch(f"/api/webhooks/{entry['id']}", json={"active": False})
+    _team(client)
+    _switch(client, ANALYST)
+    forbidden = client.get("/api/webhooks")
+
+    # Assert
+    assert created.status_code == 201, created.text
+    assert "secret" not in entry
+    assert listed.status_code == 200 and len(listed.json()) == 1
+    assert updated.status_code == 200 and updated.json()["active"] is False
+    assert forbidden.status_code == 403
