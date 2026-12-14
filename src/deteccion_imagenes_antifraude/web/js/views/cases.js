@@ -729,14 +729,32 @@ function renderExplanation(data) {
 
 function renderPrioritization(data) {
   const explanation = data.explanation || {};
+  const priority = explanation.priority || {};
   const activation = data.activation || {};
   const confidence =
     explanation.confidence != null ? Number(explanation.confidence) : null;
   const margin = explanation.margin != null ? Number(explanation.margin) : null;
   const regions = activation.available ? activation.regions || [] : [];
   const top = regions[0];
+  const priorityFlag =
+    priority.level === "critical" || priority.level === "high"
+      ? "flag--high"
+      : priority.level === "medium"
+        ? "flag--warning"
+        : "";
   return `
     <h3 style="font-size:16px;margin:24px 0 8px">Fundamentos de priorización</h3>
+    ${
+      priority.level
+        ? `<div class="flag ${priorityFlag}" style="margin-bottom:14px">
+             <strong>Prioridad ${esc(priority.label || priority.level)}</strong>
+             <span>Regla aplicada: ${esc(priority.rule || "")}</span>
+             ${(priority.reasons || []).map((reason) => `<span>${esc(reason)}</span>`).join("")}
+             <span><b>Siguiente paso:</b> ${esc(priority.next_step || "")}</span>
+             <span>Es una prioridad de revisión, no un veredicto de fraude.</span>
+           </div>`
+        : ""
+    }
     <dl class="kv">
       <div><dt>Score del modelo</dt><dd>${Number(data.score).toFixed(4)}</dd></div>
       <div><dt>Umbral tau</dt><dd>${Number(data.threshold).toFixed(2)}</dd></div>

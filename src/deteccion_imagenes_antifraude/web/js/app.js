@@ -139,6 +139,9 @@ const els = {
   initials: document.getElementById("user-initials"),
   dropdown: document.getElementById("user-dropdown"),
   userMenu: document.getElementById("user-menu"),
+  alertsToggle: document.getElementById("alerts-toggle"),
+  alertsMenu: document.getElementById("alerts-menu"),
+  alertsCount: document.getElementById("alerts-count"),
   banner: document.getElementById("password-banner"),
   footer: document.getElementById("footer-meta"),
   assistant: document.getElementById("assistant"),
@@ -178,6 +181,7 @@ async function startSession(user) {
   els.app.hidden = false;
   paintUser();
   buildNav();
+  void loadAlerts();
   route();
   if (user.must_change_password) {
     els.banner.hidden = false;
@@ -442,6 +446,29 @@ function wireShell() {
     userMenu?.setAttribute("aria-expanded", "false");
   });
 
+  const closeAlerts = () => {
+    if (!els.alertsMenu) return;
+    els.alertsMenu.hidden = true;
+    els.alertsToggle?.setAttribute("aria-expanded", "false");
+  };
+  els.alertsToggle?.addEventListener("click", () => {
+    const open = els.alertsMenu.hidden;
+    els.alertsMenu.hidden = !open;
+    els.alertsToggle.setAttribute("aria-expanded", String(open));
+    if (open) void loadAlerts();
+  });
+  els.alertsMenu?.addEventListener("click", (event) => {
+    const action = event.target.closest("[data-alert-action]")?.dataset.alertAction;
+    if (!action) return;
+    closeAlerts();
+    context.navigate(action);
+  });
+  document.addEventListener("click", (event) => {
+    if (!els.alertsMenu || els.alertsMenu.hidden) return;
+    if (els.alertsToggle?.contains(event.target) || els.alertsMenu.contains(event.target)) return;
+    closeAlerts();
+  });
+
   document.querySelectorAll("[data-action='password']").forEach((button) => {
     if (button.closest("#user-dropdown")) return;
     button.addEventListener("click", () => openPasswordModal(false));
@@ -462,6 +489,7 @@ function wireShell() {
       dropdown.hidden = true;
       userMenu?.setAttribute("aria-expanded", "false");
       if (els.assistant && !els.assistant.hidden) toggleAssistant(false);
+      closeAlerts();
       closeSidebar();
     }
     if (event.key === "/" && document.activeElement?.tagName !== "INPUT") {
@@ -674,6 +702,54 @@ async function submitAssistantMessage(event) {
     renderAssistantLog();
     setBusy(button, false);
   }
+}
+
+/* ----------------------------------------------------------------- alertas */
+async function loadAlerts() {
+  if (!state.user || !els.alertsMenu) return;
+  try {
+    renderAlerts(await api.alerts());
+  } catch {
+    /* el cliente HTTP ya avisa si la sesión expiró */
+  }
+}
+
+function renderAlerts(data) {
+  const alerts = data.alerts || [];
+  const total = Number(data.total) || 0;
+  if (els.alertsCount) {
+    els.alertsCount.textContent = total > 99 ? "99+" : String(total);
+    els.alertsCount.hidden = total === 0;
+  }
+  els.alertsToggle?.setAttribute("aria-label", `Alertas operativas (${total})`);
+  if (!alerts.length) {
+    els.alertsMenu.innerHTML = '<p class="alerts__empty">Sin alertas pendientes.</p>';
+    return;
+  }
+  els.alertsMenu.innerHTML = `
+    <div class="alerts__head"><span>Alertas operativas</span><span>${total}</span></div>
+    ${alerts
+      .map(
+        (alert) => `
+        <button class="alert-item" type="button" role="menuitem" ${
+          alert.action ? `data-alert-action="${esc(alert.action)}"` : ""
+        }>
+          <span class="alert-item__title">
+            <i class="alert-dot alert-dot--${esc(alert.severity)}"></i>
+            ${esc(alert.title)} <span class="muted">(${Number(alert.count) || 0})</span>
+          </span>
+          <span class="alert-item__detail">${esc(alert.detail)}</span>
+          ${
+            (alert.case_ids || []).length
+              ? `<span class="alert-item__cases">${alert.case_ids
+                  .map((id) => `<span class="alert-item__case">${esc(id)}</span>`)
+                  .join("")}</span>`
+              : ""
+          }
+        </button>`,
+      )
+      .join("")}
+  `;
 }
 
 /* --------------------------------------------------------------- password */

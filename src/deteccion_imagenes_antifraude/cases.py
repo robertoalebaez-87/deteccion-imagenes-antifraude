@@ -45,6 +45,79 @@ def priority_for(score: float, threshold: float, low_confidence: bool = False) -
     return "low"
 
 
+PRIORITY_LABELS = {
+    "critical": "Crítico",
+    "high": "Alto",
+    "medium": "Medio",
+    "low": "Bajo",
+}
+_PRIORITY_RULES = {
+    "critical": "score >= tau y score >= 0.85",
+    "high": "score >= tau",
+    "medium": "cerca de tau (<= 0.15 por debajo) o baja confianza",
+    "low": "resto",
+}
+_PRIORITY_NEXT_STEPS = {
+    "critical": "Revisar de inmediato: el score es alto y supera el umbral.",
+    "high": "Revisar antes que el resto: el score supera el umbral.",
+    "medium": "Revisar con atención: el caso está cerca del umbral o el modelo dudó.",
+    "low": "Puede seguir el flujo estándar: el score está lejos del umbral.",
+}
+
+
+def explain_priority(
+    score: float, threshold: float, low_confidence: bool = False
+) -> dict[str, Any]:
+    """Desglose determinista del nivel de prioridad y de la regla que lo disparó.
+
+    Prioriza la revisión, no dictamina fraude: el nivel se deriva solo de
+    score, tau y baja confianza, y se declara explícitamente que no es un
+    veredicto sobre la imagen.
+    """
+    level = priority_for(score, threshold, low_confidence)
+    margin = score - threshold
+    reasons: list[str] = []
+    if level == "critical":
+        reasons.append(
+            f"El score {score:.2f} supera tau {threshold:.2f} "
+            f"(+{margin * 100:.1f} pts) y alcanza el corte crítico {CRITICAL_SCORE:.2f}."
+        )
+    elif level == "high":
+        reasons.append(
+            f"El score {score:.2f} supera tau {threshold:.2f} (+{margin * 100:.1f} pts), "
+            f"pero no alcanza el corte crítico {CRITICAL_SCORE:.2f}."
+        )
+    elif level == "medium":
+        if low_confidence:
+            reasons.append(
+                "El modelo quedó por debajo del piso de confianza: su resultado no es concluyente."
+            )
+        if score < threshold and score >= max(0.0, threshold - NEAR_THRESHOLD):
+            reasons.append(
+                f"El score {score:.2f} está a {-margin * 100:.1f} pts por debajo de "
+                f"tau {threshold:.2f} (margen de {NEAR_THRESHOLD * 100:.0f} pts)."
+            )
+    else:
+        reasons.append(
+            f"El score {score:.2f} queda a {-margin * 100:.1f} pts por debajo de "
+            f"tau {threshold:.2f} y el modelo no marcó baja confianza."
+        )
+    return {
+        "level": level,
+        "label": PRIORITY_LABELS[level],
+        "rule": _PRIORITY_RULES[level],
+        "reasons": reasons,
+        "next_step": _PRIORITY_NEXT_STEPS[level],
+        "inputs": {
+            "score": round(float(score), 4),
+            "threshold": round(float(threshold), 4),
+            "low_confidence": bool(low_confidence),
+        },
+        "cutoffs": {"critical": CRITICAL_SCORE, "near_threshold": NEAR_THRESHOLD},
+        "is_fraud_verdict": False,
+    }
+
+
 def load_audit(path: Path) -> list[dict[str, Any]]:
     """Lee el registro auditable y anota case_id, audit_line y prioridad."""
     records: list[dict[str, Any]] = []

@@ -25,6 +25,7 @@ from ..domain.errors import PlatformError
 from ..settings import Settings, load_settings
 from .routers import (
     ai,
+    alerts,
     analysis,
     analytics,
     audit,
@@ -143,6 +144,7 @@ def _register_openapi(app: FastAPI, settings: Settings) -> None:
 def _register_routes(app: FastAPI) -> None:
     app.include_router(system.router, prefix="/api")
     app.include_router(ai.router, prefix="/api")
+    app.include_router(alerts.router, prefix="/api")
     app.include_router(predict.router)
     app.include_router(auth.router, prefix="/api")
     app.include_router(analysis.router, prefix="/api")

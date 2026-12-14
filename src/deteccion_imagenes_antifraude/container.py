@@ -17,6 +17,7 @@ from .repositories.audit_repository import AuditRepository
 from .repositories.case_repository import CaseRepository
 from .repositories.user_repository import UserRepository
 from .services.ai_service import AiService
+from .services.alert_service import AlertService
 from .services.analysis_service import AnalysisService, Evaluator, Saliency
 from .services.analytics_export_service import AnalyticsExportService
 from .services.analytics_service import AnalyticsService
@@ -41,6 +42,7 @@ class Container:
     analytics_repository: AnalyticsRepository
     audit: AuditService
     ai: AiService
+    alerts: AlertService
     auth: AuthService
     cases: CaseService
     storage: CaseStorage
@@ -73,6 +75,7 @@ class Container:
         analytics_repository = AnalyticsRepository(database)
         audit = AuditService(audit_repository)
         ai = AiService(cases_repository, provider=_ai_provider(resolved))
+        alerts = AlertService(cases_repository, resolved)
         auth = AuthService(users, audit, resolved)
         cases = CaseService(cases_repository, users, audit)
         storage = CaseStorage(resolved.storage_dir)
@@ -117,6 +120,7 @@ class Container:
             analytics_repository=analytics_repository,
             audit=audit,
             ai=ai,
+            alerts=alerts,
             auth=auth,
             cases=cases,
             storage=storage,
