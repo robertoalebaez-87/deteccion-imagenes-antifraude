@@ -101,6 +101,8 @@ function modelHtml(data) {
         subtitle: "Tasa Fake observada frente al score medio de cada tramo.",
         className: "bi-span-6",
       })}
+      ${modelSourceTable(data.by_source || [])}
+      ${frozenCard(data.frozen || {})}
       <article class="card bi-span-6">
         <div class="card__head"><div><h2>Lectura de calidad</h2>
           <p class="muted">Qué significan estas métricas para la operación.</p></div></div>
@@ -127,6 +129,76 @@ function modelHtml(data) {
       </article>
     </section>
   `;
+}
+
+function modelSourceTable(items) {
+  if (!items.length) {
+    return `
+      <article class="card bi-span-6">
+        <div class="card__head"><div><h2>Desempeño por fuente</h2>
+          <p class="muted">Aún no hay decisiones humanas para separar local y externo.</p></div></div>
+      </article>`;
+  }
+  return `
+    <article class="card bi-span-6">
+      <div class="card__head"><div><h2>Desempeño por fuente</h2>
+        <p class="muted">El modelo local y el respaldo externo pueden tener distribuciones distintas.</p></div></div>
+      <div class="card__body table-wrap">
+        <table class="table table-sm">
+          <thead><tr><th>Fuente</th><th class="text-end">n</th><th class="text-end">Acuerdo</th>
+            <th class="text-end">Precisión</th><th class="text-end">Recall</th>
+            <th class="text-end">Especificidad</th></tr></thead>
+          <tbody>
+            ${items
+              .map(
+                (item) => `
+              <tr>
+                <td>${esc(item.label || item.source)}</td>
+                <td class="text-end">${fmtNumber(item.total)}</td>
+                <td class="text-end">${fmtPct(item.metrics.agreement_rate)}</td>
+                <td class="text-end">${fmtPct(item.metrics.precision)}</td>
+                <td class="text-end">${fmtPct(item.metrics.recall)}</td>
+                <td class="text-end">${fmtPct(item.metrics.specificity)}</td>
+              </tr>`,
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>
+    </article>`;
+}
+
+function frozenCard(frozen) {
+  if (!frozen.available) {
+    return `
+      <article class="card bi-span-6">
+        <div class="card__head"><div><h2>Evaluación congelada (test)</h2>
+          <p class="muted">No publicada todavía. El arnés está en scripts/evaluate.py y el umbral en config/threshold.yaml.</p></div></div>
+      </article>`;
+  }
+  const matrix = frozen.confusion_matrix || {};
+  return `
+    <article class="card bi-span-6">
+      <div class="card__head">
+        <div><h2>Evaluación congelada (test)</h2>
+          <p class="muted">Umbral ${fmtNumber(frozen.threshold)} · calibrado en ${esc(
+            frozen.calibrated_on || "-",
+          )} · ${fmtNumber(frozen.total)} casos</p></div>
+        <span class="badge badge--${frozen.feasible ? "ok" : "warning"}">${
+          frozen.feasible ? "Factible" : "No factible"
+        }</span>
+      </div>
+      <div class="card__body grid grid--two">
+        <p><span class="muted">Recall Fake</span><br /><b>${fmtPct(frozen.recall_fake)}</b></p>
+        <p><span class="muted">FPR Real</span><br /><b>${fmtPct(frozen.fpr_real)}</b></p>
+        <p><span class="muted">Exactitud</span><br /><b>${fmtPct(frozen.accuracy)}</b></p>
+        <p><span class="muted">Matriz</span><br /><b>TP ${fmtNumber(
+          matrix.true_positive,
+        )} · FP ${fmtNumber(matrix.false_positive)} · FN ${fmtNumber(
+          matrix.false_negative,
+        )} · TN ${fmtNumber(matrix.true_negative)}</b></p>
+      </div>
+    </article>`;
 }
 
 async function paintModel(body, data) {

@@ -11,8 +11,10 @@ humana registrada en el caso.
 
 from __future__ import annotations
 
+import json
 import statistics
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from ..domain.clock import to_iso, utc_now
@@ -367,7 +369,9 @@ class AnalyticsService:
                 "heatmaps": coverage,
             },
             "confusion": confusion,
+            "by_source": _confusion_by_source(labels),
             "calibration": _calibration_payload(calibration),
+            "frozen": _frozen_report(),
             "disagreements": self._summaries_by_ids(disagreement_ids),
             "low_confidence": self._summaries_by_ids(low_confidence_ids),
             "insights": insights,
@@ -606,6 +610,56 @@ def _confusion(labels: list[dict[str, Any]]) -> dict[str, Any]:
             "agreement_rate": accuracy,
             "error_rate": _rate(fp + fn, total),
         },
+    }
+
+
+def _confusion_by_source(labels: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Metricas supervisadas separadas por origen de la inferencia."""
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in labels:
+        source = str(row.get("source") or "local")
+        grouped.setdefault(source, []).append(row)
+    payload: list[dict[str, Any]] = []
+    for source, rows in sorted(grouped.items()):
+        result = _confusion(rows)
+        payload.append(
+            {
+                "source": source,
+                "label": "Externo (MaaS)" if source == "external" else "Local",
+                "total": result["total"],
+                "matrix": result["matrix"],
+                "metrics": result["metrics"],
+            }
+        )
+    return payload
+
+
+def _frozen_report() -> dict[str, Any]:
+    """Lee la evaluacion congelada si fue publicada; nunca la inventa."""
+    path = Path("reports/test_frozen.json")
+    if not path.is_file():
+        return {"available": False, "path": path.as_posix()}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"available": False, "path": path.as_posix(), "error": "ilegible"}
+    test = data.get("test") if isinstance(data.get("test"), dict) else {}
+    required = {"total", "recall_fake", "fpr_real", "accuracy", "confusion_matrix"}
+    if not isinstance(data, dict) or not required <= set(test):
+        return {"available": False, "path": path.as_posix(), "error": "esquema invalido"}
+    return {
+        "available": True,
+        "path": path.as_posix(),
+        "threshold": data.get("threshold"),
+        "calibrated_on": data.get("calibrated_on"),
+        "target_recall": data.get("target_recall"),
+        "max_fpr": data.get("max_fpr"),
+        "feasible": data.get("feasible"),
+        "total": test.get("total"),
+        "recall_fake": test.get("recall_fake"),
+        "fpr_real": test.get("fpr_real"),
+        "accuracy": test.get("accuracy"),
+        "confusion_matrix": test.get("confusion_matrix"),
     }
 
 

@@ -141,6 +141,11 @@ inicial:
   validación final del auditor y permisos centralizados.
 - **API REST:** Swagger en `/api/docs`, ReDoc en `/api/redoc` y OpenAPI en
   `/api/openapi.json`.
+- **Lotes asíncronos:** `POST /api/analyze/batch/async` devuelve un `job_id` y el progreso se
+  consulta en `GET /api/analyze/jobs/{job_id}`. Los lotes interrumpidos por un reinicio se
+  marcan como fallidos.
+- **Analítica del modelo:** matriz de confusión y calibración con referencia humana, desempeño
+  separado por fuente (local/externo) y lectura de `reports/test_frozen.json` cuando se publica.
 - **Compatibilidad:** se conservan `/predict`, `/predict/batch`, `/metrics`, `/cases`,
   `/notes`, `/report/pdf` y `/audit/export` (ahora autenticados).
 

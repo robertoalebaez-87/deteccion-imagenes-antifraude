@@ -12,6 +12,7 @@ from .inference import configure_model_revision
 from .infrastructure.mailer import SmtpMailer
 from .infrastructure.storage import CaseStorage
 from .infrastructure.url_fetcher import UrlImageFetcher
+from .repositories.analysis_job_repository import AnalysisJobRepository
 from .repositories.analytics_repository import AnalyticsRepository
 from .repositories.audit_repository import AuditRepository
 from .repositories.case_link_repository import CaseLinkRepository
@@ -21,6 +22,7 @@ from .repositories.token_repository import TokenRepository
 from .repositories.user_repository import UserRepository
 from .repositories.watchlist_repository import WatchlistRepository
 from .repositories.webhook_repository import WebhookRepository
+from .services.analysis_job_service import AnalysisJobService
 from .services.analysis_service import AnalysisService, Evaluator, Saliency
 from .services.analytics_export_service import AnalyticsExportService
 from .services.analytics_service import AnalyticsService
@@ -61,6 +63,7 @@ class Container:
     watchlist: WatchlistService
     webhooks: WebhookService
     analysis: AnalysisService
+    jobs: AnalysisJobService
     dashboard: DashboardService
     analytics: AnalyticsService
     analytics_export: AnalyticsExportService
@@ -126,6 +129,7 @@ class Container:
             watchlist=watchlist,
             **analysis_kwargs,
         )
+        jobs = AnalysisJobService(AnalysisJobRepository(database), analysis)
         dashboard = DashboardService(cases_repository, resolved)
         analytics = AnalyticsService(analytics_repository, cases_repository, resolved)
         analytics_export = AnalyticsExportService()
@@ -157,6 +161,7 @@ class Container:
             watchlist=watchlist,
             webhooks=webhooks,
             analysis=analysis,
+            jobs=jobs,
             dashboard=dashboard,
             analytics=analytics,
             analytics_export=analytics_export,
@@ -168,4 +173,5 @@ class Container:
         """Aplica migraciones y garantiza el administrador inicial."""
         applied = self.database.migrate()
         self.auth.ensure_seed_admin()
+        self.jobs.recover_interrupted()
         return applied

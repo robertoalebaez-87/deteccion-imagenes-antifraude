@@ -1323,8 +1323,12 @@ def test_analytics_endpoints_and_executive_exports(client: TestClient) -> None:
     assert risk.json()["matrix"]["cells"]
 
     assert model.status_code == 200, model.text
-    assert model.json()["confusion"]["total"] == 1
-    assert model.json()["confusion"]["metrics"]["agreement_rate"] == 1.0
+    model_body = model.json()
+    assert model_body["confusion"]["total"] == 1
+    assert model_body["confusion"]["metrics"]["agreement_rate"] == 1.0
+    assert model_body["by_source"][0]["total"] == 1
+    assert model_body["by_source"][0]["source"] in {"local", "external"}
+    assert isinstance(model_body["frozen"]["available"], bool)
 
     assert audit.status_code == 200, audit.text
     assert audit.json()["total"] >= 1
@@ -1714,3 +1718,39 @@ def test_webhooks_crud_y_permisos(client: TestClient) -> None:
     assert listed.status_code == 200 and len(listed.json()) == 1
     assert updated.status_code == 200 and updated.json()["active"] is False
     assert forbidden.status_code == 403
+
+
+def test_lote_asincrono_procesa_y_reporta(client: TestClient) -> None:
+    import time
+
+    # Arrange
+    login(client)
+    started = client.post(
+        "/api/analyze/batch/async",
+        files=[
+            ("images", ("uno.jpg", _image_bytes(), "image/jpeg")),
+            ("images", ("dos.jpg", _pattern_image_bytes(), "image/jpeg")),
+            ("images", ("malo.jpg", b"no es imagen", "image/jpeg")),
+        ],
+        data={"assigned_to": ADMIN_EMAIL},
+    )
+    assert started.status_code == 202, started.text
+    job_id = started.json()["job_id"]
+
+    # Act: espera acotada del worker
+    deadline = time.monotonic() + 30
+    body = {}
+    while time.monotonic() < deadline:
+        response = client.get(f"/api/analyze/jobs/{job_id}")
+        assert response.status_code == 200, response.text
+        body = response.json()
+        if body["status"] in {"completed", "failed"}:
+            break
+        time.sleep(0.1)
+
+    # Assert
+    assert body["status"] == "completed"
+    assert body["total"] == 3
+    assert body["succeeded"] == 2
+    assert body["failed"] == 1
+    assert [item["status"] for item in body["items"]].count("ok") == 2

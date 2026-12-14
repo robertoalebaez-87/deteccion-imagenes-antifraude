@@ -392,7 +392,7 @@ class AnalyticsRepository:
         with self._database.connect() as connection:
             rows = connection.execute(
                 f"""
-                SELECT result, decision, score, threshold, low_confidence
+                SELECT result, decision, score, threshold, low_confidence, source
                   FROM cases{where}
                 """,
                 params,

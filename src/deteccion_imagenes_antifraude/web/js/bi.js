@@ -228,6 +228,12 @@ export function chartCard({
   actions = "",
   className = "",
 }) {
+  const labeledBody = body.includes("aria-label")
+    ? body
+    : body.replace(
+        "data-chart",
+        `data-chart role="img" aria-label="${esc(title)}"`,
+      );
   return `
     <article class="card bi-card ${className}" data-chart-card>
       <div class="card__head">
@@ -243,7 +249,7 @@ export function chartCard({
             aria-label="Pantalla completa">⛶</button>
         </div>
       </div>
-      ${body}
+      ${labeledBody}
       ${footer ? `<div class="card__body bi-card__foot">${footer}</div>` : ""}
     </article>
   `;

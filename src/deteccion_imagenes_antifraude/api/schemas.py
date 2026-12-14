@@ -305,6 +305,40 @@ class BatchAnalysisResponse(BaseModel):
     total: int
 
 
+class BatchJobResponse(BaseModel):
+    """Cabecera de un lote asincrono."""
+
+    job_id: str
+    status: str
+    total: int
+    processed: int
+    succeeded: int
+    failed: int
+    created_by: str
+    error: str | None = None
+    created_at: str
+    updated_at: str
+
+
+class BatchJobItemResponse(BaseModel):
+    """Resultado o error de un archivo del lote."""
+
+    id: int
+    job_id: str
+    filename: str
+    status: str
+    result: dict[str, Any] | None = None
+    error: str | None = None
+    code: int | None = None
+    updated_at: str
+
+
+class BatchJobStatusResponse(BatchJobResponse):
+    """Lote con el detalle de sus archivos."""
+
+    items: list[BatchJobItemResponse] = Field(default_factory=list)
+
+
 class UrlPreviewRequest(BaseModel):
     """URL de imagen remota que se desea previsualizar."""
 
@@ -599,7 +633,9 @@ class AnalyticsModelResponse(BaseModel):
     filters: dict[str, Any]
     coverage: dict[str, Any]
     confusion: dict[str, Any]
+    by_source: list[dict[str, Any]] = Field(default_factory=list)
     calibration: list[dict[str, Any]]
+    frozen: dict[str, Any] = Field(default_factory=dict)
     disagreements: list[CaseSummary]
     low_confidence: list[CaseSummary]
     insights: list[str]
