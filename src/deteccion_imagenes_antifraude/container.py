@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .config import load_config
 from .db.database import Database
 from .inference import configure_model_revision
 from .infrastructure.mailer import SmtpMailer
@@ -38,6 +40,8 @@ from .services.spelling_service import SpellingService
 from .services.watchlist_service import WatchlistService
 from .services.webhook_service import WebhookService
 from .settings import Settings, load_settings
+
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(slots=True)
@@ -131,7 +135,12 @@ class Container:
         )
         jobs = AnalysisJobService(AnalysisJobRepository(database), analysis)
         dashboard = DashboardService(cases_repository, resolved)
-        analytics = AnalyticsService(analytics_repository, cases_repository, resolved)
+        analytics = AnalyticsService(
+            analytics_repository,
+            cases_repository,
+            resolved,
+            threshold_provider=lambda: load_config().threshold,
+        )
         analytics_export = AnalyticsExportService()
         mailer = SmtpMailer(resolved)
         reports = ReportService(
@@ -170,8 +179,16 @@ class Container:
         )
 
     def startup(self) -> list[str]:
-        """Aplica migraciones y garantiza el administrador inicial."""
+        """Aplica migraciones, garantiza el administrador y valida el umbral."""
         applied = self.database.migrate()
         self.auth.ensure_seed_admin()
         self.jobs.recover_interrupted()
+        summary = self.analytics.threshold_summary()
+        if summary["consistent"] is False:
+            _LOGGER.warning(
+                "Umbral operativo %.4f distinto del umbral del reporte congelado %.4f; "
+                "revisa config/threshold.yaml antes de interpretar las metricas.",
+                summary["active"],
+                summary["frozen"],
+            )
         return applied

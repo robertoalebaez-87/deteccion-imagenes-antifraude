@@ -138,6 +138,13 @@ Variables relevantes:
 | `DETECCION_MAX_BATCH_FILES` | `20` |
 | `DETECCION_COOKIE_SECURE` | `false` |
 
+El umbral operativo se lee de `config/threshold.yaml` (fuente única) y cada caso lo
+registra en su línea auditable. La analítica usa ese mismo valor, y
+`/api/capabilities` publica el umbral activo, el del reporte congelado y si
+coinciden; el arranque advierte cuando difieren. Las métricas congeladas se marcan
+como **muestra insuficiente** con menos de 30 casos: la interfaz muestra la
+advertencia en lugar de presentar porcentajes como desempeño medido.
+
 ## 6. API
 
 Documentación interactiva:
@@ -280,6 +287,11 @@ el esquema ni la UI.
   antes de inferir para evitar bombas de descompresión.
 - Evidencia servida con `Cache-Control: private, no-store`; el secreto JWT y el
   registro `audit.jsonl` se crean con permisos `0600` (POSIX).
+- Webhooks salientes con la misma guardia de red que la ingesta
+  (`infrastructure/net_guard.py`): solo `http(s)`, sin credenciales, sin hosts
+  locales ni direcciones no públicas; cada entrega resuelve el dominio, exige
+  que todas sus direcciones sean globales y fija la conexión a la IP validada,
+  sin seguir redirecciones.
 - CORS rechaza `*` y exige esquemas `http(s)://` cuando se configura.
 - En producción: `DETECCION_COOKIE_SECURE=true`, secreto explícito y HTTPS.
 - Informe completo y riesgos residuales: [`docs/seguridad/2026-12-08-auditoria.md`](./seguridad/2026-12-08-auditoria.md).

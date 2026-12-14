@@ -38,17 +38,34 @@ generalice a documentos, rostros, capturas o dominios distintos de los usados en
 
 ## Métricas y calibración
 
-**Pendientes de publicación.** El repositorio incluye el arnés, no los resultados:
+El arnés está en `scripts/evaluate.py`: calibra el umbral **solo** sobre `val` buscando
+`Recall Fake >= 0.70` y `FPR Real <= 0.05`, y evalúa `test` una sola vez en
+`reports/test_frozen.json`. Requiere `data/splits_manifest.json` (no versionado) y un
+archivo de scores (`--scores` o proveedor inyectable). `scripts/benchmark.py` mide
+latencia p95 y capacidad diaria.
 
-- `scripts/evaluate.py` calibra el umbral **solo** sobre `val` buscando `Recall Fake >= 0.70` y
-  `FPR Real <= 0.05`, y evalúa `test` una sola vez en `reports/test_frozen.json`.
-- Requiere `data/splits_manifest.json` (no versionado) y un archivo de scores
-  (`--scores` o proveedor inyectable).
-- `config/threshold.yaml` contiene el umbral vigente y los metadatos de calibración.
-- `scripts/benchmark.py` mide latencia p95 y capacidad diaria.
+**Última evaluación congelada publicada: NO CONCLUYENTE.**
 
-No se debe presentar una sensibilidad, especificidad, AUC o exactitud hasta que
-`reports/test_frozen.json` esté publicado y revisado.
+| Métrica (test) | Valor |
+|---|---|
+| Casos | 3 |
+| Umbral calibrado en `val` | 0.939982 |
+| Recall Fake | 0.0 |
+| FPR Real | 0.0 |
+| Exactitud | 0.667 |
+
+Con tres casos (un Fake, dos Real) ningún porcentaje mide desempeño: el único Fake
+quedó por debajo del umbral y el intervalo de confianza abarcaría casi todo `[0, 1]`.
+Estos números solo documentan que el split es demasiado pequeño para decidir.
+
+- `config/threshold.yaml` mantiene el umbral operativo en **0.50** (criterio por
+  defecto del modelo), no el 0.94 del reporte congelado: adoptar ese valor con esta
+  muestra sería sobreajustar la validación.
+- La plataforma muestra ambos umbrales y advierte cuando difieren; el reporte se
+  marca como "muestra insuficiente" por debajo de 30 casos.
+- No se debe presentar sensibilidad, especificidad, AUC ni exactitud como
+  desempeño del modelo hasta ampliar el conjunto de referencia y repetir la
+  evaluación.
 
 ## Decisión operativa
 

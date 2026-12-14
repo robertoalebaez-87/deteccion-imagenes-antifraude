@@ -149,6 +149,8 @@ def test_capabilities_publish_ingest_limits(client: TestClient) -> None:
 
     assert body["max_upload_bytes"] == MAX_UPLOAD_BYTES
     assert body["max_batch_files"] == 20
+    assert 0.0 <= body["threshold"] <= 1.0
+    assert body["threshold_source"] == "config/threshold.yaml"
 
 
 def test_upload_over_limit_is_rejected_with_server_message(client: TestClient) -> None:

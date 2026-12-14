@@ -19,10 +19,8 @@ from __future__ import annotations
 import http.client
 import io
 import ipaddress
-import socket
 import ssl
 import warnings
-from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import PurePosixPath
@@ -32,8 +30,15 @@ from PIL import Image, UnidentifiedImageError
 
 from ..domain.clock import utc_now
 from ..domain.errors import ValidationError
+from .net_guard import (
+    AddressCheck,
+    NetTarget,
+    PinnedHTTPConnection,
+    PinnedHTTPSConnection,
+    parse_target,
+    resolve_address,
+)
 
-_ALLOWED_SCHEMES = frozenset({"http", "https"})
 _ALLOWED_MIME = frozenset({"image/jpeg", "image/jpg", "image/png", "image/webp"})
 _FORMAT_INFO = {
     "JPEG": (".jpg", "image/jpeg"),
@@ -46,8 +51,6 @@ _MAX_PIXELS = 40_000_000
 _CHUNK = 64 * 1024
 _USER_AGENT = "AntifraudeEvidence/1.0"
 
-AddressCheck = Callable[[ipaddress.IPv4Address | ipaddress.IPv6Address], bool]
-
 
 @dataclass(frozen=True, slots=True)
 class FetchedImage:
@@ -58,15 +61,6 @@ class FetchedImage:
     content_type: str
     downloaded_at: datetime
     url: str
-
-
-@dataclass(frozen=True, slots=True)
-class _Target:
-    url: str
-    scheme: str
-    host: str
-    port: int
-    request_path: str
 
 
 class UrlImageFetcher:
@@ -86,19 +80,19 @@ class UrlImageFetcher:
         self._max_bytes = max_bytes
         self._timeout = timeout
         # Seam de pruebas: en produccion solo se admiten direcciones globales.
-        self._address_allowed = address_allowed or (lambda address: address.is_global)
+        self._address_allowed = address_allowed
 
     def fetch(self, url: str) -> FetchedImage:
         """Descarga, valida y devuelve la imagen indicada por la URL."""
-        target = _parse_target(url)
+        target = parse_target(url)
         for _ in range(_MAX_REDIRECTS + 1):
-            address = self._resolve_address(target.host)
+            address = resolve_address(target.host, address_allowed=self._address_allowed)
             status, headers, payload = self._download(target, address)
             if status in _REDIRECT_CODES:
                 location = headers.get("location")
                 if not location:
                     raise ValidationError("la URL redirige sin indicar destino")
-                target = _parse_target(urljoin(target.url, location))
+                target = parse_target(urljoin(target.url, location))
                 continue
             if status != 200:
                 raise ValidationError(f"no se pudo descargar la imagen (HTTP {status})")
@@ -106,36 +100,13 @@ class UrlImageFetcher:
         raise ValidationError("la URL genera demasiadas redirecciones")
 
     # ------------------------------------------------------------ internos
-    def _resolve_address(self, host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
-        """Resuelve el dominio y rechaza destinos no permitidos."""
-        try:
-            infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
-        except (socket.gaierror, UnicodeError) as exc:
-            raise ValidationError("no se pudo resolver el dominio de la URL") from exc
-        addresses: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = []
-        for info in infos:
-            try:
-                address = ipaddress.ip_address(str(info[4][0]))
-            except ValueError:
-                continue
-            # Una IPv6 mapeada a IPv4 se valida con la IPv4 subyacente.
-            checked = address.ipv4_mapped if isinstance(address, ipaddress.IPv6Address) else None
-            if not self._address_allowed(checked or address):
-                raise ValidationError(
-                    "la URL apunta a una red privada, local o reservada; no se permite"
-                )
-            addresses.append(address)
-        if not addresses:
-            raise ValidationError("no se pudo resolver el dominio de la URL")
-        return addresses[0]
-
     def _download(
         self,
-        target: _Target,
+        target: NetTarget,
         address: ipaddress.IPv4Address | ipaddress.IPv6Address,
     ) -> tuple[int, dict[str, str], bytes]:
         if target.scheme == "https":
-            connection: http.client.HTTPConnection = _PinnedHTTPSConnection(
+            connection: http.client.HTTPConnection = PinnedHTTPSConnection(
                 target.host,
                 target.port,
                 str(address),
@@ -143,7 +114,7 @@ class UrlImageFetcher:
                 context=ssl.create_default_context(),
             )
         else:
-            connection = _PinnedHTTPConnection(
+            connection = PinnedHTTPConnection(
                 target.host,
                 target.port,
                 str(address),
@@ -188,78 +159,6 @@ class UrlImageFetcher:
     def _size_message(self) -> str:
         limit_mb = max(1, self._max_bytes // (1024 * 1024))
         return f"la imagen supera el limite de {limit_mb} MB"
-
-
-class _PinnedHTTPConnection(http.client.HTTPConnection):
-    """HTTP que conecta a la IP validada conservando el Host del dominio."""
-
-    def __init__(self, host: str, port: int, address: str, *, timeout: float) -> None:
-        super().__init__(host, port, timeout=timeout)
-        self._address = address
-
-    def connect(self) -> None:
-        self.sock = socket.create_connection((self._address, self.port), self.timeout)
-
-
-class _PinnedHTTPSConnection(http.client.HTTPSConnection):
-    """HTTPS que conecta a la IP validada con SNI y certificado del dominio."""
-
-    def __init__(
-        self,
-        host: str,
-        port: int,
-        address: str,
-        *,
-        timeout: float,
-        context: ssl.SSLContext,
-    ) -> None:
-        super().__init__(host, port, timeout=timeout, context=context)
-        self._address = address
-
-    def connect(self) -> None:
-        sock = socket.create_connection((self._address, self.port), self.timeout)
-        self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
-
-
-def _parse_target(url: str) -> _Target:
-    """Valida esquema, host y puerto de la URL (aun sin resolver DNS)."""
-    raw = (url or "").strip()
-    if not raw:
-        raise ValidationError("indica la URL de la imagen")
-    try:
-        parsed = urlsplit(raw)
-        port = parsed.port
-    except ValueError as exc:
-        raise ValidationError("la URL no es valida") from exc
-    scheme = parsed.scheme.lower()
-    if not scheme and not parsed.netloc:
-        raise ValidationError("la URL no es valida: falta el esquema http o https")
-    if scheme not in _ALLOWED_SCHEMES:
-        raise ValidationError("solo se permiten URLs http o https")
-    if parsed.username or parsed.password:
-        raise ValidationError("la URL no puede incluir credenciales")
-    host = (parsed.hostname or "").strip().lower().rstrip(".")
-    if not host:
-        raise ValidationError("la URL no incluye un host valido")
-    if host == "localhost" or host.endswith(".localhost"):
-        raise ValidationError("la URL apunta a un host local; no se permite")
-    try:
-        ipaddress.ip_address(host)
-    except ValueError:
-        try:
-            host = host.encode("idna").decode("ascii")
-        except UnicodeError as exc:
-            raise ValidationError("la URL no incluye un host valido") from exc
-    path = parsed.path or "/"
-    if parsed.query:
-        path = f"{path}?{parsed.query}"
-    return _Target(
-        url=raw,
-        scheme=scheme,
-        host=host,
-        port=port or (443 if scheme == "https" else 80),
-        request_path=path,
-    )
 
 
 def _build_image(

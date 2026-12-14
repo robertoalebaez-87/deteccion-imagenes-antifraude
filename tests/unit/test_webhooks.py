@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import socket
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -16,7 +17,7 @@ from deteccion_imagenes_antifraude.domain.models import User
 from deteccion_imagenes_antifraude.repositories.audit_repository import AuditRepository
 from deteccion_imagenes_antifraude.repositories.webhook_repository import WebhookRepository
 from deteccion_imagenes_antifraude.services.audit_service import AuditService
-from deteccion_imagenes_antifraude.services.webhook_service import WebhookService
+from deteccion_imagenes_antifraude.services.webhook_service import WebhookService, _post_json
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 SECRET = "secreto-de-prueba-1234567890"
@@ -136,3 +137,34 @@ def test_valida_url_secreto_y_eventos(tmp_path: Path) -> None:
             events=["evento.inventado"],
             actor=_user(),
         )
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://127.0.0.1:8000/hook",
+        "http://localhost/hook",
+        "http://169.254.169.254/latest/meta-data",
+        "http://[::1]/hook",
+        "http://10.0.0.5/hook",
+    ],
+)
+def test_rechaza_url_interna_al_crear(tmp_path: Path, url: str) -> None:
+    # Arrange
+    _, _, service = _services(tmp_path, _Sender())
+
+    # Act / Assert
+    with pytest.raises(ValidationError, match=r"privada|local"):
+        service.create(url=url, secret=SECRET, description="", events=[], actor=_user())
+
+
+def test_entrega_rechaza_un_dns_privado(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Arrange: el dominio resuelve a una IP de red interna.
+    def fake_getaddrinfo(*args: object, **kwargs: object) -> list[tuple]:
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.5", 0))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
+
+    # Act / Assert
+    with pytest.raises(ValidationError, match="privada"):
+        _post_json("https://interno.example/hook", b"{}", {})
