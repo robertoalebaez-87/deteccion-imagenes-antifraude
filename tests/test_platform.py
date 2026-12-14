@@ -1234,6 +1234,9 @@ def test_analytics_endpoints_and_executive_exports(client: TestClient) -> None:
     assert body["score"]["histogram"]["bins"] == 20
     assert body["daily"]
     assert "critical" in body["attention"]
+    assert body["executive_summary"]["source"] == "rules"
+    assert body["executive_summary"]["headline"]
+    assert body["executive_summary"]["bullets"]
 
     assert trends.status_code == 200, trends.text
     assert trends.json()["period"] == "week"

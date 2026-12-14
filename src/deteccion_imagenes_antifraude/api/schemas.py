@@ -391,6 +391,7 @@ class AnalyticsOverviewResponse(BaseModel):
     generated_at: str
     filters: dict[str, Any]
     kpis: dict[str, Any]
+    executive_summary: dict[str, Any] = Field(default_factory=dict)
     risk_distribution: dict[str, Any]
     status_distribution: dict[str, Any]
     label_distribution: dict[str, int]
