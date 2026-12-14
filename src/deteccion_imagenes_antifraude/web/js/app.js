@@ -531,6 +531,7 @@ function wireAssistant() {
   els.assistantClose?.addEventListener("click", () => toggleAssistant(false));
   els.assistantForm?.addEventListener("submit", submitAssistantMessage);
   state.voiceEnabled = voicePreference();
+  refreshSpeechVoices();
   updateVoiceButton();
   els.assistantVoice?.addEventListener("click", () => {
     state.voiceEnabled = !state.voiceEnabled;
@@ -594,6 +595,9 @@ function toggleAssistant(force) {
 
 /* ------------------------------------------------------ voz y avatar local */
 const VOICE_KEY = "antifraude:assistant:voice";
+let speechVoices = [];
+let pendingSpeech = null;
+let waitingForVoices = false;
 
 function voicePreference() {
   try {
@@ -621,16 +625,37 @@ function updateVoiceButton() {
   els.assistantVoice.classList.toggle("is-active", state.voiceEnabled);
 }
 
+function refreshSpeechVoices() {
+  speechVoices = window.speechSynthesis?.getVoices?.() || [];
+}
+
 function localVoice() {
-  const synth = window.speechSynthesis;
-  if (!synth?.getVoices) return null;
+  if (!speechVoices.length) refreshSpeechVoices();
   // Solo voces instaladas en el equipo: nunca se envía el texto a la nube.
-  const voices = (synth.getVoices() || []).filter((voice) => voice.localService);
+  const voices = speechVoices.filter((voice) => voice.localService);
   return (
     voices.find((voice) => String(voice.lang).toLowerCase().startsWith("es")) ||
     voices[0] ||
     null
   );
+}
+
+function retryWhenVoicesArrive(text) {
+  pendingSpeech = text;
+  if (waitingForVoices) return;
+  waitingForVoices = true;
+  window.speechSynthesis?.addEventListener?.(
+    "voiceschanged",
+    () => {
+      waitingForVoices = false;
+      refreshSpeechVoices();
+      const pending = pendingSpeech;
+      pendingSpeech = null;
+      if (pending) speakAssistant(pending);
+    },
+    { once: true },
+  );
+  toast("Cargando las voces del sistema; reintenta en un momento.", "info");
 }
 
 function speakAssistant(text) {
@@ -642,9 +667,10 @@ function speakAssistant(text) {
   }
   const voice = localVoice();
   if (!voice) {
-    toast("No hay una voz local instalada; no se enviará el texto a voces en la nube.", "warn");
+    retryWhenVoicesArrive(text);
     return;
   }
+  pendingSpeech = null;
   synth.cancel();
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.voice = voice;
@@ -657,6 +683,7 @@ function speakAssistant(text) {
 }
 
 function stopSpeaking() {
+  pendingSpeech = null;
   try {
     window.speechSynthesis?.cancel();
   } catch {
