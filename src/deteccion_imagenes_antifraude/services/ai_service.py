@@ -22,6 +22,12 @@ from ..domain.ai import (
 from ..domain.errors import NotFoundError, ValidationError
 from ..domain.models import Case
 from ..repositories.case_repository import CaseRepository
+from .knowledge_base import (
+    Concept,
+    concept_prompts,
+    match_concept,
+    related_concepts,
+)
 
 
 class CaseExplainer:
@@ -112,25 +118,60 @@ class ReviewAssistant:
         question = (context.question or "").strip()
         if not question:
             raise ValidationError("escribe una pregunta para el asistente")
-        if not context.case_id:
-            return self._general()
-        case = self._cases.get(context.case_id)
+        case: Case | None = None
+        if context.case_id:
+            case = self._cases.get(context.case_id)
+            if case is None:
+                raise NotFoundError(f"caso no encontrado: {context.case_id}")
+        concept = match_concept(question)
         if case is None:
-            raise NotFoundError(f"caso no encontrado: {context.case_id}")
-        return self._about_case(case, question)
+            return self._about_concept(concept, None) if concept else self._general()
+        answer = self._about_case(case, question)
+        # En un caso abierto, las preguntas operativas mandan; el concepto
+        # solo responde cuando la pregunta no era sobre ese caso concreto.
+        if concept is not None and not answer.details.get("specific"):
+            return self._about_concept(concept, case)
+        return answer
 
     def _general(self) -> AiResult:
         text = (
-            "Soy el asistente de revisión. Abre un caso y puedo explicar su score, "
-            "prioridad, metadatos, detectores y pasos de revisión. También puedo "
-            "explicarte qué significan el umbral o la validación del auditor."
+            "Soy el asistente de revisión. Puedo explicarte conceptos de análisis de "
+            "imágenes (score y umbral, EXIF, ELA, Grad-CAM, pHash, C2PA, calibración, "
+            "kappa, human-in-the-loop) y, si abres un caso, responder sobre su "
+            "prioridad, metadatos, detectores y pasos de revisión."
         )
         return AiResult(
             capability=self.key,
             status=STATUS_OK,
             text=text,
             provider="rules",
-            details={"suggestions": list(_REVIEW_PROMPTS), "grounded": False},
+            details={"suggestions": concept_prompts(), "grounded": False},
+        )
+
+    def _about_concept(self, concept: Concept, case: Case | None) -> AiResult:
+        text = f"{concept.title}: {concept.summary} {concept.detail}"
+        if case is not None:
+            text += (
+                f" En el caso {case.id}: score {case.score:.2f} frente a umbral "
+                f"{case.threshold:.2f} y prioridad {case.risk_level.label}."
+            )
+        sources = [{"label": item.label, "url": item.url} for item in concept.sources]
+        return AiResult(
+            capability=self.key,
+            status=STATUS_OK,
+            text=text,
+            provider="rules",
+            citations=(
+                f"concepto:{concept.key}",
+                *[f"fuente:{item.label}" for item in concept.sources],
+            ),
+            details={
+                "suggestions": [f"¿Qué es {item.title}?" for item in related_concepts(concept)],
+                "sources": sources,
+                "concept": concept.key,
+                "grounded": True,
+                "decision": "humana",
+            },
         )
 
     def _about_case(self, case: Case, question: str) -> AiResult:
@@ -169,9 +210,7 @@ class ReviewAssistant:
             sections.append(_metadata_summary(case))
             citations.append("campo:metadata")
 
-        if _matches(
-            normalized, ("detector", "forense", "manipul", "mapa", "calor", "ela", "ruido")
-        ):
+        if _matches(normalized, ("detector", "forense", "manipul", "mapa", "calor", "ruido")):
             intents.append("detectores")
             sections.append(_detections_summary(case))
             citations.append("campo:detections")
@@ -183,6 +222,7 @@ class ReviewAssistant:
             )
             citations.append(f"campo:status={case.status.value}")
 
+        specific = bool(intents)
         if _matches(normalized, ("resume", "resumen", "evidencia", "caso")) or not intents:
             intents.append("resumen")
             summary = case.explanation.get("human_summary")
@@ -207,6 +247,7 @@ class ReviewAssistant:
             details={
                 "suggestions": list(_REVIEW_PROMPTS),
                 "intents": intents,
+                "specific": specific,
                 "grounded": True,
                 "decision": "humana",
             },

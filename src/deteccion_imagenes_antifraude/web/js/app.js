@@ -507,6 +507,17 @@ function wireAssistant() {
     input.value = button.textContent;
     els.assistantForm.requestSubmit();
   });
+  els.assistantLog?.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-feedback]");
+    if (!button) return;
+    const index = Number(button.closest("[data-message-index]")?.dataset.messageIndex);
+    const message = state.assistantHistory[index];
+    if (!message) return;
+    message.feedback =
+      message.feedback === button.dataset.feedback ? null : button.dataset.feedback;
+    saveAssistantHistory();
+    renderAssistantLog();
+  });
   els.assistant.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
     // Cierra solo el asistente, no el modal del caso que queda detrás.
@@ -565,15 +576,21 @@ function saveAssistantHistory() {
 function renderAssistantLog() {
   if (!els.assistantLog) return;
   els.assistantLog.innerHTML = state.assistantHistory.length
-    ? state.assistantHistory.map(assistantMessageHtml).join("")
+    ? state.assistantHistory
+        .map((message, index) => assistantMessageHtml(message, index))
+        .join("")
     : `<p class="assistant__empty">Pregunta por el score, la prioridad, los metadatos o los pasos de revisión.</p>`;
   els.assistantLog.scrollTop = els.assistantLog.scrollHeight;
 }
 
-function assistantMessageHtml(message) {
+function assistantMessageHtml(message, index) {
   const citations = message.citations || [];
+  const sources = message.sources || [];
+  const isUser = message.role === "user";
   return `
-    <div class="assistant__msg assistant__msg--${message.role === "user" ? "user" : "bot"}">
+    <div class="assistant__msg assistant__msg--${isUser ? "user" : "bot"}${
+      message.typing ? " is-typing" : ""
+    }" data-message-index="${index}">
       <p>${esc(message.text)}</p>
       ${
         citations.length
@@ -581,6 +598,30 @@ function assistantMessageHtml(message) {
               .map((citation) => `<span>${esc(citation)}</span>`)
               .join("")}</p>`
           : ""
+      }
+      ${
+        sources.length
+          ? `<p class="assistant__sources">${sources
+              .map((source) => {
+                const url = /^https?:\/\//i.test(source.url || "") ? source.url : "#";
+                return `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(
+                  source.label,
+                )}</a>`;
+              })
+              .join("")}</p>`
+          : ""
+      }
+      ${
+        isUser || message.typing
+          ? ""
+          : `<p class="assistant__feedback">
+               <button type="button" data-feedback="up" aria-label="Respuesta útil" aria-pressed="${
+                 message.feedback === "up"
+               }">👍</button>
+               <button type="button" data-feedback="down" aria-label="Respuesta no útil" aria-pressed="${
+                 message.feedback === "down"
+               }">👎</button>
+             </p>`
       }
     </div>`;
 }
@@ -599,9 +640,17 @@ async function submitAssistantMessage(event) {
   if (!message) return;
   input.value = "";
   state.assistantHistory.push({ role: "user", text: message });
+  state.assistantHistory.push({
+    role: "bot",
+    text: "Analizando el contexto…",
+    typing: true,
+  });
   renderAssistantLog();
   const button = els.assistantForm.querySelector("button[type='submit']");
   setBusy(button, true);
+  const removeTyping = () => {
+    if (state.assistantHistory.at(-1)?.typing) state.assistantHistory.pop();
+  };
   try {
     const result = await api.aiRun({
       capability: "review_chat",
@@ -609,13 +658,16 @@ async function submitAssistantMessage(event) {
       question: message,
       screen: state.current,
     });
+    removeTyping();
     state.assistantHistory.push({
       role: "bot",
       text: result.text,
       citations: result.citations || [],
+      sources: result.details?.sources || [],
     });
     renderAssistantSuggestions(result.details?.suggestions);
   } catch (error) {
+    removeTyping();
     state.assistantHistory.push({ role: "bot", text: error.message });
   } finally {
     saveAssistantHistory();

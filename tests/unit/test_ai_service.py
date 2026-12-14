@@ -211,6 +211,27 @@ def test_asistente_resume_metadatos_y_detectores() -> None:
     assert "campo:detections" in result.citations
 
 
+def test_asistente_explica_un_concepto_con_fuentes() -> None:
+    # Arrange
+    service = _service(_Provider(available=False), _case())
+
+    # Act
+    result = service.run(
+        "review_chat",
+        AiContext(
+            capability="review_chat",
+            case_id="C-20261214-AAAAAA-0001",
+            question="¿Qué es ELA?",
+        ),
+    )
+
+    # Assert
+    assert "Error Level Analysis" in result.text
+    assert "En el caso C-20261214-AAAAAA-0001" in result.text
+    assert any(item.startswith("fuente:") for item in result.citations)
+    assert result.details["sources"][0]["url"].startswith("https://")
+
+
 def test_asistente_sin_caso_da_ayuda_general() -> None:
     # Arrange
     service = _service(_Provider(available=False))
@@ -224,7 +245,7 @@ def test_asistente_sin_caso_da_ayuda_general() -> None:
     # Assert
     assert result.status == "ok"
     assert result.details["grounded"] is False
-    assert "abre un caso" in result.text.lower()
+    assert "abres un caso" in result.text.lower()
 
 
 def test_asistente_exige_pregunta() -> None:
