@@ -627,6 +627,9 @@ def test_inteligencia_bi_filtros_tema_y_explorador(
     # Assert: la página de resumen monta pestañas y una visualización real.
     expect(page.locator("#view .bi-tabs")).to_be_visible()
     expect(page.locator("#view [data-chart] canvas").first).to_be_visible(timeout=20_000)
+    summary = page.locator("[data-executive-summary]")
+    expect(summary).to_contain_text("Resumen ejecutivo")
+    expect(summary).to_contain_text("casos")
 
     # Act: el filtro global vuelve a consultar la API con el riesgo elegido.
     page.select_option("[data-bi-filters] [data-filter='risk']", "critical")
