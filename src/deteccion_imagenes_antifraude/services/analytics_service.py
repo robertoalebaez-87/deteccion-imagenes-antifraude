@@ -150,7 +150,7 @@ class AnalyticsService:
             ),
         }
 
-        return {
+        payload: dict[str, Any] = {
             "generated_at": to_iso(utc_now()),
             "filters": _filter_payload(filters),
             "kpis": {
@@ -206,6 +206,10 @@ class AnalyticsService:
             "daily": daily,
             "threshold": _round(self._threshold()),
         }
+        payload["executive_summary"] = _executive_summary(
+            payload["kpis"], risk_distribution, status_distribution
+        )
+        return payload
 
     # ------------------------------------------------------------ tendencia
     def trends(self, filters: AnalyticsFilter, period: str = "day") -> dict[str, Any]:
@@ -580,6 +584,83 @@ def _dimension_label(key: str) -> str:
             "sin_dato": "Sin dato",
         }.get(key, key)
     )
+
+
+def _executive_summary(
+    kpis: dict[str, Any],
+    risk_distribution: dict[str, Any],
+    status_distribution: dict[str, Any],
+) -> dict[str, Any]:
+    """Lectura ejecutiva determinista de los indicadores del periodo.
+
+    Solo reformula cifras ya calculadas: no infiere fraude ni usa un modelo de
+    lenguaje. Sin casos, lo declara en lugar de inventar una conclusión.
+    """
+    total = _int(kpis.get("total"))
+    if total == 0:
+        return {
+            "headline": "No hay casos que coincidan con los filtros del periodo.",
+            "bullets": ["Ajusta los filtros o analiza una nueva imagen para empezar."],
+            "source": "rules",
+            "empty": True,
+            "generated_at": to_iso(utc_now()),
+        }
+    fake = _int(kpis.get("fake"))
+    critical = _int(kpis.get("critical"))
+    headline = (
+        f"En el periodo se registraron {total} casos: {fake} Fake "
+        f"({_percent(kpis.get('fake_rate'))}) y {critical} con prioridad crítica "
+        f"({_percent(kpis.get('critical_rate'))})."
+    )
+    bullets: list[str] = []
+    if kpis.get("avg_score") is not None:
+        latency = kpis.get("avg_latency_ms")
+        latency_text = f" y latencia media {float(latency):.0f} ms" if latency is not None else ""
+        bullets.append(f"Score promedio {float(kpis['avg_score']):.2f}{latency_text}.")
+    bullets.append(
+        f"{_int(kpis.get('open'))} casos abiertos, {_int(kpis.get('pending_validation'))} "
+        "pendientes de validación del auditor y "
+        f"{_int(kpis.get('labeled'))} con clasificación humana "
+        f"({_percent(kpis.get('label_coverage'))} de cobertura)."
+    )
+    top_risk = _top_dimension(risk_distribution)
+    if top_risk is not None:
+        bullets.append(
+            f"La mayor cola está en riesgo {top_risk['label']} ({top_risk['total']} casos)."
+        )
+    top_status = _top_dimension(status_distribution)
+    if top_status is not None:
+        bullets.append(
+            f"El estado más frecuente es {top_status['label']} ({top_status['total']} casos)."
+        )
+    if _int(kpis.get("low_confidence")):
+        bullets.append(
+            f"{_int(kpis['low_confidence'])} casos de baja confianza requieren lectura "
+            "cuidadosa antes de decidir."
+        )
+    return {
+        "headline": headline,
+        "bullets": bullets[:5],
+        "source": "rules",
+        "empty": False,
+        "generated_at": to_iso(utc_now()),
+    }
+
+
+def _top_dimension(distribution: dict[str, Any]) -> dict[str, Any] | None:
+    """Fila con más casos de una distribución; None si todas están vacías."""
+    rows = [
+        row for row in distribution.values() if isinstance(row, dict) and _int(row.get("total"))
+    ]
+    return max(rows, key=lambda row: _int(row.get("total")), default=None)
+
+
+def _percent(value: object) -> str:
+    """Tasa 0..1 como porcentaje legible; un valor ausente no se inventa."""
+    try:
+        return f"{float(value) * 100:.1f} %"
+    except (TypeError, ValueError):
+        return "sin dato"
 
 
 def _risk_matrix(rows: list[dict[str, Any]]) -> dict[str, Any]:

@@ -9,18 +9,18 @@ from ...container import Container
 from ...domain.clock import to_iso, utc_now
 from ...domain.enums import CaseStatus, RiskLevel, Role
 from ..deps import CurrentUser, get_container
-from ..schemas import CapabilitiesResponse
+from ..schemas import CapabilitiesResponse, SaludResponse
 
 router = APIRouter(tags=["Sistema"])
 
 
-@router.get("/health", summary="Estado del servicio")
-def health() -> dict[str, str]:
-    return {
-        "status": "ok",
-        "version": __version__,
-        "time": to_iso(utc_now()) or "",
-    }
+@router.get("/health", response_model=SaludResponse, summary="Estado del servicio")
+def health() -> SaludResponse:
+    return SaludResponse(
+        status="ok",
+        version=__version__,
+        time=to_iso(utc_now()) or "",
+    )
 
 
 @router.get(

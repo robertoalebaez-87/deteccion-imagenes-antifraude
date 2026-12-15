@@ -27,6 +27,8 @@ from ..settings import Settings, load_settings
 from .csrf import SameOriginMiddleware
 from .observability import RequestContextMiddleware
 from .routers import (
+    ai,
+    alerts,
     analysis,
     analytics,
     audit,
@@ -34,6 +36,7 @@ from .routers import (
     cases,
     dashboard,
     legacy,
+    predict,
     reports,
     spelling,
     system,
@@ -41,6 +44,7 @@ from .routers import (
     watchlist,
     webhooks,
 )
+from .schemas import SaludResponse
 from .security_headers import SecurityHeadersMiddleware
 
 STATIC_DIR = Path(__file__).parent.parent / "web"
@@ -58,6 +62,8 @@ _TAGS = [
     {"name": "Reportes", "description": "Generacion y envio del paquete de evidencia."},
     {"name": "Usuarios", "description": "Administracion de roles y accesos."},
     {"name": "Sistema", "description": "Salud y capacidades del despliegue."},
+    {"name": "IA", "description": "Capacidades de IA opcionales, sin autoridad de decisión."},
+    {"name": "API v1", "description": "Contrato delgado versionado (prediccion y salud)."},
     {"name": "Compatibilidad", "description": "Endpoints heredados del piloto."},
 ]
 
@@ -154,6 +160,9 @@ def _register_openapi(app: FastAPI, settings: Settings) -> None:
 
 def _register_routes(app: FastAPI) -> None:
     app.include_router(system.router, prefix="/api")
+    app.include_router(ai.router, prefix="/api")
+    app.include_router(alerts.router, prefix="/api")
+    app.include_router(predict.router)
     app.include_router(auth.router, prefix="/api")
     app.include_router(analysis.router, prefix="/api")
     app.include_router(cases.router, prefix="/api")
@@ -168,9 +177,15 @@ def _register_routes(app: FastAPI) -> None:
     # Compatibilidad: mismos paths y forma de respuesta que el piloto.
     app.include_router(legacy.router)
 
-    @app.get("/health", include_in_schema=False)
-    def health() -> dict[str, str]:
-        return {"status": "ok", "version": __version__}
+    @app.get(
+        "/health",
+        summary="Estado del servicio (compatibilidad)",
+        tags=["Compatibilidad"],
+        response_model=SaludResponse,
+        response_model_exclude_none=True,
+    )
+    def health() -> SaludResponse:
+        return SaludResponse(status="ok", version=__version__)
 
     @app.get("/", include_in_schema=False)
     def index() -> FileResponse:

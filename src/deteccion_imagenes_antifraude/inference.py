@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import os
-import re
 import threading
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
@@ -16,13 +15,12 @@ from .audit import analyze_image, append_record
 from .entities import Configuration, Evaluation, EvaluationOutcome, Source
 from .errors import SourcesUnavailableError
 from .heatmap import colorize_saliency
+from .maas import MaasClient, MaasTimeoutError
 from .scoring import score_from_probabilities, softmax
 
 LOCAL_MODEL_NAME = "king1oo1/deepfake-model"
 #: Revision fijada para que el mismo binario produzca el mismo score.
 DEFAULT_MODEL_REVISION = "d0bb73205003d6b4c5a312d071e12304ef819111"
-EXTERNAL_SPACE_NAME = "shoaibliaq/deepfake-detector-api-v2"
-EXTERNAL_API_NAME = "/predict_image"
 
 _model_revision = DEFAULT_MODEL_REVISION
 
@@ -37,9 +35,6 @@ def model_revision() -> str:
     """Devuelve la revision configurada (util para pruebas y trazabilidad)."""
     return _model_revision
 
-
-_VERDICT_RE = re.compile(r"Verdict:\s*(\w+)", re.IGNORECASE)
-_CONFIDENCE_RE = re.compile(r"Confidence:\**\s*([\d.]+)\s*%", re.IGNORECASE)
 
 _LOCAL_CACHE: tuple[object, object] | None = None
 _LOAD_LOCK = threading.Lock()
@@ -159,19 +154,10 @@ def _predict_local(image_path: Path) -> Prediction:
 
 
 def _predict_external(image_path: Path, token: str) -> Prediction:
-    from gradio_client import Client, handle_file
-
-    client = Client(EXTERNAL_SPACE_NAME, token=token)
-    raw = str(client.predict(handle_file(str(image_path)), api_name=EXTERNAL_API_NAME))
-    verdict_match = _VERDICT_RE.search(raw)
-    confidence_match = _CONFIDENCE_RE.search(raw)
-    if verdict_match is None or confidence_match is None:
-        raise SourcesUnavailableError("respuesta inesperada del respaldo externo")
-    verdict = verdict_match.group(1).upper()
-    confidence = float(confidence_match.group(1)) / 100.0
-    fake = confidence if verdict == "FAKE" else 1.0 - confidence
-    probabilities = (1.0 - fake, fake)
-    return Prediction(probabilities, {0: "real", 1: "fake"}, EXTERNAL_SPACE_NAME, "external")
+    remote = MaasClient().predict(image_path, token)
+    return Prediction(
+        remote.probabilities, {0: "real", 1: "fake"}, remote.model_version, "external"
+    )
 
 
 def _run_external(
@@ -194,6 +180,8 @@ def _run_external(
         return external(image_path, token)
     except SourcesUnavailableError:
         raise
+    except MaasTimeoutError as exc:
+        raise SourcesUnavailableError(str(exc)) from exc
     except Exception as external_error:
         raise SourcesUnavailableError("ninguna fuente de inferencia disponible") from external_error
 

@@ -14,6 +14,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import StreamingResponse
 
+from ...cases import explain_priority
 from ...container import Container
 from ...domain.clock import utc_now
 from ...domain.enums import AuditAction, Role
@@ -797,6 +798,12 @@ def _detail(case: Case, container: Container) -> CaseDetail:
     settings = container.settings
     detail = {
         **case.as_detail(),
+        # Los casos anteriores al desglose se explican al leerlos.
+        "explanation": {
+            **case.explanation,
+            "priority": case.explanation.get("priority")
+            or explain_priority(case.score, case.threshold, case.low_confidence),
+        },
         "notes": [note.as_dict() for note in container.cases.notes(case.id)],
         "history": [event.as_dict() for event in container.cases.history(case.id)],
         "image_url": f"/api/cases/{case.id}/image" if case.original_path else None,

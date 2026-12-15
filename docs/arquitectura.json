@@ -1,0 +1,213 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Detección de Imágenes Antifraude",
+    "locale": "es",
+    "output": "docs/arquitectura.html",
+    "quality_profile": "showcase",
+    "views": [
+      {
+        "id": "flujo-analisis",
+        "label": "Flujo de análisis",
+        "focus": ["analista", "spa", "api", "services", "maas"],
+        "note": "Del navegador al score priorizado, con revisión humana."
+      },
+      {
+        "id": "persistencia",
+        "label": "Persistencia y auditoría",
+        "focus": ["repositories", "sqlite", "evidence", "audit"],
+        "note": "Datos, evidencia y registro auditable en .deteccion/."
+      },
+      {
+        "id": "externos",
+        "label": "Bordes externos",
+        "focus": ["maas", "smtp", "external_url"],
+        "note": "Integraciones opt-in: modelo MaaS, SMTP e ingesta por URL."
+      }
+    ]
+  },
+  "layout": { "mode": "auto" },
+  "components": [
+    {
+      "id": "analista",
+      "type": "external",
+      "label": "Analista / Soporte",
+      "sublabel": "Navegador",
+      "tag": "HTTPS",
+      "icon": "person"
+    },
+    {
+      "id": "spa",
+      "type": "frontend",
+      "label": "SPA web",
+      "sublabel": "HTML, CSS y JS vanilla",
+      "tag": "Vistas por rol"
+    },
+    {
+      "id": "api",
+      "type": "backend",
+      "label": "API FastAPI",
+      "sublabel": "Routers y DTOs",
+      "tag": "CSP y cabeceras"
+    },
+    {
+      "id": "auth",
+      "type": "security",
+      "label": "Autenticación",
+      "sublabel": "JWT HS256 y cookie HttpOnly",
+      "tag": "scrypt"
+    },
+    {
+      "id": "services",
+      "type": "backend",
+      "label": "Servicios",
+      "sublabel": "Casos de uso",
+      "tag": "Análisis, casos y reportes"
+    },
+    {
+      "id": "domain",
+      "type": "backend",
+      "label": "Dominio",
+      "sublabel": "Entidades y reglas",
+      "tag": "Permisos y SLA"
+    },
+    {
+      "id": "repositories",
+      "type": "backend",
+      "label": "Repositorios",
+      "sublabel": "Acceso a SQLite",
+      "tag": "Migraciones"
+    },
+    {
+      "id": "sqlite",
+      "type": "database",
+      "label": "SQLite",
+      "sublabel": ".deteccion/antifraude.db"
+    },
+    {
+      "id": "evidence",
+      "type": "database",
+      "label": "Evidencia",
+      "sublabel": ".deteccion/cases/",
+      "tag": "SHA-256"
+    },
+    {
+      "id": "audit",
+      "type": "database",
+      "label": "Registro auditable",
+      "sublabel": "audit.jsonl",
+      "tag": "Inmutable"
+    },
+    {
+      "id": "fetcher",
+      "type": "backend",
+      "label": "Fetcher de URL",
+      "sublabel": "Protección anti-SSRF",
+      "tag": "Timeout controlado"
+    },
+    {
+      "id": "maas",
+      "type": "external",
+      "label": "Modelo MaaS",
+      "sublabel": "HF Space",
+      "tag": "Opt-in"
+    },
+    {
+      "id": "smtp",
+      "type": "external",
+      "label": "SMTP",
+      "sublabel": "Reportes por correo"
+    },
+    {
+      "id": "external_url",
+      "type": "external",
+      "label": "URL externa",
+      "sublabel": "Origen de evidencia"
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Aplicación (proceso FastAPI)",
+      "wraps": ["spa", "api", "services", "domain", "repositories", "fetcher"]
+    },
+    {
+      "kind": "security-group",
+      "label": "Autenticación y autorización",
+      "wraps": ["auth"]
+    },
+    {
+      "kind": "region",
+      "label": "Persistencia local .deteccion/",
+      "wraps": ["sqlite", "evidence", "audit"]
+    },
+    {
+      "kind": "region",
+      "label": "Servicios externos (opt-in)",
+      "wraps": ["maas", "smtp", "external_url"]
+    }
+  ],
+  "connections": [
+    { "id": "analista-spa", "from": "analista", "to": "spa", "label": "HTTPS", "variant": "emphasis" },
+    { "id": "spa-api", "from": "spa", "to": "api", "label": "REST /api" },
+    { "id": "api-auth", "from": "api", "to": "auth", "label": "valida JWT", "variant": "security" },
+    { "id": "api-services", "from": "api", "to": "services", "label": "casos de uso" },
+    { "id": "services-domain", "from": "services", "to": "domain", "label": "reglas" },
+    { "id": "services-repositories", "from": "services", "to": "repositories", "label": "SQL" },
+    { "id": "repositories-sqlite", "from": "repositories", "to": "sqlite", "label": "consulta / escritura" },
+    { "id": "services-evidence", "from": "services", "to": "evidence", "label": "guarda evidencia", "variant": "dashed" },
+    { "id": "services-audit", "from": "services", "to": "audit", "label": "registra", "variant": "dashed" },
+    { "id": "services-maas", "from": "services", "to": "maas", "label": "score (opt-in)", "variant": "dashed" },
+    { "id": "services-smtp", "from": "services", "to": "smtp", "label": "envía reporte", "variant": "dashed" },
+    { "id": "services-fetcher", "from": "services", "to": "fetcher", "label": "ingesta por URL" },
+    { "id": "fetcher-url", "from": "fetcher", "to": "external_url", "label": "http(s)", "variant": "dashed" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Flujo de análisis",
+      "items": [
+        "Ingesta de evidencia local o por URL con hash SHA-256",
+        "Extracción de señales y score priorizado",
+        "La decisión final siempre es humana"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Capas",
+      "items": [
+        "API (FastAPI) expone routers y DTOs",
+        "Servicios orquestan casos de uso",
+        "Dominio concentra reglas, permisos y SLA",
+        "Repositorios aíslan el acceso a SQLite"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Auditoría y evidencia",
+      "items": [
+        "SQLite guarda casos, usuarios y estados",
+        "Los archivos de evidencia viven en .deteccion/cases/",
+        "audit.jsonl es el historial inmutable de acciones"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Integraciones externas",
+      "items": [
+        "Modelo MaaS en HF Space, invocable de forma opt-in",
+        "Envío de reportes por SMTP cuando está configurado",
+        "Fetcher de URL con protección anti-SSRF y timeout"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Roles",
+      "items": [
+        "Soporte TI: ingesta y asignación",
+        "Analista, Supervisor y Auditor con permisos centralizados"
+      ]
+    }
+  ]
+}

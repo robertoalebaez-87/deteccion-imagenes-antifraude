@@ -1,6 +1,6 @@
 [project]
 name = "deteccion-imagenes-antifraude"
-version = "0.1.0"
+version = "0.2.0"
 description = "Proyecto para reconocimiento de imagenes Real/Fake, que entrega un score auditable con revision humana en antifraude"
 readme = "README.md"
 license = "MIT"

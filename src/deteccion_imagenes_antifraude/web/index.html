@@ -143,6 +143,19 @@
           <div class="topbar__right">
             <span class="pill pill--live"><span class="dot"></span> Sesión segura</span>
             <button
+              class="icon-btn icon-btn--alert"
+              id="alerts-toggle"
+              type="button"
+              aria-label="Alertas operativas"
+              aria-haspopup="true"
+              aria-expanded="false"
+              title="Alertas operativas"
+            >
+              <span aria-hidden="true">🔔</span>
+              <span class="alerts__count" id="alerts-count" hidden>0</span>
+            </button>
+            <div class="menu alerts__menu" id="alerts-menu" role="menu" hidden></div>
+            <button
               class="icon-btn theme-toggle"
               id="theme-toggle"
               type="button"
@@ -179,6 +192,101 @@
           <span>Antifraude · plataforma de análisis de imágenes</span>
           <span id="footer-meta"></span>
         </footer>
+      </div>
+    </div>
+
+    <button
+      class="assistant-fab"
+      id="assistant-toggle"
+      type="button"
+      aria-label="Abrir asistente de revisión"
+      aria-expanded="false"
+      aria-controls="assistant"
+    >
+      <span aria-hidden="true">✦</span>
+    </button>
+    <aside class="assistant" id="assistant" aria-label="Asistente de revisión" hidden>
+      <header class="assistant__head">
+        <span class="assistant__avatar" id="assistant-avatar" data-state="idle" aria-hidden="true">
+          <svg viewBox="0 0 40 40" width="38" height="38" role="presentation">
+            <circle cx="20" cy="20" r="19" fill="var(--accent)"></circle>
+            <rect x="11" y="13" width="18" height="14" rx="5" fill="#fff" opacity=".95"></rect>
+            <circle class="assistant__eye" cx="16" cy="20" r="1.8" fill="var(--accent)"></circle>
+            <circle class="assistant__eye" cx="24" cy="20" r="1.8" fill="var(--accent)"></circle>
+            <path
+              class="assistant__mouth"
+              d="M16 24.5c1.3 1 2.6 1.4 4 1.4s2.7-.4 4-1.4"
+              stroke="var(--accent)"
+              stroke-width="1.4"
+              fill="none"
+              stroke-linecap="round"
+            ></path>
+          </svg>
+        </span>
+        <div class="assistant__identity">
+          <strong>Asistente de revisión</strong>
+          <small id="assistant-context">Sin caso abierto</small>
+        </div>
+        <div class="assistant__tools">
+          <button
+            class="icon-btn assistant__voice"
+            id="assistant-voice"
+            type="button"
+            aria-label="Activar voz local"
+            aria-pressed="false"
+            title="Voz local del navegador (opcional)"
+          >
+            <span aria-hidden="true">🔈</span>
+          </button>
+          <button class="icon-btn" id="assistant-close" type="button" aria-label="Cerrar asistente">
+            ×
+          </button>
+        </div>
+      </header>
+      <div class="assistant__log" id="assistant-log" role="log" aria-live="polite"></div>
+      <div class="assistant__suggestions" id="assistant-suggestions"></div>
+      <form class="assistant__form" id="assistant-form">
+        <input
+          class="input"
+          name="message"
+          placeholder="Pregunta sobre el caso…"
+          autocomplete="off"
+          aria-label="Mensaje para el asistente"
+        />
+        <button class="btn btn--primary btn--sm" type="submit">Enviar</button>
+      </form>
+    </aside>
+
+    <div class="palette" id="command-palette" hidden>
+      <div class="palette__backdrop" data-palette-close></div>
+      <div class="palette__panel" role="dialog" aria-modal="true" aria-label="Paleta de comandos">
+        <div class="palette__search">
+          <span class="palette__mark" aria-hidden="true">⌘</span>
+          <input
+            class="palette__input"
+            id="palette-input"
+            type="text"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls="palette-list"
+            aria-autocomplete="list"
+            autocomplete="off"
+            placeholder="Ir a una vista, ejecutar una acción o preguntar al asistente…"
+          />
+          <button
+            class="icon-btn palette__mic"
+            id="palette-mic"
+            type="button"
+            aria-label="Dictar comando"
+            aria-pressed="false"
+            title="Dictar comando"
+          >
+            <span aria-hidden="true">🎤</span>
+          </button>
+          <kbd>Esc</kbd>
+        </div>
+        <ul class="palette__list" id="palette-list" role="listbox" aria-label="Comandos"></ul>
+        <p class="palette__foot">↑↓ mover · Enter ejecutar · Ctrl+K abrir o cerrar</p>
       </div>
     </div>
 

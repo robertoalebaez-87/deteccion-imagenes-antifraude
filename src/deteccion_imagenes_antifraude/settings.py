@@ -60,6 +60,12 @@ _ENV_KEYS = {
     "admin_email": "DETECCION_ADMIN_EMAIL",
     "admin_password": "DETECCION_ADMIN_PASSWORD",
     "model_revision": "DETECCION_MODEL_REVISION",
+    "ai_provider": "DETECCION_AI_PROVIDER",
+    "ollama_url": "DETECCION_OLLAMA_URL",
+    "ollama_model": "DETECCION_OLLAMA_MODEL",
+    "ai_timeout_seconds": "DETECCION_AI_TIMEOUT_SECONDS",
+    "embedding_provider": "DETECCION_EMBEDDING_PROVIDER",
+    "ollama_embedding_model": "DETECCION_OLLAMA_EMBEDDING_MODEL",
 }
 
 _INT_KEYS = frozenset(
@@ -73,7 +79,7 @@ _INT_KEYS = frozenset(
         "sla_close_hours",
     }
 )
-_FLOAT_KEYS = frozenset({"url_fetch_timeout_seconds"})
+_FLOAT_KEYS = frozenset({"url_fetch_timeout_seconds", "ai_timeout_seconds"})
 _BOOL_KEYS = frozenset({"cookie_secure", "smtp_starttls", "smtp_ssl", "docs_enabled"})
 
 
@@ -111,6 +117,14 @@ class Settings:
     admin_password: str = DEFAULT_ADMIN_PASSWORD
     #: Revision del modelo en Hugging Face; vacia usa la fijada por inference.
     model_revision: str = ""
+    #: Proveedor de IA opcional: "none" (por defecto) u "ollama".
+    ai_provider: str = "none"
+    ollama_url: str = "http://127.0.0.1:11434"
+    ollama_model: str = ""
+    ai_timeout_seconds: float = 60.0
+    #: Proveedor de embeddings para búsqueda semántica: "none" u "ollama".
+    embedding_provider: str = "none"
+    ollama_embedding_model: str = ""
 
     def __post_init__(self) -> None:
         if not self.jwt_secret:
@@ -133,6 +147,20 @@ class Settings:
             not origin.strip().startswith(("http://", "https://")) for origin in self.cors_origins
         ):
             raise ValueError("cors_origins debe usar http:// o https://")
+        if self.ai_provider not in {"none", "ollama"}:
+            raise ValueError("ai_provider debe ser 'none' u 'ollama'")
+        if self.ai_provider == "ollama" and not self.ollama_model.strip():
+            raise ValueError("ollama_model es obligatorio cuando ai_provider=ollama")
+        if not self.ollama_url.strip().startswith(("http://", "https://")):
+            raise ValueError("ollama_url debe usar http:// o https://")
+        if self.ai_timeout_seconds <= 0:
+            raise ValueError("ai_timeout_seconds debe ser mayor que 0")
+        if self.embedding_provider not in {"none", "ollama"}:
+            raise ValueError("embedding_provider debe ser 'none' u 'ollama'")
+        if self.embedding_provider == "ollama" and not self.ollama_embedding_model.strip():
+            raise ValueError(
+                "ollama_embedding_model es obligatorio cuando embedding_provider=ollama"
+            )
 
     @property
     def smtp_configured(self) -> bool:
@@ -189,6 +217,12 @@ def load_settings(
         "admin_email": DEFAULT_ADMIN_EMAIL,
         "admin_password": DEFAULT_ADMIN_PASSWORD,
         "model_revision": "",
+        "ai_provider": "none",
+        "ollama_url": "http://127.0.0.1:11434",
+        "ollama_model": "",
+        "ai_timeout_seconds": 60.0,
+        "embedding_provider": "none",
+        "ollama_embedding_model": "",
     }
     values.update(_read_platform_section(source))
     values.update(_environment_overrides(env))
@@ -222,6 +256,12 @@ def load_settings(
             admin_email=str(values["admin_email"]),
             admin_password=str(values["admin_password"]),
             model_revision=str(values["model_revision"]),
+            ai_provider=str(values["ai_provider"]).strip().lower(),
+            ollama_url=str(values["ollama_url"]),
+            ollama_model=str(values["ollama_model"]),
+            ai_timeout_seconds=float(values["ai_timeout_seconds"]),
+            embedding_provider=str(values["embedding_provider"]).strip().lower(),
+            ollama_embedding_model=str(values["ollama_embedding_model"]),
         )
     except (TypeError, ValueError) as exc:
         raise ConfigurationError(f"configuracion de plataforma invalida: {exc}") from exc

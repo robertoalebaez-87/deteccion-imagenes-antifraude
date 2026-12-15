@@ -50,6 +50,26 @@ class ApiMessage(BaseModel):
     message: str | None = None
 
 
+class PrediccionResponse(BaseModel):
+    """Contrato delgado de prediccion (API v1).
+
+    Conserva los nombres de la guia de referencia (`etiqueta`, `probabilidad`,
+    `modelo`) para que el contrato externo sea el mismo.
+    """
+
+    etiqueta: str
+    probabilidad: float = Field(ge=0.0, le=1.0)
+    modelo: str
+
+
+class SaludResponse(BaseModel):
+    """Estado del servicio con la version expuesta (API v1)."""
+
+    status: str
+    version: str
+    time: str | None = None
+
+
 class LoginRequest(BaseModel):
     """Credenciales de acceso."""
 
@@ -573,6 +593,7 @@ class DashboardResponse(BaseModel):
     daily: list[dict[str, Any]]
     monthly: list[dict[str, Any]]
     sla: dict[str, Any] = Field(default_factory=dict)
+    comparison: dict[str, Any] = Field(default_factory=dict)
     by_responsible: list[dict[str, Any]] = Field(default_factory=list)
     recent_cases: list[CaseSummary]
 
@@ -583,6 +604,7 @@ class AnalyticsOverviewResponse(BaseModel):
     generated_at: str
     filters: dict[str, Any]
     kpis: dict[str, Any]
+    executive_summary: dict[str, Any] = Field(default_factory=dict)
     risk_distribution: dict[str, Any]
     status_distribution: dict[str, Any]
     label_distribution: dict[str, int]
@@ -657,6 +679,90 @@ class AnalyticsAuditResponse(BaseModel):
     by_hour: list[dict[str, Any]]
     activity_heatmap: dict[str, Any]
     recent: list[dict[str, Any]]
+
+
+class AiRunRequest(BaseModel):
+    """Peticion de una capacidad de IA."""
+
+    capability: str = Field(min_length=1, max_length=60)
+    case_id: str | None = Field(default=None, max_length=80)
+    question: str | None = Field(default=None, max_length=2000)
+    screen: str | None = Field(default=None, max_length=60)
+
+
+class AiResultResponse(BaseModel):
+    """Resultado uniforme de una capacidad de IA."""
+
+    capability: str
+    status: str
+    text: str
+    provider: str
+    citations: list[str] = Field(default_factory=list)
+    details: dict[str, Any] = Field(default_factory=dict)
+
+
+class AiCapabilitiesResponse(BaseModel):
+    """Proveedor activo y capacidades registradas."""
+
+    provider: dict[str, Any]
+    capabilities: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class AlertItem(BaseModel):
+    """Alerta operativa con los casos que la motivan."""
+
+    key: str
+    severity: str
+    title: str
+    detail: str
+    count: int
+    case_ids: list[str] = Field(default_factory=list)
+    action: str | None = None
+
+
+class AlertsResponse(BaseModel):
+    """Alertas vigentes derivadas de reglas sobre los casos."""
+
+    generated_at: str
+    total: int
+    by_severity: dict[str, int]
+    alerts: list[AlertItem] = Field(default_factory=list)
+
+
+class SemanticSearchResult(BaseModel):
+    """Caso recuperado por similitud semántica."""
+
+    case_id: str
+    similarity: float
+    status: str
+    status_label: str
+    result: str
+    result_label: str
+    risk_level: str
+    score: float
+    filename: str
+
+
+class SemanticSearchResponse(BaseModel):
+    """Resultado de la búsqueda semántica local."""
+
+    available: bool
+    provider: str
+    model: str
+    indexed: int = 0
+    results: list[SemanticSearchResult] = Field(default_factory=list)
+    hint: str | None = None
+
+
+class SemanticIndexResponse(BaseModel):
+    """Resumen de una reindexación incremental."""
+
+    available: bool
+    provider: str
+    model: str
+    indexed: int = 0
+    skipped: int = 0
+    total: int = 0
 
 
 class CapabilitiesResponse(BaseModel):

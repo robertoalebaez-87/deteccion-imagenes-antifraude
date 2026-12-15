@@ -11,6 +11,12 @@ from typing import Any
 from .config import load_config
 from .db.database import Database
 from .inference import configure_model_revision
+from .infrastructure.llm import (
+    OllamaEmbeddingProvider,
+    OllamaProvider,
+    UnavailableEmbeddingProvider,
+    UnavailableProvider,
+)
 from .infrastructure.mailer import SmtpMailer
 from .infrastructure.storage import CaseStorage
 from .infrastructure.url_fetcher import UrlImageFetcher
@@ -19,11 +25,14 @@ from .repositories.analytics_repository import AnalyticsRepository
 from .repositories.audit_repository import AuditRepository
 from .repositories.case_link_repository import CaseLinkRepository
 from .repositories.case_repository import CaseRepository
+from .repositories.embedding_repository import EmbeddingRepository
 from .repositories.feedback_repository import FeedbackRepository
 from .repositories.token_repository import TokenRepository
 from .repositories.user_repository import UserRepository
 from .repositories.watchlist_repository import WatchlistRepository
 from .repositories.webhook_repository import WebhookRepository
+from .services.ai_service import AiService
+from .services.alert_service import AlertService
 from .services.analysis_job_service import AnalysisJobService
 from .services.analysis_service import AnalysisService, Evaluator, Saliency
 from .services.analytics_export_service import AnalyticsExportService
@@ -36,6 +45,7 @@ from .services.dashboard_service import DashboardService
 from .services.detection_service import DetectionService
 from .services.feedback_service import FeedbackService
 from .services.report_service import ReportService
+from .services.semantic_search_service import SemanticSearchService
 from .services.spelling_service import SpellingService
 from .services.watchlist_service import WatchlistService
 from .services.webhook_service import WebhookService
@@ -56,6 +66,9 @@ class Container:
     audit_repository: AuditRepository
     analytics_repository: AnalyticsRepository
     audit: AuditService
+    ai: AiService
+    alerts: AlertService
+    semantic: SemanticSearchService
     auth: AuthService
     cases: CaseService
     storage: CaseStorage
@@ -95,6 +108,15 @@ class Container:
         audit_repository = AuditRepository(database)
         analytics_repository = AnalyticsRepository(database)
         audit = AuditService(audit_repository)
+        ai = AiService(cases_repository, provider=_ai_provider(resolved))
+        alerts = AlertService(cases_repository, resolved)
+        embedding_provider = _embedding_provider(resolved)
+        semantic = SemanticSearchService(
+            cases_repository,
+            EmbeddingRepository(database),
+            embedding_provider,
+            model=resolved.ollama_embedding_model or embedding_provider.key,
+        )
         auth = AuthService(users, tokens, audit, resolved)
         cases = CaseService(cases_repository, users, audit)
         storage = CaseStorage(resolved.storage_dir)
@@ -159,6 +181,9 @@ class Container:
             audit_repository=audit_repository,
             analytics_repository=analytics_repository,
             audit=audit,
+            ai=ai,
+            alerts=alerts,
+            semantic=semantic,
             auth=auth,
             cases=cases,
             storage=storage,
@@ -192,3 +217,27 @@ class Container:
                 summary["frozen"],
             )
         return applied
+
+
+def _ai_provider(settings: Settings) -> OllamaProvider | UnavailableProvider:
+    """Proveedor de IA segun configuracion; sin modelo no hay IA generativa."""
+    if settings.ai_provider == "ollama":
+        return OllamaProvider(
+            model=settings.ollama_model,
+            base_url=settings.ollama_url,
+            timeout=settings.ai_timeout_seconds,
+        )
+    return UnavailableProvider()
+
+
+def _embedding_provider(
+    settings: Settings,
+) -> OllamaEmbeddingProvider | UnavailableEmbeddingProvider:
+    """Embeddings para busqueda semantica; sin modelo se declara no disponible."""
+    if settings.embedding_provider == "ollama":
+        return OllamaEmbeddingProvider(
+            model=settings.ollama_embedding_model,
+            base_url=settings.ollama_url,
+            timeout=settings.ai_timeout_seconds,
+        )
+    return UnavailableEmbeddingProvider()

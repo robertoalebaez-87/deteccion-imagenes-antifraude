@@ -1,7 +1,7 @@
 # Arquitectura de la plataforma antifraude
 
 > Documento de referencia de la evolución del MVP al producto operativo.
-> La fuente única de verdad sigue siendo [`CONSTITUTION.md`](../CONSTITUTION.md).
+> La fuente única de verdad sigue siendo [`CONSTITUTION.md`](https://github.com/robertoalebaez-87/deteccion-imagenes-antifraude/blob/main/CONSTITUTION.md).
 
 ## 1. Objetivo
 
@@ -248,6 +248,36 @@ y área activa. Son indicadores de priorización, no conclusiones forenses.
   relacionadas**. Los casos existentes sin pHash pueden completarse con
   `uv run python scripts/backfill_phash.py`.
 
+### Asistente de revisión (IA opcional)
+
+- `GET /api/ai/capabilities` y `POST /api/ai/run` ejecutan las capacidades
+  registradas en `services/ai_service.py` (contrato en `domain/ai.py`).
+- Sin proveedor (`DETECCION_AI_PROVIDER=none`, por defecto) funcionan las
+  capacidades deterministas: `explain_case` y `review_chat`, que responde con las
+  señales registradas del caso y cita los campos que usó.
+- Con `DETECCION_AI_PROVIDER=ollama` (`DETECCION_OLLAMA_URL`,
+  `DETECCION_OLLAMA_MODEL`) se habilita `draft_note`, que redacta una observación
+  editable a partir del contexto del caso. Nunca se guarda sola: el analista la
+  revisa y decide.
+- La SPA incluye un panel contextual que sigue el caso abierto y muestra las
+  citas; el historial de conversación vive en la sesión del navegador.
+
+### Búsqueda semántica local (RAG)
+
+- `GET /api/ai/search?q=...` recupera casos por significado y
+  `POST /api/ai/index` reindexa de forma incremental (`analysis:run`).
+- Los vectores se guardan en SQLite (`case_embeddings`, migración 017) como
+  float32 y la similitud se calcula con coseno en memoria: sin servidor
+  vectorial ni extensiones nativas.
+- Los embeddings son opcionales: `DETECCION_EMBEDDING_PROVIDER=ollama` con
+  `DETECCION_OLLAMA_EMBEDDING_MODEL`. Sin proveedor, la API y la UI declaran la
+  búsqueda como no disponible en lugar de simularla.
+- El documento indexado solo contiene campos ya registrados del caso (score,
+  estado, resultado, explicación, señales, software y herramientas
+  generativas); el hash del documento evita reindexar lo que no cambió.
+- La vista de Explorador ofrece la consulta y la indexación; los resultados
+  abren el detalle del caso.
+
 ## 8. Detectores
 
 Contrato en `domain/detection.py`:
@@ -374,3 +404,30 @@ quedan en `.deteccion/`, ignorado por Git.
 - La CI (`.github/workflows/ci.yml`) separa la verificación en dos jobs: `quality`
   (pre-commit, Ruff y pytest sin E2E) y `e2e` (instala Chromium con caché y ejecuta
   `uv run pytest -m e2e`). Ambos deben pasar antes de fusionar a `main`.
+
+## 13. Contrato versionado `/api/v1`
+
+La API v1 expone un contrato delgado y tipado, pensado para consumidores
+externos, sin reemplazar el contrato rico de la plataforma:
+
+- `GET /api/v1/health` → `SaludResponse` (`status`, `version`, `time`).
+- `POST /api/v1/predict` → `PrediccionResponse` (`etiqueta`, `probabilidad` en
+  `[0, 1]`, `modelo`). Reutiliza el flujo auditable: crea caso y registro, igual
+  que `/api/analyze`, pero responde solo lo esencial.
+
+Regla de contrato: si cambia la forma de estos DTOs, se incrementa la versión
+(`__version__`) o se abre una nueva versión de ruta; el prefijo `/api` se mantiene
+para compatibilidad.
+
+```mermaid
+flowchart LR
+  SPA["SPA vanilla<br/>web/"] -->|HTTP/JSON| API["FastAPI<br/>/api + /api/v1"]
+  API -->|HTTPS| MAAS["MaaS remoto<br/>modelo Real/Fake"]
+  API --> DB[("SQLite<br/>casos, auditoria, evidencia")]
+```
+
+Ejecución local:
+
+```bash
+make serve   # API en http://127.0.0.1:8000
+```

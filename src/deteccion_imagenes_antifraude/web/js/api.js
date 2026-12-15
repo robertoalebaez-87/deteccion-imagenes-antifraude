@@ -151,8 +151,28 @@ export const api = {
   capabilities() {
     return request("/api/capabilities");
   },
+  alerts() {
+    return request("/api/alerts");
+  },
   health() {
     return request("/api/health");
+  },
+  aiRun({ capability, caseId, question, screen } = {}) {
+    return request("/api/ai/run", {
+      method: "POST",
+      body: {
+        capability,
+        case_id: caseId || null,
+        question: question || null,
+        screen: screen || null,
+      },
+    });
+  },
+  semanticSearch(query, limit = 8) {
+    return request(`/api/ai/search?q=${encodeURIComponent(query)}&limit=${limit}`);
+  },
+  semanticIndex() {
+    return request("/api/ai/index", { method: "POST" });
   },
 
   // ----------------------------------------------------------- análisis

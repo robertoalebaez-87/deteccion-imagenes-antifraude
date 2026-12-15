@@ -1,4 +1,5 @@
 import { api, downloadBlob } from "../api.js";
+import { dictate } from "../dictation.js";
 import {
   PERMISSIONS,
   badgeDetection,
@@ -669,6 +670,14 @@ export async function openCaseDetail(caseId, ctx, onChanged) {
     size: "xl",
   });
 
+  // El asistente global sigue el caso abierto, se cierre por donde se cierre.
+  const closeModal = modal.close;
+  modal.close = () => {
+    closeModal();
+    window.dispatchEvent(new CustomEvent("case:context", { detail: { caseId: null } }));
+  };
+  window.dispatchEvent(new CustomEvent("case:context", { detail: { caseId } }));
+
   const tabs = [...body.querySelectorAll("[role='tab']")];
   const panels = [...body.querySelectorAll("[data-panel]")];
   panels.forEach((panel) => {
@@ -875,14 +884,32 @@ function renderExplanation(data) {
 
 function renderPrioritization(data) {
   const explanation = data.explanation || {};
+  const priority = explanation.priority || {};
   const activation = data.activation || {};
   const confidence =
     explanation.confidence != null ? Number(explanation.confidence) : null;
   const margin = explanation.margin != null ? Number(explanation.margin) : null;
   const regions = activation.available ? activation.regions || [] : [];
   const top = regions[0];
+  const priorityFlag =
+    priority.level === "critical" || priority.level === "high"
+      ? "flag--high"
+      : priority.level === "medium"
+        ? "flag--warning"
+        : "";
   return `
     <h3 style="font-size:16px;margin:24px 0 8px">Fundamentos de priorización</h3>
+    ${
+      priority.level
+        ? `<div class="flag ${priorityFlag}" style="margin-bottom:14px">
+             <strong>Prioridad ${esc(priority.label || priority.level)}</strong>
+             <span>Regla aplicada: ${esc(priority.rule || "")}</span>
+             ${(priority.reasons || []).map((reason) => `<span>${esc(reason)}</span>`).join("")}
+             <span><b>Siguiente paso:</b> ${esc(priority.next_step || "")}</span>
+             <span>Es una prioridad de revisión, no un veredicto de fraude.</span>
+           </div>`
+        : ""
+    }
     <dl class="kv">
       <div><dt>Score del modelo</dt><dd>${Number(data.score).toFixed(4)}</dd></div>
       <div><dt>Umbral tau</dt><dd>${Number(data.threshold).toFixed(2)}</dd></div>
@@ -1197,7 +1224,8 @@ function renderNotes(data, ctx) {
                  <span class="field__label">Nueva observación</span>
                  <textarea class="textarea" name="note" maxlength="2000" placeholder="Describe el hallazgo, el contexto o la decisión tomada…" required></textarea>
                </label>
-               <div style="display:flex;justify-content:flex-end">
+               <div style="display:flex;justify-content:flex-end;gap:8px">
+                 <button class="btn btn--ghost" type="button" data-note-mic aria-label="Dictar observación" aria-pressed="false">🎤 Dictar</button>
                  <button class="btn btn--dark" type="submit">Agregar observación</button>
                </div>
              </form>`
@@ -1874,6 +1902,21 @@ function wireNotes(body, data, ctx, modal, onChanged) {
   });
   const form = body.querySelector("[data-note-form]");
   if (!form) return;
+  const mic = form.querySelector("[data-note-mic]");
+  mic?.addEventListener("click", () =>
+    dictate({
+      onText: (text) => {
+        const field = form.querySelector("textarea[name='note']");
+        if (!field) return;
+        field.value = field.value.trim() ? `${field.value.trim()} ${text}` : text;
+        field.focus();
+      },
+      onState: (active) => {
+        mic.classList.toggle("is-active", active);
+        mic.setAttribute("aria-pressed", String(active));
+      },
+    }),
+  );
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const button = form.querySelector("button[type='submit']");

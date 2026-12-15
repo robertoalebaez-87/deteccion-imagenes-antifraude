@@ -20,7 +20,7 @@
 | **Repositorio** | https://github.com/robertoalebaez-87/deteccion-imagenes-antifraude |
 | **Autoría** | Roberto — roberto_ale.baez@uaovirtual.edu.co |
 | **Licencia** | MIT (el proyecto); el modelo base se rige por su propia licencia (ver §3) |
-| **Modelo de IA** | `kingloo1/deepfake-model` (licencia Apache-2.0) |
+| **Modelo de IA** | `king1oo1/deepfake-model` (licencia Apache-2.0) |
 | **Rama principal** | `main` |
 | **Estado** | MVP implementado (en calibración) 🧪 |
 
@@ -55,6 +55,11 @@ automáticos) derivadas del score sin intervención humana explícita.
   (archivo local / URL externa), URL original, fecha de descarga, nombre y tamaño, con
   **detección de duplicados** que exige confirmación explícita para continuar.
 - Clasificación Real/Fake con **score calibrado en [0, 1]** y umbrales configurables.
+- Inferencia **local-first** con **respaldo externo MaaS opt-in**: el modelo local
+  (`king1oo1/deepfake-model`) es la fuente primaria; un Space de Hugging Face
+  (`shoaibliaqat/deepfake-detector-api-v2`, vía `gradio-client`) actúa solo como respaldo
+  cuando se habilita explícitamente (`--allow-external` / `external_fallback = true`) y el
+  resultado marca `source = "external"`.
 - Registro **auditable** por inferencia: hash de la imagen, versión del modelo, umbral y
   marca de tiempo.
 - Plataforma web de revisión: casos, historial inmutable, tablero ejecutivo, reportes PDF,
@@ -90,7 +95,7 @@ automáticos) derivadas del score sin intervención humana explícita.
 | **Gestor de paquetes y entorno** | [`uv`](https://docs.astral.sh/uv/) |
 | **Build backend** | `uv_build` (src-layout) |
 | **Paquete Python** | `deteccion_imagenes_antifraude` |
-| **Modelo de IA** | [`kingloo1/deepfake-model`](https://huggingface.co/kingloo1/deepfake-model) — clasificador Real/Fake, licencia **Apache-2.0**, cargado con `transformers` + PyTorch |
+| **Modelo de IA** | [`king1oo1/deepfake-model`](https://huggingface.co/king1oo1/deepfake-model) — clasificador Real/Fake, licencia **Apache-2.0**, cargado con `transformers` + PyTorch |
 | **API** | [FastAPI](https://fastapi.tiangolo.com/) + Uvicorn (ASGI, OpenAPI) |
 | **Persistencia** | SQLite (stdlib `sqlite3`) con migraciones SQL versionadas en `db/migrations/` |
 | **Autenticación** | PyJWT (HS256) + cookie HttpOnly; contraseñas con `scrypt` |
@@ -255,7 +260,7 @@ git push
 | 2026-12-04 | Registro auditable JSONL append-only con `flush`+`fsync` y reconstrucción tolerante | Garantiza auditoría antes de reportar y tolera escrituras truncadas (FR-005, FR-010) |
 | 2026-12-04 | Respaldo externo *opt-in* deshabilitado por defecto | Evita enviar imágenes a terceros sin consentimiento explícito (FR-011) |
 | 2026-12-04 | Configuración TOML + entorno con precedencia CLI > entorno > TOML > defaults | Umbral y retención configurables con política clara (FR-004, Q1, Q3) |
-| 2026-12-05 | Nombrar el umbral de decisión como **tau (umbral)**; flag `--tau` (alias `--threshold`) y default `0.5` | Terminología explícita y validada contra la card de `kingloo1/deepfake-model` (veredicto `fake` si `fake_prob > 50%`) |
+| 2026-12-05 | Nombrar el umbral de decisión como **tau (umbral)**; flag `--tau` (alias `--threshold`) y default `0.5` | Terminología explícita y validada contra la card de `king1oo1/deepfake-model` (veredicto `fake` si `fake_prob > 50%`) |
 | 2026-12-05 | Adoptar GGA como revisor de IA de los archivos staged, integrado en pre-commit | Detecta desviaciones de `AGENTS.md` antes del commit; el hook bloquea si el modelo reporta `FAILED` |
 | 2026-12-06 | Plataforma empresarial sobre el MVP: casos, auditoría, tablero, reportes, roles y API REST | El piloto necesitaba operación real con trazabilidad y revisión humana |
 | 2026-12-06 | Persistencia SQLite con migraciones SQL versionadas (sin ORM) | Cero dependencias nuevas, esquema explícito y auditable |
@@ -264,7 +269,7 @@ git push
 | 2026-12-06 | SPA vanilla con módulos ES y gráficos SVG propios | Evita toolchain de frontend y mantiene el despliegue en un solo proceso |
 | 2026-12-08 | Estados `audit` y reapertura con permisos `cases:audit`/`cases:reopen`, motivo obligatorio y evento auditable | Permite escalar dudas al auditor y corregir cierres sin perder trazabilidad |
 | 2026-12-08 | Visor de evidencia con la foto limpia y mapa de calor a demanda (0 % inicial) | La imagen original no queda tapada; el calor se revela con el control de intensidad |
-| 2026-12-08 | Adoptar `kingloo1/deepfake-model` (Apache-2.0) como modelo base Real/Fake | Modelo preentrenado con licencia permisiva, compatible con `transformers` + PyTorch |
+| 2026-12-08 | Adoptar `king1oo1/deepfake-model` (Apache-2.0) como modelo base Real/Fake | Modelo preentrenado con licencia permisiva, compatible con `transformers` + PyTorch |
 | 2026-12-11 | Cadena de revisión de tres niveles (analista → supervisor → auditor), asignación obligatoria y nota obligatoria en cada escalación | El caso nace asignado y solo avanza en orden; el auditor cierra y solo administración reabre |
 | 2026-12-11 | Flujo de gestión de casos: clasificación humana obligatoria (Real/Fake) al cerrar, validación final del auditor (confirmar = cierre definitivo; rechazar = devolución motivada) y rol Soporte TI limitado a ingesta y asignación de analistas | El requerimiento funcional separa la decisión de revisión de la autoridad final del auditor y ordena la participación por roles |
 | 2026-12-11 | Ingesta de evidencia por URL con defensa SSRF (solo http/https, bloqueo de loopback/redes privadas/reservadas, conexión fijada a la IP validada, timeout y límite), hash SHA-256 y detección de duplicados con confirmación explícita | Evita descargar evidencias a mano y fortalece la trazabilidad antifraude sin abrir superficies de red internas |
@@ -274,9 +279,12 @@ git push
 | 2026-12-13 | Endurecimiento operativo: revisión fija del modelo, umbral calibrado como fuente única, revocación JWT, purga por retención, cadena de hashes de auditoría, defensa CSRF por origen y lectura acotada de subidas | Reduce cambios silenciosos del score, protege datos personales y hace verificable el historial sin alterar el flujo de decisión humana |
 | 2026-12-13 | MFA TOTP, listas de vigilancia, vinculación de casos, webhooks firmados con reintentos, exportación SIEM incremental y corrección ortográfica asistida en observaciones | Cierra brechas de seguridad, trazabilidad e integración, y mejora la calidad del registro humano sin cederle la decisión al modelo |
 | 2026-12-13 | Lotes de análisis asíncronos con jobs persistidos y recuperación al reinicio; métricas del modelo separadas por fuente y lectura de la evaluación congelada | Evita timeouts en lotes de 20 imágenes y hace explícita la diferencia entre modelo local, respaldo externo y desempeño publicado |
+| 2026-12-13 | API versionada `/api/v1` con contrato delgado (`PrediccionResponse`/`SaludResponse`); `/api` se mantiene por compatibilidad | Separa el contrato para consumidores externos del contrato rico de la plataforma y aplica la regla "si cambia el contrato, cambia la versión" |
 | 2026-12-14 | Analítica de calidad por revisor (kappa, anulaciones, baja confianza, validación del auditor), intervalos bootstrap y ECE/Brier del score; detección de C2PA y de fechas EXIF inconsistentes | La decisión es humana: hay que medir la referencia, no solo el modelo, y evitar conclusiones con muestras pequeñas |
 | 2026-12-14 | OCR documental opcional (extra `document`, RapidOCR/ONNX) como detector de consistencia: totales contradictorios, fechas futuras, campos repetidos y montos ilegibles; el texto completo no se persiste | Convierte documentos editados en indicios concretos sin frenar la instalación base ni exponer datos personales |
 | 2026-12-14 | Guardia de red compartida (`infrastructure/net_guard.py`) para ingesta por URL y webhooks salientes; umbral operativo único expuesto en `/api/capabilities` con aviso al arrancar si difiere del congelado; métricas congeladas marcadas como muestra insuficiente con menos de 30 casos | Cierra el SSRF de los webhooks, evita interpretar 3 casos como desempeño del modelo y elimina el `0.5` hardcodeado de la analítica |
+| 2026-12-14 | Asistente de revisión con contrato `AiCapability`: capacidades deterministas con citas y proveedor Ollama **opcional** local (`none` por defecto); `draft_note` solo redacta un borrador que el humano aplica | La IA debe explicar y asistir sin decidir ni enviar datos fuera del equipo, y la plataforma sigue funcionando sin modelo de lenguaje |
+| 2026-12-14 | Búsqueda semántica local con embeddings de Ollama **opcionales**, vectores en SQLite y reindexación incremental por hash del documento | Recupera casos por significado sin servicios externos ni servidor vectorial, y se degrada honestamente cuando no hay proveedor |
 
 ## 10. Notas y tareas pendientes
 
@@ -286,8 +294,10 @@ git push
 - [x] Añadir *fixtures* sintéticos y pruebas de inferencia.
 - [x] Ejecutar la auditoría de seguridad y fijar los controles con pruebas
   (`docs/seguridad/2026-12-08-auditoria.md`).
-- [ ] Generar el diagrama de arquitectura con Archify (`docs/arquitectura.*`).
-- [ ] Publicar en GitHub y proteger `main`.
+- [x] Generar el diagrama de arquitectura con Archify (`docs/arquitectura.html` y
+  `docs/arquitectura.json`).
+- [ ] Publicar en GitHub y proteger `main` (GitHub Pages ya publica el sitio; queda
+  habilitar la regla de protección de rama sobre `main`).
 
 ## 11. Configuración local (no trackear)
 

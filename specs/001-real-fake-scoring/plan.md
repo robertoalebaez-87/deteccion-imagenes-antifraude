@@ -59,7 +59,7 @@ specs/001-real-fake-scoring/
 ├── research.md          # Fase 0
 ├── data-model.md        # Fase 1
 ├── quickstart.md        # Fase 1
-├── contracts/           # Fase 1 (CLI + esquema de salida)
+├── contracts/           # Fase 1 (CLI, esquema de salida, API y frontend)
 ├── checklists/          # checklist de requisitos
 └── tasks.md             # Fase 2 (/speckit.tasks)
 ```

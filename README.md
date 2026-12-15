@@ -31,6 +31,8 @@ API REST documentada.
 > 📘 La verdad técnica central —stack, decisiones, convenciones y flujo— vive en
 > [`CONSTITUTION.md`](./CONSTITUTION.md). Es de lectura obligatoria antes de contribuir.
 
+> 🌐 **Documentación publicada:** <https://robertoalebaez-87.github.io/deteccion-imagenes-antifraude/>
+
 ## 📑 Tabla de contenidos
 
 - [Descripción general](#-descripción-general)
@@ -56,6 +58,7 @@ API REST documentada.
 | Casos, auditoría, tablero y reportes | ✅ |
 | Roles, autenticación y API REST | ✅ |
 | Interfaz web responsive | ✅ |
+| Documentación publicada (GitHub Pages) | ✅ |
 
 ## 🛠️ Stack tecnológico
 
@@ -244,15 +247,36 @@ Guía completa: [`docs/uso-cli.md`](./docs/uso-cli.md).
 
 ## 🗺️ Arquitectura del proyecto
 
+Diagrama de componentes: la UI solo habla con la API; la API, con el integrador; el integrador, con los módulos.
+
+```mermaid
+flowchart LR
+  UI["SPA vanilla<br/>web/ (HTML/CSS/JS)"]
+  API["FastAPI<br/>api/ (routers + DTOs)"]
+  SVC["Integrador<br/>services/analysis_service.py"]
+  INF["Inferencia<br/>inference.py"]
+  MOD["Módulos<br/>audit · scoring · heatmap · maas"]
+  DB[("SQLite<br/>casos y auditoría")]
+  EVI[["Evidencia<br/>.deteccion/cases"]]
+  MAAS["MaaS remoto<br/>HTTPS"]
+
+  UI -->|HTTP/JSON| API
+  API --> SVC
+  SVC --> INF
+  INF --> MOD
+  SVC --> DB
+  SVC --> EVI
+  INF -.->|respaldo| MAAS
+```
+
 Mapa de arquitectura interactivo (autocontenido, generado con [Archify](https://github.com/tt-a1i/archify)).
-Ábrelo en el navegador: `docs/arquitectura.html`.
+Ábrelo en el navegador local en `docs/arquitectura.html` o en línea:
 
-<!-- Reemplaza esta línea cuando generes el diagrama real:
-[![Arquitectura del proyecto (tema oscuro)](docs/arquitectura.visual-check.2048x1320.dark.png)](docs/arquitectura.html)
--->
+- 🌐 **Diagrama publicado:** <https://robertoalebaez-87.github.io/deteccion-imagenes-antifraude/arquitectura.html>
+- 📄 **Arquitectura por capas:** [`docs/arquitectura-plataforma.md`](./docs/arquitectura-plataforma.md)
 
-> Genera/actualiza con: `npx skills add tt-a1i/archify -g` y luego
-> `node bin/archify.mjs deliver architecture docs/arquitectura.json docs/arquitectura.html --quality showcase`.
+> Regenera con: `npx skills add tt-a1i/archify -g` y luego
+> `node bin/archify.mjs finalize architecture docs/arquitectura.json docs/arquitectura.html --quality showcase`.
 > El JSON es la fuente versionada; el HTML no se edita a mano.
 
 ## 📂 Estructura del repositorio

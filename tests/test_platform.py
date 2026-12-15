@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import re
 import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -18,8 +19,11 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
+from pydantic import ValidationError as PydanticValidationError
 
+from deteccion_imagenes_antifraude import __version__
 from deteccion_imagenes_antifraude.api.app import create_app
+from deteccion_imagenes_antifraude.api.schemas import PrediccionResponse
 from deteccion_imagenes_antifraude.container import Container
 from deteccion_imagenes_antifraude.entities import Configuration, Evaluation, EvaluationOutcome
 from deteccion_imagenes_antifraude.infrastructure.url_fetcher import UrlImageFetcher
@@ -299,6 +303,47 @@ def test_openapi_exposes_documented_routes(client: TestClient) -> None:
     assert "cookieAuth" in response.json()["components"]["securitySchemes"]
 
 
+# ------------------------------------------------------------------ US-07
+def test_us07_health_operativo_y_documentado(client: TestClient) -> None:
+    # Act
+    response = client.get("/health")
+
+    # Assert — operativo
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"
+
+    # Assert — documentado en OpenAPI
+    paths = client.get("/api/openapi.json").json()["paths"]
+    assert "/health" in paths
+    assert "get" in paths["/health"]
+
+
+def test_us07_predict_respuesta_auditable(client: TestClient) -> None:
+    login(client)
+
+    # Act
+    response = client.post(
+        "/predict",
+        files={"image": ("foto.jpg", _image_bytes(), "image/jpeg")},
+    )
+
+    # Assert — etiqueta, score, hash SHA-256, version de modelo, tau y timestamp
+    assert response.status_code == 200
+    body = response.json()
+    assert body["label"] in {"real", "fake"}
+    assert 0.0 <= float(body["score"]) <= 1.0
+    assert re.fullmatch(r"[a-f0-9]{64}", body["image_hash"])
+    assert body["model_version"]
+    assert 0.0 <= float(body["threshold"]) <= 1.0
+    assert body["created_at"]
+
+
+def test_us07_predict_documentado_en_openapi(client: TestClient) -> None:
+    paths = client.get("/api/openapi.json").json()["paths"]
+    assert "/predict" in paths
+    assert "post" in paths["/predict"]
+
+
 def test_asgi_entrypoint_registers_analytics_routes() -> None:
     # El servidor local arranca con `deteccion_imagenes_antifraude.web:app`:
     # el punto de entrada histórico debe exponer toda la API.
@@ -460,6 +505,10 @@ def test_analyze_creates_auditable_case(client: TestClient) -> None:
 
     detail = client.get(f"/api/cases/{case['id']}")
     assert detail.status_code == 200
+    priority = detail.json()["explanation"]["priority"]
+    assert priority["level"] == "critical"
+    assert priority["is_fraud_verdict"] is False
+    assert priority["reasons"]
     assert detail.json()["history"][0]["action"] == "case.created"
     assert detail.json()["history"][1]["action"] == "case.assigned"
     assert detail.json()["image_url"].startswith("/api/cases/")
@@ -468,12 +517,16 @@ def test_analyze_creates_auditable_case(client: TestClient) -> None:
     assert image.status_code == 200
     assert image.headers["content-type"].startswith("image/")
 
-    dashboard = client.get("/api/dashboard")
+    dashboard = client.get("/api/dashboard?days=30")
     assert dashboard.status_code == 200
     body = dashboard.json()
     assert body["kpis"]["total"] == 1
     assert body["kpis"]["fake"] == 1
     assert body["risk_distribution"]["critical"] == 1
+    comparison = body["comparison"]
+    assert comparison["available"] is True
+    assert comparison["previous_period"]["date_to"] < comparison["period"]["date_from"]
+    assert set(comparison["deltas"]) >= {"total", "fake", "critical", "avg_score"}
 
     audit = client.get("/api/audit")
     assert audit.status_code == 200
@@ -1288,6 +1341,23 @@ def test_case_export_csv(client: TestClient) -> None:
     assert "hash_sha256" in response.text
 
 
+def test_alerts_endpoint_resume_alertas_operativas(client: TestClient) -> None:
+    # Arrange
+    assert client.get("/api/alerts").status_code == 401
+    login(client)
+    analyze(client)
+
+    # Act
+    response = client.get("/api/alerts")
+
+    # Assert
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert set(body["by_severity"]) == {"critical", "warning", "info"}
+    assert isinstance(body["alerts"], list)
+    assert body["generated_at"]
+
+
 # ------------------------------------------------------------ inteligencia
 def test_analytics_endpoints_and_executive_exports(client: TestClient) -> None:
     # Arrange: un caso cerrado y clasificado alimenta la matriz de confusion.
@@ -1314,6 +1384,9 @@ def test_analytics_endpoints_and_executive_exports(client: TestClient) -> None:
     assert body["score"]["histogram"]["bins"] == 20
     assert body["daily"]
     assert "critical" in body["attention"]
+    assert body["executive_summary"]["source"] == "rules"
+    assert body["executive_summary"]["headline"]
+    assert body["executive_summary"]["bullets"]
 
     assert trends.status_code == 200, trends.text
     assert trends.json()["period"] == "week"
@@ -1702,6 +1775,7 @@ def test_webhooks_crud_y_permisos(client: TestClient) -> None:
     login(client)
 
     # Act
+
     created = client.post(
         "/api/webhooks",
         json={
@@ -1760,3 +1834,138 @@ def test_lote_asincrono_procesa_y_reporta(client: TestClient) -> None:
     assert body["succeeded"] == 2
     assert body["failed"] == 1
     assert [item["status"] for item in body["items"]].count("ok") == 2
+
+
+# ---------------------------------------------------------------------- IA
+def test_ai_capabilities_y_explicacion_de_caso(client: TestClient) -> None:
+    # Arrange
+    assert client.get("/api/ai/capabilities").status_code == 401
+    login(client)
+    case_id = analyze(client)["case"]["id"]
+
+    # Act
+    capabilities = client.get("/api/ai/capabilities")
+    run = client.post("/api/ai/run", json={"capability": "explain_case", "case_id": case_id})
+    search = client.get("/api/ai/search?q=documento")
+    index = client.post("/api/ai/index")
+    chat = client.post(
+        "/api/ai/run",
+        json={
+            "capability": "review_chat",
+            "case_id": case_id,
+            "question": "¿Qué debo revisar primero?",
+        },
+    )
+    unknown = client.post("/api/ai/run", json={"capability": "no-existe"})
+
+    # Assert
+    assert capabilities.status_code == 200, capabilities.text
+    body = capabilities.json()
+    assert body["provider"]["key"] == "none"
+    assert any(item["key"] == "explain_case" and item["available"] for item in body["capabilities"])
+    assert run.status_code == 200, run.text
+    assert run.json()["status"] == "ok"
+    assert run.json()["citations"]
+    assert any(
+        item["key"] == "draft_note" and not item["available"] for item in body["capabilities"]
+    )
+    assert search.status_code == 200, search.text
+    assert search.json()["available"] is False
+    assert search.json()["hint"]
+    assert index.status_code == 200, index.text
+    assert index.json()["available"] is False
+    assert client.get("/api/ai/search?q=").status_code == 422
+    assert chat.status_code == 200, chat.text
+    assert chat.json()["details"]["decision"] == "humana"
+    assert unknown.status_code == 422
+
+
+# ------------------------------------------------------------------ API v1
+def test_v1_health_contract(client: TestClient) -> None:
+    # Act
+    response = client.get("/api/v1/health")
+
+    # Assert
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ok"
+    assert body["version"] == __version__
+
+
+def test_v1_predict_contract_delgado(client: TestClient) -> None:
+
+    # Arrange
+    login(client)
+
+    # Act
+
+    response = client.post(
+        "/api/v1/predict",
+        files={"image": ("foto.jpg", _image_bytes(), "image/jpeg")},
+        data={"assigned_to": ADMIN_EMAIL, "confirm_duplicate": "true"},
+    )
+
+    # Assert
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert set(body) == {"etiqueta", "probabilidad", "modelo"}
+    assert body["etiqueta"] in {"real", "fake"}
+    assert 0.0 <= body["probabilidad"] <= 1.0
+    assert isinstance(body["modelo"], str) and body["modelo"]
+
+
+def test_v1_predict_requires_session(client: TestClient) -> None:
+    # Act
+    response = client.post(
+        "/api/v1/predict",
+        files={"image": ("foto.jpg", _image_bytes(), "image/jpeg")},
+    )
+
+    # Assert
+    assert response.status_code == 401
+
+
+def test_v1_predict_rejects_tau_out_of_range(client: TestClient) -> None:
+    # Arrange
+    login(client)
+
+    # Act
+    response = client.post(
+        "/api/v1/predict",
+        files={"image": ("foto.jpg", _image_bytes(), "image/jpeg")},
+        data={"assigned_to": ADMIN_EMAIL, "tau": "1.5"},
+    )
+
+    # Assert
+    assert response.status_code == 422
+
+
+def test_v1_contract_is_documented(client: TestClient) -> None:
+    # Act
+    schema = client.get("/api/openapi.json").json()
+
+    # Assert
+    assert "/api/v1/predict" in schema["paths"]
+    assert "/api/v1/health" in schema["paths"]
+    assert "PrediccionResponse" in schema["components"]["schemas"]
+    assert "SaludResponse" in schema["components"]["schemas"]
+
+
+def test_prediccion_rechaza_probabilidad_fuera_de_rango() -> None:
+    # Act / Assert
+    with pytest.raises(PydanticValidationError):
+        PrediccionResponse(etiqueta="fake", probabilidad=1.2, modelo="modelo")
+
+
+def test_root_health_contract(client: TestClient) -> None:
+    # Act
+    response = client.get("/health")
+    schema = client.get("/api/openapi.json").json()
+
+    # Assert
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok", "version": __version__}
+    ref = schema["paths"]["/health"]["get"]["responses"]["200"]["content"]["application/json"][
+        "schema"
+    ]["$ref"]
+    assert ref.endswith("/SaludResponse")
