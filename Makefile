@@ -25,8 +25,16 @@ REPORT ?= reports/test_frozen.json
 SPLIT_ARGS ?=
 EVAL_ARGS ?=
 
+# Ingesta de datasets externos (OpenFake, GenImage, CIFAKE, ...)
+REAL ?=
+FAKE ?=
+SOURCE ?=
+IMPORT_ARGS ?=
+IMPORT_OUTPUT ?= data/raw
+IMPORT_MANIFEST ?= data/import_manifest.jsonl
+
 .DEFAULT_GOAL := help
-.PHONY: help install dev pre-commit-install pre-commit lint format format-check test test-e2e shots check build clean run serve serve-dev dataset evaluate
+.PHONY: help install dev pre-commit-install pre-commit lint format format-check test test-e2e shots check build clean run serve serve-dev dataset import-dataset evaluate
 
 help: ## Muestra esta ayuda
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
@@ -76,6 +84,10 @@ serve-dev: ## Levanta la plataforma con recarga automatica
 
 dataset: ## Estandariza y divide Real/Fake en val/test (make dataset DATASET=data/raw)
 	uv run python scripts/split_dataset.py --input "$(DATASET)" --output-dir "$(PROCESSED)" --manifest "$(MANIFEST)" $(SPLIT_ARGS)
+
+import-dataset: ## Importa un dataset externo (make import-dataset REAL=... FAKE=... SOURCE=...)
+	@test -n "$(REAL)" -a -n "$(FAKE)" -a -n "$(SOURCE)" || { printf 'Faltan REAL/FAKE/SOURCE. Ej.: make import-dataset REAL=datos/real FAKE=datos/fake SOURCE=cifake\n' >&2; exit 2; }
+	uv run python scripts/import_dataset.py --real-dir "$(REAL)" --fake-dir "$(FAKE)" --source "$(SOURCE)" --output "$(IMPORT_OUTPUT)" --manifest "$(IMPORT_MANIFEST)" $(IMPORT_ARGS)
 
 evaluate: ## Calibra el umbral en val y evalua test (make evaluate SCORES=data/scores.json)
 	@test -n "$(SCORES)" || { printf 'Falta SCORES: JSON sha256 -> score. Ej.: make evaluate SCORES=data/scores.json\n' >&2; exit 2; }
