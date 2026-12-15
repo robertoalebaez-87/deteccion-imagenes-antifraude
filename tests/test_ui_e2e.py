@@ -401,6 +401,10 @@ def test_todas_las_vistas_cargan_sin_errores(
         "explorer",
     ):
         _go(page, base_url, route)
+
+    _go(page, base_url, "model")
+    expect(page.locator("[data-drift]")).to_contain_text("Deriva del score")
+
     assert browser_errors == [], "\n".join(browser_errors)
 
 

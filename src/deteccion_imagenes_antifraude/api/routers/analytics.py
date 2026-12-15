@@ -15,6 +15,7 @@ from ...services.analytics_export_service import filename
 from ..deps import get_container, require
 from ..schemas import (
     AnalyticsAuditResponse,
+    AnalyticsDriftResponse,
     AnalyticsModelResponse,
     AnalyticsOverviewResponse,
     AnalyticsRiskResponse,
@@ -106,6 +107,23 @@ def model(
     container: Container = Depends(get_container),
 ) -> AnalyticsModelResponse:
     return AnalyticsModelResponse(**container.analytics.model(filters))
+
+
+@router.get(
+    "/drift",
+    response_model=AnalyticsDriftResponse,
+    summary="Deriva de la distribucion del score",
+    description=(
+        "Compara la distribucion del score del periodo con la del periodo anterior "
+        "de igual duracion (PSI y KS). Con menos de 10 casos por periodo no calcula."
+    ),
+)
+def drift(
+    filters: AnalyticsFilter = Depends(analytics_filters),
+    _: User = Depends(require(DASHBOARD_READ)),
+    container: Container = Depends(get_container),
+) -> AnalyticsDriftResponse:
+    return AnalyticsDriftResponse(**container.analytics.drift(filters))
 
 
 @router.get(
