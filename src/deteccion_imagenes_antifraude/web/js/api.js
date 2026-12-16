@@ -267,6 +267,9 @@ export const api = {
     model(params) {
       return request(`/api/analytics/model${query(params)}`);
     },
+    drift(params) {
+      return request(`/api/analytics/drift${query(params)}`);
+    },
     audit(params) {
       return request(`/api/analytics/audit${query(params)}`);
     },

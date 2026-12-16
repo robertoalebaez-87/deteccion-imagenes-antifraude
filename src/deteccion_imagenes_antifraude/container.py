@@ -21,6 +21,7 @@ from .repositories.analytics_repository import AnalyticsRepository
 from .repositories.audit_repository import AuditRepository
 from .repositories.case_repository import CaseRepository
 from .repositories.embedding_repository import EmbeddingRepository
+from .repositories.login_attempt_repository import LoginAttemptRepository
 from .repositories.user_repository import UserRepository
 from .services.ai_service import AiService
 from .services.alert_service import AlertService
@@ -91,7 +92,12 @@ class Container:
             embedding_provider,
             model=resolved.ollama_embedding_model or embedding_provider.key,
         )
-        auth = AuthService(users, audit, resolved)
+        auth = AuthService(
+            users,
+            audit,
+            resolved,
+            LoginAttemptRepository(database),
+        )
         cases = CaseService(cases_repository, users, audit)
         storage = CaseStorage(resolved.storage_dir)
         fetcher = url_fetcher or UrlImageFetcher(

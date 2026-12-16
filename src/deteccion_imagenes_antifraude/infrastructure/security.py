@@ -18,10 +18,15 @@ from ..domain.errors import AuthenticationError, ValidationError
 
 _ALGORITHM: Final = "HS256"
 _ISSUER: Final = "deteccion-imagenes-antifraude"
+_AUDIENCE: Final = "antifraude-api"
 _SCRYPT_N = 2**14
 _SCRYPT_R = 8
 _SCRYPT_P = 1
 _SCRYPT_DKLEN = 32
+# Topes defensivos: el hash es autodescriptivo y no debe disparar costes absurdos.
+_SCRYPT_MAX_N = 2**18
+_SCRYPT_MAX_R = 16
+_SCRYPT_MAX_P = 4
 _MIN_PASSWORD_LENGTH = 10
 
 
@@ -51,12 +56,19 @@ def verify_password(password: str, encoded: str) -> bool:
         scheme, n, r, p, salt_hex, hash_hex = encoded.split("$", 5)
         if scheme != "scrypt":
             return False
+        n_value, r_value, p_value = int(n), int(r), int(p)
+        if not (
+            2 <= n_value <= _SCRYPT_MAX_N
+            and 1 <= r_value <= _SCRYPT_MAX_R
+            and 1 <= p_value <= _SCRYPT_MAX_P
+        ):
+            return False
         derived = hashlib.scrypt(
             password.encode("utf-8"),
             salt=bytes.fromhex(salt_hex),
-            n=int(n),
-            r=int(r),
-            p=int(p),
+            n=n_value,
+            r=r_value,
+            p=p_value,
             dklen=len(bytes.fromhex(hash_hex)),
         )
     except (ValueError, TypeError):
@@ -92,6 +104,7 @@ def create_access_token(
     expires = issued + timedelta(minutes=ttl_minutes)
     payload: dict[str, Any] = {
         "iss": _ISSUER,
+        "aud": _AUDIENCE,
         "sub": user_id,
         "email": email,
         "role": role,
@@ -104,14 +117,15 @@ def create_access_token(
 
 
 def decode_access_token(token: str, secret: str) -> dict[str, Any]:
-    """Valida firma, expiracion e issuer; devuelve el payload."""
+    """Valida firma, expiración, issuer y audiencia; devuelve el payload."""
     try:
         payload = jwt.decode(
             token,
             secret,
             algorithms=[_ALGORITHM],
             issuer=_ISSUER,
-            options={"require": ["exp", "iat", "sub", "role"]},
+            audience=_AUDIENCE,
+            options={"require": ["exp", "iat", "sub", "role", "aud"]},
         )
     except InvalidTokenError as exc:
         raise AuthenticationError("sesion invalida o expirada") from exc

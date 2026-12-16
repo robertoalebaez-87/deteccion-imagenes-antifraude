@@ -3,11 +3,8 @@
 from __future__ import annotations
 
 import re
-import threading
-import time
-from collections import deque
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from ..domain.clock import utc_now
@@ -29,6 +26,7 @@ from ..infrastructure.security import (
     validate_password_strength,
     verify_password,
 )
+from ..repositories.login_attempt_repository import LoginAttemptRepository
 from ..repositories.user_repository import UserRepository
 from ..settings import Settings
 from .audit_service import AuditService
@@ -55,12 +53,17 @@ class Session:
 class AuthService:
     """Reglas de acceso de la plataforma."""
 
-    def __init__(self, repository: UserRepository, audit: AuditService, settings: Settings) -> None:
+    def __init__(
+        self,
+        repository: UserRepository,
+        audit: AuditService,
+        settings: Settings,
+        attempts: LoginAttemptRepository,
+    ) -> None:
         self._repository = repository
         self._audit = audit
         self._settings = settings
-        self._attempts: dict[str, deque[float]] = {}
-        self._lock = threading.Lock()
+        self._attempts = attempts
 
     # ------------------------------------------------------------- arranque
     def ensure_seed_admin(self) -> User | None:
@@ -289,16 +292,11 @@ class AuthService:
     # ------------------------------------------------------------ limites
     def _check_rate_limit(self, email: str, ip: str | None) -> None:
         key = _attempt_key(email, ip)
-        now = time.monotonic()
-        with self._lock:
-            attempts = self._attempts.setdefault(key, deque())
-            while attempts and now - attempts[0] > _WINDOW_SECONDS:
-                attempts.popleft()
-            if len(attempts) >= _MAX_ATTEMPTS:
-                remaining = int(_WINDOW_SECONDS - (now - attempts[0])) + 1
-                raise RateLimitError(
-                    f"demasiados intentos fallidos; intente de nuevo en {remaining} s"
-                )
+        now = utc_now()
+        attempts = self._attempts.recent(key, now - timedelta(seconds=_WINDOW_SECONDS))
+        if len(attempts) >= _MAX_ATTEMPTS:
+            remaining = int(_WINDOW_SECONDS - (now - attempts[0]).total_seconds()) + 1
+            raise RateLimitError(f"demasiados intentos fallidos; intente de nuevo en {remaining} s")
 
     def _register_failure(
         self,
@@ -309,8 +307,9 @@ class AuthService:
         reason: str = "credenciales",
     ) -> None:
         key = _attempt_key(email, ip)
-        with self._lock:
-            self._attempts.setdefault(key, deque()).append(time.monotonic())
+        now = utc_now()
+        self._attempts.register(key, now)
+        self._attempts.purge(now - timedelta(days=1))
         self._audit.record(
             AuditAction.AUTH_LOGIN_FAILED,
             actor_email=email,
@@ -323,8 +322,7 @@ class AuthService:
         )
 
     def _clear_attempts(self, email: str, ip: str | None) -> None:
-        with self._lock:
-            self._attempts.pop(_attempt_key(email, ip), None)
+        self._attempts.clear(_attempt_key(email, ip))
 
 
 def _attempt_key(email: str, ip: str | None) -> str:

@@ -341,6 +341,19 @@ class AnalyticsRepository:
             "threshold": round(threshold, 4),
         }
 
+    def scores_between(self, start: str, end: str) -> list[float]:
+        """Scores de casos creados en la ventana ``[start, end)`` (ISO UTC)."""
+        with self._database.connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT score FROM cases
+                 WHERE score IS NOT NULL AND created_at >= ? AND created_at < ?
+                 ORDER BY created_at ASC
+                """,
+                (start, end),
+            ).fetchall()
+        return [float(row["score"]) for row in rows]
+
     # -------------------------------------------------------------- casos
     def case_ids(
         self,
