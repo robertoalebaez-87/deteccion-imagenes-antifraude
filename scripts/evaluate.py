@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import random
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -226,6 +227,122 @@ def build_report(
     }
 
 
+def roc_auc(pairs: Sequence[tuple[int, float]]) -> float | None:
+    """Área bajo la curva ROC por rangos (empates cuentan como medio acierto).
+
+    Devuelve None si no hay ambas clases: el AUC no está definido.
+    """
+    positives = [score for label, score in pairs if label == 1]
+    negatives = [score for label, score in pairs if label != 1]
+    if not positives or not negatives:
+        return None
+    ordered = sorted((score, label) for label, score in pairs)
+    ranks: dict[float, float] = {}
+    index = 0
+    while index < len(ordered):
+        end = index
+        while end + 1 < len(ordered) and ordered[end + 1][0] == ordered[index][0]:
+            end += 1
+        average = (index + end) / 2 + 1  # rango medio 1-based
+        ranks[ordered[index][0]] = average
+        index = end + 1
+    rank_sum = sum(ranks[score] for score in positives)
+    value = (rank_sum - len(positives) * (len(positives) + 1) / 2) / (
+        len(positives) * len(negatives)
+    )
+    return round(value, 6)
+
+
+def average_precision(pairs: Sequence[tuple[int, float]]) -> float | None:
+    """Precisión media (área bajo la curva precisión-exhaustividad)."""
+    positives = sum(1 for label, _ in pairs if label == 1)
+    if not positives:
+        return None
+    ordered = sorted(pairs, key=lambda item: item[1], reverse=True)
+    true_positives = false_positives = 0
+    total = 0.0
+    previous_recall = 0.0
+    for label, _ in ordered:
+        if label == 1:
+            true_positives += 1
+        else:
+            false_positives += 1
+        if label != 1:
+            continue
+        recall = true_positives / positives
+        precision = true_positives / (true_positives + false_positives)
+        total += precision * (recall - previous_recall)
+        previous_recall = recall
+    return round(total, 6)
+
+
+def bootstrap_interval(
+    pairs: Sequence[tuple[int, float]],
+    metric: Callable[[Sequence[tuple[int, float]]], float | None],
+    *,
+    iterations: int = 1000,
+    seed: int = 20261214,
+) -> list[float] | None:
+    """Intervalo percentil 95 % por remuestreo con reemplazo y semilla fija."""
+    if not pairs or iterations <= 0:
+        return None
+    rng = random.Random(seed)
+    values: list[float] = []
+    for _ in range(iterations):
+        sample = [pairs[rng.randrange(len(pairs))] for _ in range(len(pairs))]
+        value = metric(sample)
+        if value is not None:
+            values.append(float(value))
+    if not values:
+        return None
+    values.sort()
+    low = values[int(0.025 * (len(values) - 1))]
+    high = values[int(0.975 * (len(values) - 1))]
+    return [round(low, 6), round(high, 6)]
+
+
+def enrich_report(
+    report: dict[str, object],
+    pairs: Sequence[tuple[int, float]],
+    *,
+    threshold: float,
+    iterations: int = 1000,
+    minimum_sample: int = 30,
+) -> dict[str, object]:
+    """Añade AUC, PR-AUC, intervalos bootstrap y aviso de muestra al reporte."""
+
+    def at_threshold(sample: Sequence[tuple[int, float]]) -> SplitMetrics:
+        return compute_metrics_at(sample, threshold)
+
+    test = report.get("test")
+    if not isinstance(test, dict):
+        return report
+    total = int(test.get("total") or 0)
+
+    def recall(sample: Sequence[tuple[int, float]]) -> float | None:
+        return at_threshold(sample).recall
+
+    def fpr(sample: Sequence[tuple[int, float]]) -> float | None:
+        return at_threshold(sample).fpr
+
+    def accuracy(sample: Sequence[tuple[int, float]]) -> float | None:
+        return at_threshold(sample).accuracy
+
+    test["positives"] = sum(1 for label, _ in pairs if label == 1)
+    test["negatives"] = sum(1 for label, _ in pairs if label != 1)
+    test["roc_auc"] = roc_auc(pairs)
+    test["pr_auc"] = average_precision(pairs)
+    test["minimum_sample"] = minimum_sample
+    test["conclusive"] = total >= minimum_sample
+    test["ci95"] = {
+        "recall_fake": bootstrap_interval(pairs, recall, iterations=iterations),
+        "fpr_real": bootstrap_interval(pairs, fpr, iterations=iterations),
+        "accuracy": bootstrap_interval(pairs, accuracy, iterations=iterations),
+        "roc_auc": bootstrap_interval(pairs, roc_auc, iterations=iterations),
+    }
+    return report
+
+
 def evaluate(
     manifest_path: Path,
     config_path: Path,
@@ -235,6 +352,7 @@ def evaluate(
     scores_path: Path | None = None,
     target_recall: float | None = None,
     max_fpr: float | None = None,
+    bootstrap_iterations: int = 1000,
 ) -> dict[str, object]:
     """Calibra sobre "val" y evalua "test" una unica vez. Devuelve el reporte."""
     config = load_threshold_config(config_path)
@@ -277,6 +395,12 @@ def evaluate(
         target_recall=target_recall,
         max_fpr=max_fpr,
     )
+    enrich_report(
+        report,
+        test_pairs,
+        threshold=calibration.threshold,
+        iterations=bootstrap_iterations,
+    )
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(
         json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
@@ -296,6 +420,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--scores", type=Path, default=None, help="JSON sha256 -> score")
     parser.add_argument("--target-recall", type=float, default=None)
     parser.add_argument("--max-fpr", type=float, default=None)
+    parser.add_argument(
+        "--bootstrap-iterations",
+        type=int,
+        default=1000,
+        help="Remuestreos para los intervalos de confianza (0 los omite)",
+    )
     return parser
 
 
@@ -311,6 +441,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             scores_path=args.scores,
             target_recall=args.target_recall,
             max_fpr=args.max_fpr,
+            bootstrap_iterations=args.bootstrap_iterations,
         )
     except (OSError, ValueError, KeyError, RuntimeError, json.JSONDecodeError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
