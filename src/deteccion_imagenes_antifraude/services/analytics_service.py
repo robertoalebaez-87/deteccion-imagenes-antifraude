@@ -12,6 +12,7 @@ humana registrada en el caso.
 from __future__ import annotations
 
 import json
+import math
 import random
 import statistics
 from collections.abc import Callable
@@ -400,6 +401,71 @@ class AnalyticsService:
             "low_confidence": self._summaries_by_ids(low_confidence_ids),
             "insights": insights,
         }
+
+    # ---------------------------------------------------------------- deriva
+    def drift(self, filters: AnalyticsFilter) -> dict[str, Any]:
+        """Deriva del score frente al periodo anterior de igual duración.
+
+        PSI mide el cambio de distribución por tramos y KS la máxima distancia
+        entre las distribuciones acumuladas. Con menos de 10 casos por periodo
+        no se calcula: se declara la muestra insuficiente.
+        """
+        today = datetime.now(UTC).date()
+        start_date = _parse_date(filters.date_from) or (today - timedelta(days=29))
+        end_date = _parse_date(filters.date_to) or today
+        if end_date < start_date:
+            raise ValidationError("date_from no puede ser posterior a date_to")
+        span = (end_date - start_date).days + 1
+        current_start = datetime(start_date.year, start_date.month, start_date.day, tzinfo=UTC)
+        current_end = current_start + timedelta(days=span)
+        previous_start = current_start - timedelta(days=span)
+        current = self._repository.scores_between(to_iso(current_start), to_iso(current_end))
+        previous = self._repository.scores_between(to_iso(previous_start), to_iso(current_start))
+        minimum = 10
+        payload: dict[str, Any] = {
+            "available": bool(current) and bool(previous),
+            "insufficient": len(current) < minimum or len(previous) < minimum,
+            "minimum_sample": minimum,
+            "period": {
+                "date_from": start_date.isoformat(),
+                "date_to": end_date.isoformat(),
+                "days": span,
+            },
+            "previous_period": {
+                "date_from": previous_start.date().isoformat(),
+                "date_to": (current_start - timedelta(days=1)).date().isoformat(),
+                "days": span,
+            },
+            "current": {"total": len(current), "mean_score": _mean_value(current)},
+            "previous": {"total": len(previous), "mean_score": _mean_value(previous)},
+            "psi": None,
+            "ks": None,
+            "level": None,
+            "label": None,
+            "interpretation": None,
+            "bins": [],
+        }
+        if payload["insufficient"]:
+            payload["interpretation"] = (
+                f"Muestra insuficiente: se necesitan al menos {minimum} casos por "
+                f"periodo (actual {len(current)}, anterior {len(previous)})."
+            )
+            return payload
+        expected = _score_bins(previous)
+        actual = _score_bins(current)
+        psi = _psi(expected, actual)
+        ks = _ks(previous, current)
+        level, label, interpretation = _drift_level(psi, ks)
+        payload.update(psi=psi, ks=ks, level=level, label=label, interpretation=interpretation)
+        payload["bins"] = [
+            {
+                "label": f"{index / 10:.1f}-{(index + 1) / 10:.1f}",
+                "previous": expected[index],
+                "current": actual[index],
+            }
+            for index in range(10)
+        ]
+        return payload
 
     # -------------------------------------------------------------- auditoria
     def audit(
@@ -1204,3 +1270,79 @@ def _round(value: object) -> float | None:
 
 def _rate(part: int, total: int) -> float:
     return round(part / total, 4) if total else 0.0
+
+
+def _parse_date(value: str | None) -> date | None:
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value[:10])
+    except ValueError:
+        return None
+
+
+def _mean_value(values: list[float]) -> float | None:
+    return round(statistics.fmean(values), 4) if values else None
+
+
+def _score_bins(scores: list[float], bins: int = 10) -> list[int]:
+    counts = [0] * bins
+    for score in scores:
+        index = min(bins - 1, max(0, int(float(score) * bins)))
+        counts[index] += 1
+    return counts
+
+
+def _psi(expected: list[int], actual: list[int]) -> float:
+    """Population Stability Index con suavizado para tramos vacíos."""
+    expected_total = sum(expected) or 1
+    actual_total = sum(actual) or 1
+    value = 0.0
+    for previous, current in zip(expected, actual, strict=True):
+        previous_share = max(previous / expected_total, 1e-4)
+        current_share = max(current / actual_total, 1e-4)
+        value += (current_share - previous_share) * math.log(current_share / previous_share)
+    return round(value, 4)
+
+
+def _ks(previous: list[float], current: list[float]) -> float:
+    """Estadístico Kolmogorov-Smirnov entre dos muestras de score."""
+    if not previous or not current:
+        return 0.0
+    first, second = sorted(previous), sorted(current)
+    i = j = 0
+    distance = 0.0
+    while i < len(first) or j < len(second):
+        value = min(
+            first[i] if i < len(first) else 2.0,
+            second[j] if j < len(second) else 2.0,
+        )
+        while i < len(first) and first[i] <= value:
+            i += 1
+        while j < len(second) and second[j] <= value:
+            j += 1
+        distance = max(distance, abs(i / len(first) - j / len(second)))
+    return round(distance, 4)
+
+
+def _drift_level(psi: float, ks: float) -> tuple[str, str, str]:
+    """Interpretación cualitativa con los cortes habituales de PSI."""
+    if psi >= 0.25 or ks >= 0.2:
+        return (
+            "high",
+            "Deriva significativa",
+            "La distribución del score cambió frente al periodo anterior. Revisa el modelo, "
+            "los datos de entrada o el umbral antes de sacar conclusiones.",
+        )
+    if psi >= 0.1 or ks >= 0.1:
+        return (
+            "warning",
+            "Deriva moderada",
+            "Hay un cambio apreciable en la distribución del score. Vigila la calibración y "
+            "contrástala con la clasificación humana.",
+        )
+    return (
+        "ok",
+        "Sin deriva relevante",
+        "La distribución del score se mantiene estable frente al periodo anterior.",
+    )

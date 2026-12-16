@@ -648,6 +648,24 @@ class AnalyticsRiskResponse(BaseModel):
     queues: dict[str, list[CaseSummary]]
 
 
+class AnalyticsDriftResponse(BaseModel):
+    """Deriva de la distribución del score frente al periodo anterior."""
+
+    available: bool
+    insufficient: bool
+    minimum_sample: int
+    period: dict[str, Any]
+    previous_period: dict[str, Any]
+    current: dict[str, Any]
+    previous: dict[str, Any]
+    psi: float | None = None
+    ks: float | None = None
+    level: str | None = None
+    label: str | None = None
+    interpretation: str | None = None
+    bins: list[dict[str, Any]] = Field(default_factory=list)
+
+
 class AnalyticsModelResponse(BaseModel):
     """Calidad supervisada del modelo y cobertura de etiquetas."""
 

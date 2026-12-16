@@ -27,6 +27,7 @@ from .repositories.case_link_repository import CaseLinkRepository
 from .repositories.case_repository import CaseRepository
 from .repositories.embedding_repository import EmbeddingRepository
 from .repositories.feedback_repository import FeedbackRepository
+from .repositories.login_attempt_repository import LoginAttemptRepository
 from .repositories.token_repository import TokenRepository
 from .repositories.user_repository import UserRepository
 from .repositories.watchlist_repository import WatchlistRepository
@@ -117,7 +118,13 @@ class Container:
             embedding_provider,
             model=resolved.ollama_embedding_model or embedding_provider.key,
         )
-        auth = AuthService(users, tokens, audit, resolved)
+        auth = AuthService(
+            users,
+            tokens,
+            audit,
+            resolved,
+            LoginAttemptRepository(database),
+        )
         cases = CaseService(cases_repository, users, audit)
         storage = CaseStorage(resolved.storage_dir)
         fetcher = url_fetcher or UrlImageFetcher(
