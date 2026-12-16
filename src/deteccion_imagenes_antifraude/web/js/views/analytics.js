@@ -27,14 +27,17 @@ export async function renderModel(host, ctx) {
     subtitle:
       "La matriz de confusión usa la clasificación humana como referencia. Sin decisiones registradas no hay métricas supervisadas: el modelo sólo prioriza.",
     async load(body, filters) {
-      const data = await api.analytics.model(filtersToQuery(filters));
-      body.innerHTML = modelHtml(data);
+      const [data, drift] = await Promise.all([
+        api.analytics.model(filtersToQuery(filters)),
+        api.analytics.drift(filtersToQuery(filters)),
+      ]);
+      body.innerHTML = modelHtml(data, drift);
       await paintModel(body, data);
     },
   });
 }
 
-function modelHtml(data) {
+function modelHtml(data, drift) {
   const metrics = data.confusion.metrics;
   const coverage = data.coverage;
   return `
@@ -89,6 +92,8 @@ function modelHtml(data) {
       })}
     </section>
 
+    ${driftCard(drift)}
+
     <section class="bi-grid" style="margin-top:16px">
       ${chartCard({
         title: "Matriz de confusión",
@@ -126,6 +131,41 @@ function modelHtml(data) {
       </article>
     </section>
   `;
+}
+
+function driftCard(drift) {
+  if (!drift) return "";
+  const tone =
+    drift.level === "high" ? "critical" : drift.level === "warning" ? "warning" : "ok";
+  const label = drift.label || (drift.insufficient ? "Muestra insuficiente" : "Sin datos");
+  const mean = (value) => (value == null ? "—" : Number(value).toFixed(2));
+  return `
+    <article class="card" style="margin-top:16px" data-drift>
+      <div class="card__head">
+        <div>
+          <h2>Deriva del score</h2>
+          <p class="muted">Periodo actual frente al anterior de igual duración (PSI y KS).</p>
+        </div>
+        <span class="badge badge--${tone}">${esc(label)}</span>
+      </div>
+      <div class="card__body grid grid--two">
+        <p><span class="muted">PSI</span><br /><b>${
+          drift.psi == null ? "—" : Number(drift.psi).toFixed(3)
+        }</b></p>
+        <p><span class="muted">KS</span><br /><b>${
+          drift.ks == null ? "—" : Number(drift.ks).toFixed(3)
+        }</b></p>
+        <p><span class="muted">Periodo actual</span><br /><b>${fmtNumber(
+          drift.current.total,
+        )} casos</b> · media ${mean(drift.current.mean_score)}</p>
+        <p><span class="muted">Periodo anterior</span><br /><b>${fmtNumber(
+          drift.previous.total,
+        )} casos</b> · media ${mean(drift.previous.mean_score)}</p>
+      </div>
+      <div class="card__body" style="padding-top:0">
+        <p class="muted" style="font-size:12.5px">${esc(drift.interpretation || "")}</p>
+      </div>
+    </article>`;
 }
 
 async function paintModel(body, data) {

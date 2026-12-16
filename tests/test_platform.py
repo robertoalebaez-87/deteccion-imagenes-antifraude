@@ -1245,6 +1245,7 @@ def test_analytics_endpoints_and_executive_exports(client: TestClient) -> None:
 
     # Act
     overview = client.get("/api/analytics/overview?days=30")
+    drift = client.get("/api/analytics/drift?days=30")
     trends = client.get("/api/analytics/trends?days=30&period=week")
     risk = client.get("/api/analytics/risk?days=30")
     model = client.get("/api/analytics/model?days=30")
@@ -1260,6 +1261,13 @@ def test_analytics_endpoints_and_executive_exports(client: TestClient) -> None:
     assert body["daily"]
     assert "critical" in body["attention"]
     assert body["executive_summary"]["source"] == "rules"
+
+    assert drift.status_code == 200, drift.text
+    drift_body = drift.json()
+    assert drift_body["minimum_sample"] == 10
+    assert drift_body["insufficient"] is True
+    assert drift_body["current"]["total"] >= 1
+    assert drift_body["interpretation"]
     assert body["executive_summary"]["headline"]
     assert body["executive_summary"]["bullets"]
 
