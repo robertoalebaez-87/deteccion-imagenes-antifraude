@@ -1864,6 +1864,7 @@ def test_ai_capabilities_y_explicacion_de_caso(client: TestClient) -> None:
             "question": "¿Qué debo revisar primero?",
         },
     )
+    menu = client.post("/api/ai/run", json={"capability": "review_menu", "case_id": case_id})
     unknown = client.post("/api/ai/run", json={"capability": "no-existe"})
 
     # Assert
@@ -1885,6 +1886,9 @@ def test_ai_capabilities_y_explicacion_de_caso(client: TestClient) -> None:
     assert client.get("/api/ai/search?q=").status_code == 422
     assert chat.status_code == 200, chat.text
     assert chat.json()["details"]["decision"] == "humana"
+    assert "Este caso" in chat.json()["details"]["menu"]
+    assert menu.status_code == 200, menu.text
+    assert "Este caso" in menu.json()["details"]["menu"]
     assert unknown.status_code == 422
 
 

@@ -232,6 +232,79 @@ def test_asistente_explica_un_concepto_con_fuentes() -> None:
     assert result.details["sources"][0]["url"].startswith("https://")
 
 
+def test_asistente_ofrece_menu_contextual() -> None:
+    # Arrange
+    service = _service(_Provider(available=False), _case())
+
+    # Act
+    result = service.run(
+        "review_chat",
+        AiContext(
+            capability="review_chat",
+            case_id="C-20261214-AAAAAA-0001",
+            question="¿Por qué este caso tiene esta prioridad?",
+        ),
+    )
+
+    # Assert
+    menu = result.details["menu"]
+    assert "Este caso" in menu
+    assert "Preguntas frecuentes" in menu
+    assert "Sobre la imagen" in menu
+    assert any("metadatos" in option for option in menu["Sobre la imagen"])
+
+
+def test_menu_capability_devuelve_opciones_sin_chat() -> None:
+    # Arrange
+    service = _service(_Provider(available=False), _case())
+
+    # Act
+    with_case = service.run(
+        "review_menu",
+        AiContext(capability="review_menu", case_id="C-20261214-AAAAAA-0001"),
+    )
+    general = service.run("review_menu", AiContext(capability="review_menu"))
+
+    # Assert
+    assert "Este caso" in with_case.details["menu"]
+    assert with_case.citations == ("caso:C-20261214-AAAAAA-0001",)
+    assert "Asistente" in general.details["menu"]
+    assert general.details["grounded"] is False
+
+
+def test_asistente_sin_caso_ofrece_menu_general() -> None:
+    # Arrange
+    service = _service(_Provider(available=False))
+
+    # Act
+    result = service.run(
+        "review_chat", AiContext(capability="review_chat", question="¿Qué puedes hacer?")
+    )
+
+    # Assert
+    assert "Asistente" in result.details["menu"]
+    assert "Preguntas frecuentes" in result.details["menu"]
+
+
+def test_asistente_declara_si_hay_mapa_de_calor() -> None:
+    # Arrange
+    service = _service(_Provider(available=False), _case())
+
+    # Act
+    result = service.run(
+        "review_chat",
+        AiContext(
+            capability="review_chat",
+            case_id="C-20261214-AAAAAA-0001",
+            question="¿Qué zonas activó el modelo?",
+        ),
+    )
+
+    # Assert
+    assert "no tiene mapa de calor" in result.text
+    assert "campo:heatmap" in result.citations
+
+
 def test_asistente_sin_caso_da_ayuda_general() -> None:
     # Arrange
     service = _service(_Provider(available=False))
