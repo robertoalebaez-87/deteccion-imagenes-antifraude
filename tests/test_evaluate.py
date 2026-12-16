@@ -369,7 +369,16 @@ def test_reporte_test_frozen_tiene_el_esquema_esperado(tmp_path: Path) -> None:
         "fpr_real",
         "accuracy",
         "confusion_matrix",
+        "positives",
+        "negatives",
+        "roc_auc",
+        "pr_auc",
+        "minimum_sample",
+        "conclusive",
+        "ci95",
     }
+    assert report["test"]["conclusive"] is False
+    assert set(report["test"]["ci95"]) == {"recall_fake", "fpr_real", "accuracy", "roc_auc"}
     assert set(report["test"]["confusion_matrix"]) == {
         "true_positive",
         "false_negative",
@@ -550,3 +559,67 @@ def test_main_ejecuta_y_escribe_los_archivos(tmp_path: Path) -> None:
     assert report_path.is_file()
     report = json.loads(report_path.read_text(encoding="utf-8"))
     assert report["threshold"] == pytest.approx(0.55)
+
+
+# --- AUC, PR-AUC, bootstrap y aviso de muestra ------------------------------
+def test_auc_y_pr_auc_con_clasificador_perfecto() -> None:
+    # Arrange
+    pairs = [(1, 0.9), (1, 0.8), (0, 0.2), (0, 0.1)]
+
+    # Act / Assert
+    assert evaluate_module.roc_auc(pairs) == 1.0
+    assert evaluate_module.average_precision(pairs) == 1.0
+
+
+def test_auc_con_empates_es_medio() -> None:
+    # Arrange / Act / Assert: sin separación, el AUC esperado es 0.5.
+    assert evaluate_module.roc_auc([(1, 0.5), (0, 0.5)]) == 0.5
+
+
+def test_auc_indefinida_sin_ambas_clases() -> None:
+    # Arrange / Act / Assert
+    assert evaluate_module.roc_auc([(1, 0.9)]) is None
+    assert evaluate_module.average_precision([(0, 0.2)]) is None
+
+
+def test_bootstrap_es_determinista_y_ordenado() -> None:
+    # Arrange
+    pairs = [(1, 0.9), (1, 0.6), (0, 0.4), (0, 0.2), (0, 0.5), (1, 0.7)]
+
+    # Act
+    first = evaluate_module.bootstrap_interval(pairs, evaluate_module.roc_auc, iterations=200)
+    second = evaluate_module.bootstrap_interval(pairs, evaluate_module.roc_auc, iterations=200)
+
+    # Assert
+    assert first == second
+    assert first is not None and 0.0 <= first[0] <= first[1] <= 1.0
+
+
+def test_enrich_report_agrega_metricas_y_muestra_insuficiente() -> None:
+    # Arrange
+    pairs = [(1, 0.9), (1, 0.6), (0, 0.4), (0, 0.2)]
+    metrics = evaluate_module.compute_metrics_at(pairs, 0.55)
+    calibration = evaluate_module.CalibrationResult(0.55, True, 0.5, 0.0)
+    report = evaluate_module.build_report(
+        calibration,
+        metrics,
+        calibrated_on="val",
+        target_recall=0.7,
+        max_fpr=0.05,
+    )
+
+    # Act
+    enriched = evaluate_module.enrich_report(report, pairs, threshold=0.55, iterations=200)
+
+    # Assert
+    test = enriched["test"]
+    assert test["positives"] == 2
+    assert test["negatives"] == 2
+    assert test["roc_auc"] == 1.0
+    assert test["pr_auc"] == 1.0
+    assert test["minimum_sample"] == 30
+    assert test["conclusive"] is False
+    assert set(test["ci95"]) == {"recall_fake", "fpr_real", "accuracy", "roc_auc"}
+    for interval in test["ci95"].values():
+        if interval is not None:
+            assert 0.0 <= interval[0] <= interval[1] <= 1.0
