@@ -120,6 +120,20 @@ def _human_size(size: object) -> str:
     return f"{value / (1024 * 1024):.1f} MB"
 
 
+def _stamp(value: object) -> str:
+    """Fecha ISO legible en UTC; si no se puede interpretar se conserva."""
+    raw = str(value or "").strip()
+    if not raw or raw in {"-", "None", "no aplica"}:
+        return "-"
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return raw
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+
+
 def _fit_text(pdf: ReportPDF, text: object, width: float) -> str:
     """Recorta un texto para que quepa en ``width`` mm con la fuente actual."""
     value = _text(text)
@@ -176,7 +190,7 @@ def build_report_pdf(
     _two_column(
         pdf,
         [
-            ("Resultado (tau)", str(record.get("result_label") or record.get("label") or "-")),
+            ("Resultado del modelo", str(record.get("result_label") or record.get("label") or "-")),
             ("Score de sintesis", f"{float(record.get('score', 0)):.4f}"),
             ("Umbral tau", f"{float(record.get('threshold', 0.5)):.2f}"),
             ("Recomendacion", str(record.get("recommendation", "-"))),
@@ -198,14 +212,15 @@ def build_report_pdf(
         pdf,
         [
             ("Tipo de fuente", str(record.get("evidence_source_label") or "Archivo local")),
-            ("URL original", str(record.get("source_url") or "no aplica")),
-            ("Fecha de descarga", str(record.get("downloaded_at") or "no aplica")),
+            ("Fecha de descarga", _stamp(record.get("downloaded_at"))),
             ("Nombre del archivo", str(record.get("image_filename") or "-")),
             ("Tamano", _human_size(record.get("image_size_bytes"))),
             ("Formato", str(record.get("image_format") or "-").upper()),
             ("Codigo de verificacion", verification_code(record)),
         ],
     )
+    if record.get("source_url"):
+        _hash_line(pdf, "URL original", str(record["source_url"]))
 
     _section(pdf, "Decision humana y validacion")
     _two_column(
@@ -218,8 +233,8 @@ def build_report_pdf(
             ),
             ("Decidido por", str(record.get("decision_by_name") or "-")),
             ("Validado por", str(record.get("audit_validated_by_name") or "-")),
-            ("Fecha de decision", str(record.get("decision_at") or "-")),
-            ("Fecha de validacion", str(record.get("audit_validated_at") or "-")),
+            ("Fecha de decision", _stamp(record.get("decision_at"))),
+            ("Fecha de validacion", _stamp(record.get("audit_validated_at"))),
             ("Rol que cerro", str(record.get("closed_by_role") or "-")),
             ("Nota de validacion", str(record.get("audit_validation_note") or "-")),
         ],
@@ -341,7 +356,7 @@ def _header(pdf: ReportPDF, record: dict[str, Any], logo_text: str) -> None:
     pdf.cell(
         55,
         4,
-        _text(str(record.get("created_at", ""))[:19].replace("T", " ")),
+        _text(_stamp(record.get("created_at"))),
         align="R",
     )
     pdf.set_y(34)
@@ -568,7 +583,12 @@ def _metadata_block(pdf: ReportPDF, metadata: dict[str, Any]) -> None:
             ("Modo de color", str(metadata.get("mode", "-"))),
             ("Camara", str(metadata.get("camera_label") or "no declarada")),
             ("Dispositivo", str(metadata.get("camera_model") or "no declarado")),
-            ("Fecha de creacion", str(metadata.get("created_at") or "no declarada")),
+            (
+                "Fecha de creacion",
+                _stamp(metadata.get("created_at"))
+                if metadata.get("created_at")
+                else "no declarada",
+            ),
             ("EXIF", "presente" if metadata.get("exif_present") else "ausente"),
             ("GPS", "presente" if metadata.get("gps_present") else "ausente"),
             ("Perfil ICC", "si" if metadata.get("icc_profile") else "no"),
@@ -605,7 +625,7 @@ def _notes_block(pdf: ReportPDF, notes: list[dict[str, Any]]) -> None:
         pdf.cell(0, 5, _text("Sin observaciones registradas."), new_x="LMARGIN", new_y="NEXT")
         return
     for note in notes:
-        stamp = str(note.get("created_at") or "")[:19].replace("T", " ")
+        stamp = _stamp(note.get("created_at"))
         author = str(note.get("author_name") or note.get("author") or "")
         pdf.set_x(MARGIN)
         pdf.set_font("Helvetica", "B", 7.8)
@@ -624,7 +644,7 @@ def _notes_block(pdf: ReportPDF, notes: list[dict[str, Any]]) -> None:
 
 def _history_block(pdf: ReportPDF, history: list[dict[str, Any]]) -> None:
     for event in history[:40]:
-        stamp = str(event.get("created_at") or "")[:19].replace("T", " ")
+        stamp = _stamp(event.get("created_at")).replace(" UTC", "")
         label = str(event.get("action_label") or event.get("action") or "")
         actor = str(event.get("actor_name") or event.get("actor") or "")
         description = str(event.get("description") or "")

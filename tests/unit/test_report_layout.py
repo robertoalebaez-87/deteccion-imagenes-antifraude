@@ -14,6 +14,7 @@ from deteccion_imagenes_antifraude.report import (
     _factor,
     _history_block,
     _score_scale,
+    _stamp,
 )
 
 
@@ -142,3 +143,12 @@ def test_etiqueta_tau_centrada_en_la_marca() -> None:
     tau_width = recorder.get_string_width(tau) + 1.0
     tau_x = next(x for x, text in recorder.cell_positions() if text.startswith("tau"))
     assert abs(tau_x - (marker - tau_width / 2)) < 0.01
+
+
+def test_stamp_normaliza_fechas_iso() -> None:
+    # Arrange / Act / Assert
+    assert _stamp("2026-12-14T18:35:00Z") == "2026-12-14 18:35 UTC"
+    # La zona se convierte a UTC antes de mostrarse.
+    assert _stamp("2026-12-14T13:35:00-05:00") == "2026-12-14 18:35 UTC"
+    assert _stamp(None) == "-"
+    assert _stamp("sin fecha") == "sin fecha"

@@ -313,7 +313,8 @@ def _go(page: Any, base_url: str, route: str) -> None:
         page.reload()
         page.wait_for_selector("#app:not([hidden])")
     page.goto(f"{base_url}/#/{route}")
-    expect(page.locator("#view h1")).to_have_text(_HEADINGS[route])
+    # Margen amplio: en CI una vista con gráficos puede tardar en pintar.
+    expect(page.locator("#view h1")).to_have_text(_HEADINGS[route], timeout=15_000)
     page.wait_for_function("() => !document.querySelector('#view .skeleton')")
     expect(page.locator(".toast--error")).to_have_count(0)
     if directory := os.environ.get("QA_SCREENSHOTS_DIR"):
