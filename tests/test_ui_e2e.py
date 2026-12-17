@@ -635,6 +635,9 @@ def test_explicabilidad_comparativa_y_fundamentos(
     expect(assistant).to_be_visible()
     expect(page.locator("#assistant-context")).to_contain_text(case_id)
     expect(page.locator("#assistant-avatar")).to_be_visible()
+    # El menú agrupado aparece desde el arranque, sin enviar un mensaje.
+    expect(assistant).to_contain_text("Este caso")
+    expect(assistant).to_contain_text("Preguntas frecuentes")
 
     # Voz: se simula la síntesis del navegador y se comprueba que solo se usa
     # una voz local y que la respuesta se pronuncia.
@@ -670,6 +673,8 @@ def test_explicabilidad_comparativa_y_fundamentos(
     page.click("#assistant-form button[type='submit']")
     expect(assistant).to_contain_text("prioridad de revisión")
     expect(assistant.locator(".assistant__cites")).to_contain_text("campo:risk_level")
+    expect(assistant).to_contain_text("Este caso")
+    expect(assistant).to_contain_text("Preguntas frecuentes")
     assert page.evaluate("() => window.__spoken.length") > spoken
     assert "prioridad" in page.evaluate("() => window.__spoken.at(-1)").lower()
 

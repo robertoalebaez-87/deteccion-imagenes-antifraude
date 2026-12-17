@@ -145,7 +145,11 @@ class ReviewAssistant:
             status=STATUS_OK,
             text=text,
             provider="rules",
-            details={"suggestions": concept_prompts(), "grounded": False},
+            details={
+                "suggestions": concept_prompts(),
+                "menu": _menu(None),
+                "grounded": False,
+            },
         )
 
     def _about_concept(self, concept: Concept, case: Case | None) -> AiResult:
@@ -167,6 +171,7 @@ class ReviewAssistant:
             ),
             details={
                 "suggestions": [f"¿Qué es {item.title}?" for item in related_concepts(concept)],
+                "menu": _menu(case),
                 "sources": sources,
                 "concept": concept.key,
                 "grounded": True,
@@ -210,10 +215,33 @@ class ReviewAssistant:
             sections.append(_metadata_summary(case))
             citations.append("campo:metadata")
 
-        if _matches(normalized, ("detector", "forense", "manipul", "mapa", "calor", "ruido")):
+        if _matches(normalized, ("detector", "forense", "manipul", "ruido")):
             intents.append("detectores")
             sections.append(_detections_summary(case))
             citations.append("campo:detections")
+
+        if _matches(normalized, ("mapa", "calor", "zona", "region", "activ")):
+            intents.append("mapa")
+            sections.append(
+                "El caso tiene un mapa de calor generado; ábrelo en la pestaña Explicación "
+                "para ver las regiones con mayor activación."
+                if case.heatmap_path
+                else "Este caso no tiene mapa de calor disponible."
+            )
+            citations.append("campo:heatmap")
+
+        if _matches(normalized, ("similar", "parecid", "duplicad")):
+            intents.append("similitud")
+            duplicates = self._cases.count_by_hash(case.image_hash)
+            sections.append(
+                (
+                    f"Hay {duplicates} casos con la misma evidencia SHA-256."
+                    if duplicates > 1
+                    else "No hay otros casos con la misma evidencia SHA-256."
+                )
+                + " Para similitud visual (pHash), revisa la pestaña Evidencia digital."
+            )
+            citations.append("campo:image_hash")
 
         if _matches(normalized, ("revis", "paso", "siguiente", "recomienda", "primero", "hago")):
             intents.append("pasos")
@@ -246,11 +274,39 @@ class ReviewAssistant:
             citations=tuple(dict.fromkeys(citations)),
             details={
                 "suggestions": list(_REVIEW_PROMPTS),
+                "menu": _menu(case),
                 "intents": intents,
                 "specific": specific,
                 "grounded": True,
                 "decision": "humana",
             },
+        )
+
+
+class ReviewMenu:
+    """Menú de opciones del asistente sin enviar un mensaje al chat."""
+
+    key = "review_menu"
+    label = "Menú del asistente"
+    description = "Opciones agrupadas por caso, preguntas frecuentes e imagen."
+    requires_provider = False
+
+    def __init__(self, cases: CaseRepository) -> None:
+        self._cases = cases
+
+    def run(self, provider: LlmProvider | None, context: AiContext) -> AiResult:
+        case: Case | None = None
+        if context.case_id:
+            case = self._cases.get(context.case_id)
+            if case is None:
+                raise NotFoundError(f"caso no encontrado: {context.case_id}")
+        return AiResult(
+            capability=self.key,
+            status=STATUS_OK,
+            text="Elige una opción o escribe tu pregunta.",
+            provider="rules",
+            citations=(f"caso:{case.id}",) if case is not None else (),
+            details={"menu": _menu(case), "grounded": case is not None},
         )
 
 
@@ -298,6 +354,7 @@ class AiService:
         registry: dict[str, AiCapability] = {
             CaseExplainer.key: CaseExplainer(cases),
             ReviewAssistant.key: ReviewAssistant(cases),
+            ReviewMenu.key: ReviewMenu(cases),
             DraftNote.key: DraftNote(cases),
         }
         for capability in capabilities:
@@ -337,6 +394,39 @@ class AiService:
                 provider=self._provider.key,
             )
         return item.run(self._provider, context)
+
+
+def _menu(case: Case | None) -> dict[str, list[str]]:
+    """Opciones navegables del asistente, agrupadas por tema."""
+    faq = [
+        "¿Qué significan el score y el umbral?",
+        "¿Qué es ELA?",
+        "¿Qué es el pHash?",
+        "¿Qué es C2PA?",
+        "¿Qué diferencia hay entre un deepfake y una imagen generada por IA?",
+    ]
+    image = [
+        "¿Qué metadatos tiene esta imagen?",
+        "¿Qué detectores la marcaron?",
+        "¿Qué zonas activó el modelo?",
+        "¿Hay casos similares?",
+        "¿Qué debo revisar primero?",
+    ]
+    if case is None:
+        return {
+            "Asistente": ["¿Qué puedes hacer?", "¿Cómo se decide un caso?"],
+            "Preguntas frecuentes": faq,
+            "Sobre imágenes": image,
+        }
+    return {
+        "Este caso": [
+            "¿Por qué este caso tiene esta prioridad?",
+            "Resume la evidencia del caso",
+            "¿Qué debo revisar primero?",
+        ],
+        "Preguntas frecuentes": faq,
+        "Sobre la imagen": image,
+    }
 
 
 def _normalize(text: str) -> str:
@@ -471,4 +561,4 @@ def _draft_prompt(case: Case) -> str:
     )
 
 
-__all__ = ["AiService", "CaseExplainer", "DraftNote", "ReviewAssistant"]
+__all__ = ["AiService", "CaseExplainer", "DraftNote", "ReviewAssistant", "ReviewMenu"]
