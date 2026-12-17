@@ -620,6 +620,7 @@ function wireAssistant() {
         : "Sin caso abierto";
     }
     loadAssistantHistory();
+    if (els.assistant && !els.assistant.hidden) void refreshAssistantMenu();
   });
   renderAssistantSuggestions();
   loadAssistantHistory();
@@ -632,9 +633,24 @@ function toggleAssistant(force) {
   els.assistantToggle?.setAttribute("aria-expanded", String(open));
   if (open) {
     loadAssistantHistory();
+    void refreshAssistantMenu();
     els.assistantForm?.querySelector("input")?.focus();
   } else {
     stopSpeaking();
+  }
+}
+
+async function refreshAssistantMenu() {
+  if (!state.user) return;
+  try {
+    const result = await api.aiRun({
+      capability: "review_menu",
+      caseId: state.assistantCase,
+      screen: state.current,
+    });
+    renderAssistantSuggestions(result.details?.suggestions, result.details?.menu);
+  } catch {
+    /* se conserva el menú por defecto */
   }
 }
 
@@ -819,10 +835,24 @@ function assistantMessageHtml(message, index) {
     </div>`;
 }
 
-function renderAssistantSuggestions(items) {
+function renderAssistantSuggestions(items, menu) {
   if (!els.assistantSuggestions) return;
-  els.assistantSuggestions.innerHTML = (items || ASSISTANT_PROMPTS)
-    .map((text) => `<button type="button" data-suggestion>${esc(text)}</button>`)
+  const groups =
+    menu && Object.keys(menu).length
+      ? menu
+      : { Sugerencias: items || ASSISTANT_PROMPTS };
+  els.assistantSuggestions.innerHTML = Object.entries(groups)
+    .map(
+      ([label, options]) => `
+        <div class="assistant__menu-group">
+          <span class="assistant__menu-label">${esc(label)}</span>
+          <div class="assistant__menu-options">
+            ${(options || [])
+              .map((text) => `<button type="button" data-suggestion>${esc(text)}</button>`)
+              .join("")}
+          </div>
+        </div>`,
+    )
     .join("");
 }
 
@@ -859,7 +889,7 @@ async function submitAssistantMessage(event) {
       citations: result.citations || [],
       sources: result.details?.sources || [],
     });
-    renderAssistantSuggestions(result.details?.suggestions);
+    renderAssistantSuggestions(result.details?.suggestions, result.details?.menu);
     setAssistantAvatar("idle");
     speakAssistant(result.text);
   } catch (error) {
