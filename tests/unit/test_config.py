@@ -21,7 +21,11 @@ def test_usa_el_umbral_calibrado(tmp_path: Path) -> None:
     path = _threshold_file(tmp_path, "0.83")
 
     # Act
-    config = load_config(threshold_path=path, environ={})
+    config = load_config(
+        path=tmp_path / "config.toml",
+        threshold_path=path,
+        environ={},
+    )
 
     # Assert
     assert config.threshold == pytest.approx(0.83)
