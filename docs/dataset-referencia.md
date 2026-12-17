@@ -38,3 +38,26 @@ Opciones: `--threshold`, `--confidence-floor`, `--min-accuracy` (default `0.90`)
 - Reporta total, exactitud, recall por clase, cantidad de resultados de baja confianza y
   desaciertos.
 - Código `0` si la exactitud alcanza `--min-accuracy`; `1` si no; `2` ante error de entrada.
+
+## Ingesta de un dataset externo
+
+`scripts/import_dataset.py` (o `make import-dataset`) toma carpetas ya descargadas de
+cualquier dataset Real/Fake, valida las imágenes, deduplica por SHA-256 y las deja en
+`data/raw/Real` y `data/raw/Fake`, listas para `make dataset`. También escribe
+`data/import_manifest.jsonl` con fuente, licencia, ruta original, hash, tamaño y formato.
+
+```bash
+# Ejemplo con CIFAKE (descárgalo antes desde Kaggle/Hugging Face y respeta su licencia)
+make import-dataset \
+  REAL="C:/datasets/CIFAKE/train/REAL" \
+  FAKE="C:/datasets/CIFAKE/train/FAKE" \
+  SOURCE=cifake IMPORT_ARGS="--license 'CC BY-NC-SA 4.0' --limit 500"
+
+make dataset   # estandariza y divide en val/test
+```
+
+- `--real-dir` / `--fake-dir` aceptan varias carpetas.
+- `--limit` acota por clase; `--dry-run` simula sin copiar.
+- El script **no descarga**: cada dataset tiene su licencia y su forma de acceso.
+- Las imágenes y el manifiesto de importación no se versionan (van a `data/`, ignorado
+  por Git).
