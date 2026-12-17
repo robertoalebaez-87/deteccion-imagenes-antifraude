@@ -623,3 +623,56 @@ def test_enrich_report_agrega_metricas_y_muestra_insuficiente() -> None:
     for interval in test["ci95"].values():
         if interval is not None:
             assert 0.0 <= interval[0] <= interval[1] <= 1.0
+
+
+# --- Tracking opcional en MLflow -------------------------------------------
+def test_record_run_sin_mlflow_avisa_sin_abortar(tmp_path: Path, monkeypatch, capsys) -> None:
+    # Arrange: simula que mlflow no esta instalado.
+    monkeypatch.setitem(sys.modules, "mlflow", None)
+    pairs = [(1, 0.9), (0, 0.2)]
+    metrics = evaluate_module.compute_metrics_at(pairs, 0.5)
+    calibration = evaluate_module.CalibrationResult(0.5, True, 1.0, 0.0)
+
+    # Act
+    evaluate_module._record_run(
+        manifest_path=tmp_path / "manifest.json",
+        scores_path=None,
+        config_path=tmp_path / "threshold.yaml",
+        report_path=tmp_path / "report.json",
+        calibration=calibration,
+        metrics=metrics,
+        calibrated_on="val",
+        target_recall=0.7,
+        max_fpr=0.05,
+        tracking_uri=None,
+        experiment_name="demo",
+        run_name=None,
+        author=None,
+    )
+
+    # Assert
+    assert "MLflow no disponible" in capsys.readouterr().err
+
+
+def test_parser_acepta_opciones_de_tracking() -> None:
+    # Act
+    args = evaluate_module.build_parser().parse_args(
+        [
+            "--track",
+            "--tracking-uri",
+            "http://localhost:5000",
+            "--experiment-name",
+            "exp",
+            "--run-name",
+            "run-1",
+            "--author",
+            "ana",
+        ]
+    )
+
+    # Assert
+    assert args.track is True
+    assert args.tracking_uri == "http://localhost:5000"
+    assert args.experiment_name == "exp"
+    assert args.run_name == "run-1"
+    assert args.author == "ana"

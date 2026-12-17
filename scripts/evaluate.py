@@ -8,6 +8,8 @@ Flujo:
    Recall Fake >= target_recall y FPR Real <= max_fpr.
 4. Guarda `config/threshold.yaml` con el umbral calibrado.
 5. Evalua UNA SOLA VEZ el split "test" y escribe `reports/test_frozen.json`.
+6. Registra el run en MLflow (id, fecha, autor, parametros, metricas y artefactos)
+   para poder comparar y reproducir resultados historicos.
 
 Convenciones:
 - `class`: 0 = Real, 1 = Fake.
@@ -21,11 +23,16 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
+import os
+import platform
 import random
+import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
@@ -38,6 +45,8 @@ DEFAULT_THRESHOLD = 0.5
 DEFAULT_TARGET_RECALL = 0.70
 DEFAULT_MAX_FPR = 0.05
 DEFAULT_CALIBRATED_ON = "val"
+DEFAULT_EXPERIMENT = "antifraude-evaluacion"
+DEFAULT_TRACKING_URI = "./mlruns"
 
 ScoreProvider = Callable[[Mapping[str, object]], float]
 
@@ -343,6 +352,124 @@ def enrich_report(
     return report
 
 
+def _as_param(value: object) -> str | int | float | bool:
+    """Convierte un valor a un tipo aceptado por `mlflow.log_params`."""
+    if isinstance(value, (str, int, float, bool)):
+        return value
+    return str(value)
+
+
+def _sha256(path: Path) -> str:
+    """Calcula el SHA-256 de un archivo por bloques."""
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _git_value(repo_root: Path, *args: str) -> str:
+    """Ejecuta `git <args>` y devuelve la salida; cadena vacia si falla."""
+    try:
+        completed = subprocess.run(
+            ["git", *args], cwd=repo_root, capture_output=True, text=True, check=False
+        )
+    except OSError:
+        return ""
+    return completed.stdout.strip() if completed.returncode == 0 else ""
+
+
+def _git_metadata(repo_root: Path) -> dict[str, str]:
+    """Recupera commit, rama y autor desde Git para trazabilidad del run."""
+    name = _git_value(repo_root, "config", "user.name")
+    email = _git_value(repo_root, "config", "user.email")
+    author = f"{name} <{email}>".strip()
+    return {
+        "git_sha": _git_value(repo_root, "rev-parse", "HEAD"),
+        "git_branch": _git_value(repo_root, "rev-parse", "--abbrev-ref", "HEAD"),
+        "author": author or os.environ.get("USERNAME", "") or "desconocido",
+    }
+
+
+def _record_run(
+    *,
+    manifest_path: Path,
+    scores_path: Path | None,
+    config_path: Path,
+    report_path: Path,
+    calibration: CalibrationResult,
+    metrics: SplitMetrics,
+    calibrated_on: str,
+    target_recall: float,
+    max_fpr: float,
+    tracking_uri: str | None,
+    experiment_name: str,
+    run_name: str | None,
+    author: str | None,
+) -> None:
+    """Registra el run en MLflow; un fallo de tracking no aborta la evaluacion."""
+    try:
+        import mlflow
+    except ImportError as exc:
+        print(f"Advertencia: MLflow no disponible ({exc}); se omite el tracking.", file=sys.stderr)
+        return
+
+    repo_root = Path(__file__).resolve().parents[1]
+    git = _git_metadata(repo_root)
+    now = datetime.now(UTC)
+    tags = {
+        **git,
+        "author": author or git["author"],
+        "run_date": now.isoformat(timespec="seconds"),
+        "calibrated_on": calibrated_on,
+        "feasible": str(calibration.feasible).lower(),
+        "manifest_sha256": _sha256(manifest_path),
+        "python": platform.python_version(),
+        "mlflow_version": mlflow.__version__,
+    }
+    if scores_path is not None and scores_path.is_file():
+        tags["scores_sha256"] = _sha256(scores_path)
+
+    params = {
+        "target_recall": target_recall,
+        "max_fpr": max_fpr,
+        "threshold": calibration.threshold,
+        "manifest": str(manifest_path),
+        "scores": str(scores_path) if scores_path is not None else "",
+    }
+    metrics_payload = {
+        "threshold": float(calibration.threshold),
+        "val_recall": float(calibration.recall),
+        "val_fpr": float(calibration.fpr),
+        "feasible": 1.0 if calibration.feasible else 0.0,
+        "test_total": float(metrics.total),
+        "test_recall_fake": float(metrics.recall),
+        "test_fpr_real": float(metrics.fpr),
+        "test_accuracy": float(metrics.accuracy),
+        "test_true_positive": float(metrics.true_positives),
+        "test_false_negative": float(metrics.false_negatives),
+        "test_false_positive": float(metrics.false_positives),
+        "test_true_negative": float(metrics.true_negatives),
+    }
+
+    try:
+        resolved_uri = tracking_uri or os.environ.get("MLFLOW_TRACKING_URI") or DEFAULT_TRACKING_URI
+        mlflow.set_tracking_uri(resolved_uri)
+        mlflow.set_experiment(experiment_name)
+        with mlflow.start_run(run_name=run_name or f"evaluate-{now:%Y%m%d-%H%M%S}"):
+            mlflow.set_tags(tags)
+            mlflow.log_params(
+                {key: _as_param(value) for key, value in params.items() if value is not None}
+            )
+            mlflow.log_metrics(metrics_payload)
+            mlflow.log_artifact(str(config_path), artifact_path="config")
+            mlflow.log_artifact(str(report_path), artifact_path="reports")
+            if scores_path is not None and scores_path.is_file():
+                mlflow.log_artifact(str(scores_path), artifact_path="scores")
+    except Exception as exc:
+        print(f"Advertencia: no se registro el run en MLflow: {exc}", file=sys.stderr)
+
+
 def evaluate(
     manifest_path: Path,
     config_path: Path,
@@ -353,6 +480,11 @@ def evaluate(
     target_recall: float | None = None,
     max_fpr: float | None = None,
     bootstrap_iterations: int = 1000,
+    track: bool = False,
+    tracking_uri: str | None = None,
+    experiment_name: str = DEFAULT_EXPERIMENT,
+    run_name: str | None = None,
+    author: str | None = None,
 ) -> dict[str, object]:
     """Calibra sobre "val" y evalua "test" una unica vez. Devuelve el reporte."""
     config = load_threshold_config(config_path)
@@ -405,6 +537,22 @@ def evaluate(
     report_path.write_text(
         json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
+    if track:
+        _record_run(
+            manifest_path=manifest_path,
+            scores_path=scores_path,
+            config_path=config_path,
+            report_path=report_path,
+            calibration=calibration,
+            metrics=metrics,
+            calibrated_on=calibrated_on,
+            target_recall=target_recall,
+            max_fpr=max_fpr,
+            tracking_uri=tracking_uri,
+            experiment_name=experiment_name,
+            run_name=run_name,
+            author=author,
+        )
     return report
 
 
@@ -426,6 +574,15 @@ def build_parser() -> argparse.ArgumentParser:
         default=1000,
         help="Remuestreos para los intervalos de confianza (0 los omite)",
     )
+    parser.add_argument(
+        "--track",
+        action="store_true",
+        help="Registra el run en MLflow (requiere el paquete mlflow instalado)",
+    )
+    parser.add_argument("--tracking-uri", default=None, help="URI de seguimiento de MLflow")
+    parser.add_argument("--experiment-name", default=DEFAULT_EXPERIMENT)
+    parser.add_argument("--run-name", default=None)
+    parser.add_argument("--author", default=None)
     return parser
 
 
@@ -442,6 +599,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             target_recall=args.target_recall,
             max_fpr=args.max_fpr,
             bootstrap_iterations=args.bootstrap_iterations,
+            track=args.track,
+            tracking_uri=args.tracking_uri,
+            experiment_name=args.experiment_name,
+            run_name=args.run_name,
+            author=args.author,
         )
     except (OSError, ValueError, KeyError, RuntimeError, json.JSONDecodeError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
