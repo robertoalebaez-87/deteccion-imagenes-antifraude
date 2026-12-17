@@ -75,6 +75,11 @@ class LoginRequest(BaseModel):
 
     email: Email
     password: str = Field(min_length=1, max_length=256)
+    otp: str | None = Field(
+        default=None,
+        max_length=32,
+        description="Codigo TOTP o de recuperacion, si la cuenta tiene MFA",
+    )
 
 
 class UserResponse(BaseModel):
@@ -89,6 +94,7 @@ class UserResponse(BaseModel):
     created_at: str
     last_login_at: str | None = None
     must_change_password: bool = False
+    mfa_enabled: bool = False
     permissions: list[str] = Field(default_factory=list)
 
 
@@ -107,6 +113,32 @@ class PasswordChangeRequest(BaseModel):
 
     current_password: str = Field(min_length=1, max_length=256)
     new_password: str = Field(min_length=10, max_length=256)
+
+
+class MfaCodeRequest(BaseModel):
+    """Codigo de seis digitos del autenticador."""
+
+    code: str = Field(min_length=6, max_length=32)
+
+
+class MfaDisableRequest(BaseModel):
+    """Desactivacion protegida por contrasena y segundo factor."""
+
+    password: str = Field(min_length=1, max_length=256)
+    code: str = Field(min_length=6, max_length=32)
+
+
+class MfaSetupResponse(BaseModel):
+    """Secreto y URI para configurar el autenticador."""
+
+    secret: str
+    otpauth_url: str
+
+
+class MfaEnableResponse(BaseModel):
+    """Codigos de recuperacion de un solo uso."""
+
+    recovery_codes: list[str]
 
 
 class CaseSummary(BaseModel):
@@ -194,6 +226,20 @@ class CaseNoteResponse(BaseModel):
     is_edited: bool = False
 
 
+class CaseFeedbackResponse(BaseModel):
+    """Retroalimentacion vigente del analista."""
+
+    available: bool
+    case_id: str
+    agreement: Literal["agree", "disagree", "unsure"] | None = None
+    final_label: Literal["real", "fake", "inconclusive"] | None = None
+    reason: str = ""
+    created_by: str | None = None
+    created_by_name: str | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
 class AuditEventResponse(BaseModel):
     """Evento del historial auditable."""
 
@@ -242,6 +288,7 @@ class CaseDetail(CaseSummary):
     sla: dict[str, Any] = Field(default_factory=dict)
     activation: dict[str, Any] = Field(default_factory=dict)
     similar_cases: list[SimilarCase] = Field(default_factory=list)
+    watchlist_hits: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class CaseListResponse(BaseModel):
@@ -278,6 +325,40 @@ class BatchAnalysisResponse(BaseModel):
     total: int
 
 
+class BatchJobResponse(BaseModel):
+    """Cabecera de un lote asincrono."""
+
+    job_id: str
+    status: str
+    total: int
+    processed: int
+    succeeded: int
+    failed: int
+    created_by: str
+    error: str | None = None
+    created_at: str
+    updated_at: str
+
+
+class BatchJobItemResponse(BaseModel):
+    """Resultado o error de un archivo del lote."""
+
+    id: int
+    job_id: str
+    filename: str
+    status: str
+    result: dict[str, Any] | None = None
+    error: str | None = None
+    code: int | None = None
+    updated_at: str
+
+
+class BatchJobStatusResponse(BatchJobResponse):
+    """Lote con el detalle de sus archivos."""
+
+    items: list[BatchJobItemResponse] = Field(default_factory=list)
+
+
 class UrlPreviewRequest(BaseModel):
     """URL de imagen remota que se desea previsualizar."""
 
@@ -288,6 +369,137 @@ class NoteCreateRequest(BaseModel):
     """Nueva observacion."""
 
     note: str = Field(min_length=3, max_length=2000)
+
+
+class CaseFeedbackRequest(BaseModel):
+    """Acuerdo del analista con la sugerencia del modelo."""
+
+    agreement: Literal["agree", "disagree", "unsure"]
+    final_label: Literal["real", "fake", "inconclusive"] | None = None
+    reason: str = Field(default="", max_length=1000)
+
+
+class BulkAssignRequest(BaseModel):
+    """Asignacion masiva de casos."""
+
+    case_ids: list[str] = Field(min_length=1, max_length=50)
+    email: str = Field(min_length=3, max_length=254)
+
+
+class BulkRiskRequest(BaseModel):
+    """Cambio masivo de prioridad."""
+
+    case_ids: list[str] = Field(min_length=1, max_length=50)
+    risk_level: RiskName
+    reason: str = Field(default="", max_length=2000)
+
+
+class WebhookRequest(BaseModel):
+    """Alta de un webhook saliente."""
+
+    url: str = Field(min_length=1, max_length=500)
+    secret: str = Field(min_length=16, max_length=200)
+    description: str = Field(default="", max_length=120)
+    events: list[str] = Field(default_factory=list, max_length=50)
+
+
+class WebhookUpdateRequest(BaseModel):
+    """Cambios permitidos sobre un webhook."""
+
+    url: str | None = Field(default=None, min_length=1, max_length=500)
+    secret: str | None = Field(default=None, min_length=16, max_length=200)
+    description: str | None = Field(default=None, max_length=120)
+    events: list[str] | None = Field(default=None, max_length=50)
+    active: bool | None = None
+
+
+class WebhookResponse(BaseModel):
+    """Webhook serializado sin exponer el secreto."""
+
+    id: int
+    url: str
+    description: str
+    events: list[str]
+    active: bool
+    last_audit_id: int
+    created_by: str
+    created_at: str
+    updated_at: str
+
+
+class WatchlistEntryRequest(BaseModel):
+    """Nueva entrada de vigilancia."""
+
+    entry_type: Literal["hash", "phash", "domain", "email"]
+    value: str = Field(min_length=1, max_length=254)
+    label: str = Field(default="", max_length=120)
+
+
+class WatchlistUpdateRequest(BaseModel):
+    """Cambios permitidos sobre una entrada existente."""
+
+    value: str | None = Field(default=None, min_length=1, max_length=254)
+    label: str | None = Field(default=None, max_length=120)
+    active: bool | None = None
+
+
+class WatchlistEntryResponse(BaseModel):
+    """Entrada serializada para la API."""
+
+    id: int
+    entry_type: str
+    value: str
+    label: str
+    active: bool
+    created_by: str
+    created_at: str
+    updated_at: str
+
+
+class SpellingCheckRequest(BaseModel):
+    """Texto de una observacion que se quiere revisar."""
+
+    text: str = Field(min_length=1, max_length=2000)
+
+
+class SpellingSuggestionResponse(BaseModel):
+    """Palabra dudosa y reemplazos propuestos."""
+
+    word: str
+    start: int
+    end: int
+    suggestions: list[str]
+
+
+class SpellingCheckResponse(BaseModel):
+    """Lista de sugerencias sin aplicar."""
+
+    suggestions: list[SpellingSuggestionResponse]
+
+
+class CaseLinkRequest(BaseModel):
+    """Vinculo explicito con otro caso."""
+
+    linked_case_id: str = Field(min_length=1, max_length=80)
+    reason: str = Field(default="", max_length=500)
+
+
+class CaseLinkResponse(BaseModel):
+    """Vinculo serializado con el resumen del caso relacionado."""
+
+    id: int
+    case_id: str
+    direction: str
+    reason: str
+    created_by: str
+    created_by_name: str
+    created_at: str
+    status: str
+    status_label: str
+    result: str
+    result_label: str
+    risk_level: str
+    assigned_to_name: str | None = None
 
 
 class StatusChangeRequest(BaseModel):
@@ -461,7 +673,13 @@ class AnalyticsModelResponse(BaseModel):
     filters: dict[str, Any]
     coverage: dict[str, Any]
     confusion: dict[str, Any]
+    by_source: list[dict[str, Any]] = Field(default_factory=list)
     calibration: list[dict[str, Any]]
+    calibration_quality: dict[str, Any] = Field(default_factory=dict)
+    uncertainty: dict[str, Any] = Field(default_factory=dict)
+    reviewers: list[dict[str, Any]] = Field(default_factory=list)
+    reviewer_summary: dict[str, Any] = Field(default_factory=dict)
+    frozen: dict[str, Any] = Field(default_factory=dict)
     disagreements: list[CaseSummary]
     low_confidence: list[CaseSummary]
     insights: list[str]
@@ -576,3 +794,7 @@ class CapabilitiesResponse(BaseModel):
     risk_levels: list[str]
     max_upload_bytes: int
     max_batch_files: int
+    threshold: float
+    threshold_source: str = "config/threshold.yaml"
+    frozen_threshold: float | None = None
+    threshold_consistent: bool | None = None

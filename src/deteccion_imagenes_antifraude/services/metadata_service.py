@@ -50,6 +50,7 @@ _GENERATION_KEYS = ("parameters", "prompt", "workflow", "sd-metadata", "invokeai
 
 _DATE_KEYS = ("DateTimeOriginal", "DateTimeDigitized", "DateTime")
 _MAX_TEXT = 400
+_C2PA_SCAN_BYTES = 8 * 1024 * 1024
 
 
 def analyze_metadata(path: Path) -> dict[str, Any]:
@@ -83,6 +84,7 @@ def analyze_metadata(path: Path) -> dict[str, Any]:
     created_at = _creation_date(tags)
     gps = "GPSInfo" in tags or _has_gps(exif)
     camera = _camera_info(tags)
+    c2pa = _has_c2pa(image_path)
 
     megapixels = round((width * height) / 1_000_000, 2)
     flags: list[dict[str, Any]] = []
@@ -97,13 +99,41 @@ def analyze_metadata(path: Path) -> dict[str, Any]:
             )
         )
     if editors:
+        camera_note = (
+            f" Ademas declara camara {camera['label']}: combinacion tipica de una foto "
+            "real reeditada."
+            if camera["label"]
+            else ""
+        )
         flags.append(
             _flag(
                 "editing_software",
                 "Software de edicion detectado",
                 "warning",
                 f"La imagen declara haber pasado por: {', '.join(editors)}. "
-                "Indica edicion; su relevancia depende del contexto del caso.",
+                f"Indica edicion; su relevancia depende del contexto del caso.{camera_note}",
+            )
+        )
+    original_date = _parse_exif_date(tags.get("DateTimeOriginal"))
+    modified_date = _parse_exif_date(tags.get("DateTime"))
+    if original_date and modified_date and abs((original_date - modified_date).days) >= 1:
+        flags.append(
+            _flag(
+                "exif_date_mismatch",
+                "Fechas EXIF inconsistentes",
+                "warning",
+                f"La fecha original ({original_date:%Y-%m-%d}) difiere de la de "
+                f"modificacion ({modified_date:%Y-%m-%d}); sugiere reprocesado o edicion.",
+            )
+        )
+    if c2pa:
+        flags.append(
+            _flag(
+                "c2pa_present",
+                "Credenciales de procedencia (C2PA)",
+                "info",
+                "El archivo declara procedencia con C2PA. Verifica el manifiesto con la "
+                "herramienta oficial: indica origen declarado, no autenticidad garantizada.",
             )
         )
     if image_format == "JPEG" and not tags:
@@ -168,6 +198,7 @@ def analyze_metadata(path: Path) -> dict[str, Any]:
         "camera_lens": camera["lens"],
         "camera_label": camera["label"],
         "exif_present": bool(tags),
+        "c2pa_present": c2pa,
         "exif_tags": tags,
         "gps_present": gps,
         "icc_profile": icc_profile,
@@ -269,18 +300,39 @@ def _short(value: Any) -> str | None:
     return text[:120] or None
 
 
+def _parse_exif_date(value: Any) -> datetime | None:
+    """Interpreta las fechas EXIF habituales; devuelve None si no aplica."""
+    if not value:
+        return None
+    text = str(value).strip()
+    for pattern in ("%Y:%m:%d %H:%M:%S", "%Y-%m-%d %H:%M:%S"):
+        try:
+            return datetime.strptime(text, pattern).replace(tzinfo=UTC)
+        except ValueError:
+            continue
+    return None
+
+
 def _creation_date(tags: dict[str, Any]) -> datetime | None:
     for key in _DATE_KEYS:
-        raw = tags.get(key)
-        if not raw:
-            continue
-        text = str(raw).strip()
-        for pattern in ("%Y:%m:%d %H:%M:%S", "%Y-%m-%d %H:%M:%S"):
-            try:
-                return datetime.strptime(text, pattern).replace(tzinfo=UTC)
-            except ValueError:
-                continue
+        parsed = _parse_exif_date(tags.get(key))
+        if parsed is not None:
+            return parsed
     return None
+
+
+def _has_c2pa(path: Path) -> bool:
+    """Busca credenciales de procedencia C2PA en el inicio del archivo.
+
+    Se limita a los primeros megabytes porque el manifiesto viaja junto a los
+    metadatos, no al final del flujo comprimido.
+    """
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(_C2PA_SCAN_BYTES)
+    except OSError:
+        return False
+    return b"c2pa" in head.lower()
 
 
 def _suspicion_score(flags: list[dict[str, Any]]) -> float:

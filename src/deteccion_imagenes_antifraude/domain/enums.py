@@ -152,6 +152,16 @@ class AuditAction(StrEnum):
     CASE_ASSIGNED = "case.assigned"
     CASE_NOTE_ADDED = "case.note_added"
     CASE_NOTE_EDITED = "case.note_edited"
+    CASE_PURGED = "case.purged"
+    CASE_FEEDBACK_RECORDED = "case.feedback_recorded"
+    WATCHLIST_CREATED = "watchlist.created"
+    WATCHLIST_UPDATED = "watchlist.updated"
+    WATCHLIST_DELETED = "watchlist.deleted"
+    CASE_LINKED = "case.linked"
+    CASE_UNLINKED = "case.unlinked"
+    WEBHOOK_CREATED = "webhook.created"
+    WEBHOOK_UPDATED = "webhook.updated"
+    WEBHOOK_DELETED = "webhook.deleted"
     REPORT_GENERATED = "report.generated"
     REPORT_SENT = "report.sent"
     ANALYSIS_COMPLETED = "analysis.completed"
@@ -161,6 +171,8 @@ class AuditAction(StrEnum):
     AUTH_LOGIN = "auth.login"
     AUTH_LOGIN_FAILED = "auth.login_failed"
     AUTH_LOGOUT = "auth.logout"
+    MFA_ENABLED = "auth.mfa_enabled"
+    MFA_DISABLED = "auth.mfa_disabled"
 
     @property
     def label(self) -> str:
@@ -254,6 +266,16 @@ _ACTION_LABELS = {
     AuditAction.CASE_ASSIGNED: "Caso asignado",
     AuditAction.CASE_NOTE_ADDED: "Observación agregada",
     AuditAction.CASE_NOTE_EDITED: "Observación editada",
+    AuditAction.CASE_PURGED: "Evidencia purgada por retención",
+    AuditAction.CASE_FEEDBACK_RECORDED: "Retroalimentación del analista",
+    AuditAction.WATCHLIST_CREATED: "Entrada creada en lista de vigilancia",
+    AuditAction.WATCHLIST_UPDATED: "Entrada actualizada en lista de vigilancia",
+    AuditAction.WATCHLIST_DELETED: "Entrada eliminada de lista de vigilancia",
+    AuditAction.CASE_LINKED: "Caso vinculado",
+    AuditAction.CASE_UNLINKED: "Caso desvinculado",
+    AuditAction.WEBHOOK_CREATED: "Webhook creado",
+    AuditAction.WEBHOOK_UPDATED: "Webhook actualizado",
+    AuditAction.WEBHOOK_DELETED: "Webhook eliminado",
     AuditAction.REPORT_GENERATED: "Reporte generado",
     AuditAction.REPORT_SENT: "Reporte enviado",
     AuditAction.ANALYSIS_COMPLETED: "Análisis completado",
@@ -263,4 +285,6 @@ _ACTION_LABELS = {
     AuditAction.AUTH_LOGIN: "Inicio de sesión",
     AuditAction.AUTH_LOGIN_FAILED: "Intento de acceso fallido",
     AuditAction.AUTH_LOGOUT: "Cierre de sesión",
+    AuditAction.MFA_ENABLED: "Autenticación en dos pasos activada",
+    AuditAction.MFA_DISABLED: "Autenticación en dos pasos desactivada",
 }

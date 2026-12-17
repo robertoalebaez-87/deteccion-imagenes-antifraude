@@ -146,6 +146,7 @@ function consumeSearch() {
 export async function renderCases(host, ctx) {
   consumeSearch();
   const responsibles = await loadResponsibles();
+  const selected = new Set();
   host.innerHTML = pageHeader({
     eyebrow: "Gestión de casos",
     title: "Bandeja de revisión",
@@ -232,6 +233,12 @@ export async function renderCases(host, ctx) {
         <option value="updated" ${filters.sort === "updated" ? "selected" : ""}>Actualizados</option>
       </select>
     </div>
+    <div class="toolbar" data-bulk hidden>
+      <span class="muted"><b data-bulk-count>0</b> seleccionados</span>
+      <button class="btn btn--sm" type="button" data-bulk-action="assign">Asignar responsable</button>
+      <button class="btn btn--sm" type="button" data-bulk-action="risk">Cambiar prioridad</button>
+      <button class="btn btn--ghost btn--sm" type="button" data-bulk-clear>Limpiar</button>
+    </div>
     <div data-table>${skeletonTable(7)}</div>
     <div class="pagination" data-pagination hidden></div>
   `;
@@ -286,8 +293,20 @@ export async function renderCases(host, ctx) {
 
   const tableHost = wrapper.querySelector("[data-table]");
   const pagination = wrapper.querySelector("[data-pagination]");
+  const bulkBar = wrapper.querySelector("[data-bulk]");
+  const bulkCount = wrapper.querySelector("[data-bulk-count]");
+
+  const updateBulk = () => {
+    bulkBar.hidden = selected.size === 0;
+    bulkCount.textContent = String(selected.size);
+    const boxes = [...tableHost.querySelectorAll("[data-select]")];
+    const all = tableHost.querySelector("[data-select-all]");
+    if (all) all.checked = boxes.length > 0 && boxes.every((box) => box.checked);
+  };
 
   const load = async () => {
+    selected.clear();
+    updateBulk();
     tableHost.innerHTML = skeletonTable(7);
     pagination.hidden = true;
     try {
@@ -329,6 +348,23 @@ export async function renderCases(host, ctx) {
         return;
       }
       tableHost.innerHTML = renderTable(data.items);
+      const boxes = [...tableHost.querySelectorAll("[data-select]")];
+      boxes.forEach((box) => {
+        box.addEventListener("click", (event) => event.stopPropagation());
+        box.addEventListener("change", () => {
+          if (box.checked) selected.add(box.dataset.select);
+          else selected.delete(box.dataset.select);
+          updateBulk();
+        });
+      });
+      tableHost.querySelector("[data-select-all]")?.addEventListener("change", (event) => {
+        boxes.forEach((box) => {
+          box.checked = event.currentTarget.checked;
+          if (box.checked) selected.add(box.dataset.select);
+          else selected.delete(box.dataset.select);
+        });
+        updateBulk();
+      });
       tableHost.querySelectorAll("[data-case]").forEach((row) => {
         const open = () => openCaseDetail(row.dataset.case, ctx, load);
         row.addEventListener("click", open);
@@ -345,6 +381,112 @@ export async function renderCases(host, ctx) {
     }
   };
 
+  wrapper.querySelector("[data-bulk-clear]").addEventListener("click", () => {
+    selected.clear();
+    tableHost.querySelectorAll("[data-select]").forEach((box) => {
+      box.checked = false;
+    });
+    updateBulk();
+  });
+
+  wrapper.querySelector("[data-bulk-action='assign']").addEventListener("click", () => {
+    if (!selected.size) return;
+    const form = document.createElement("form");
+    form.innerHTML = `
+      <label class="field">
+        <span class="field__label">Responsable</span>
+        <select class="select" name="email">
+          ${responsibles
+            .map(
+              (item) =>
+                `<option value="${esc(item.email)}">${esc(item.full_name)} · ${esc(item.email)}</option>`,
+            )
+            .join("")}
+        </select>
+      </label>
+      <p class="muted" style="font-size:12px;margin-top:8px">
+        Se aplicará a ${selected.size} caso(s). Los que no permitan asignación se informarán aparte.
+      </p>
+    `;
+    const dialog = openModal({
+      title: "Asignar casos",
+      subtitle: `${selected.size} caso(s) seleccionados`,
+      body: form,
+      footer:
+        '<button class="btn" data-cancel type="button">Cancelar</button>' +
+        '<button class="btn btn--primary" data-save type="button">Asignar</button>',
+    });
+    dialog.element.querySelector("[data-cancel]").addEventListener("click", dialog.close);
+    dialog.element.querySelector("[data-save]").addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      setBusy(button, true);
+      try {
+        const result = await api.cases.bulkAssign([...selected], form.email.value);
+        toast(
+          `Asignados ${result.succeeded} de ${result.total}.`,
+          result.failed ? "warn" : "ok",
+        );
+        dialog.close();
+        selected.clear();
+        await load();
+      } catch (error) {
+        toast(error.message, "error");
+        setBusy(button, false);
+      }
+    });
+  });
+
+  wrapper.querySelector("[data-bulk-action='risk']").addEventListener("click", () => {
+    if (!selected.size) return;
+    const form = document.createElement("form");
+    form.innerHTML = `
+      <label class="field">
+        <span class="field__label">Nueva prioridad</span>
+        <select class="select" name="risk_level">
+          <option value="low">Bajo</option>
+          <option value="medium">Medio</option>
+          <option value="high">Alto</option>
+          <option value="critical">Crítico</option>
+        </select>
+      </label>
+      <label class="field">
+        <span class="field__label">Motivo</span>
+        <textarea class="textarea" name="reason" maxlength="2000"
+          placeholder="Contexto del ajuste de prioridad…"></textarea>
+      </label>
+    `;
+    const dialog = openModal({
+      title: "Cambiar prioridad",
+      subtitle: `${selected.size} caso(s) seleccionados`,
+      body: form,
+      footer:
+        '<button class="btn" data-cancel type="button">Cancelar</button>' +
+        '<button class="btn btn--primary" data-save type="button">Aplicar</button>',
+    });
+    dialog.element.querySelector("[data-cancel]").addEventListener("click", dialog.close);
+    dialog.element.querySelector("[data-save]").addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      setBusy(button, true);
+      try {
+        const result = await api.cases.bulkRisk(
+          [...selected],
+          form.risk_level.value,
+          form.reason.value.trim(),
+        );
+        toast(
+          `Actualizados ${result.succeeded} de ${result.total}.`,
+          result.failed ? "warn" : "ok",
+        );
+        dialog.close();
+        selected.clear();
+        await load();
+      } catch (error) {
+        toast(error.message, "error");
+        setBusy(button, false);
+      }
+    });
+  });
+
   await load();
 }
 
@@ -354,6 +496,9 @@ function renderTable(items) {
       <table class="table">
         <thead>
           <tr>
+            <th style="width:28px">
+              <input type="checkbox" data-select-all aria-label="Seleccionar todos los casos de la página" />
+            </th>
             <th>Caso</th><th>Resultado</th><th>Score</th><th>Riesgo</th>
             <th>Estado</th><th>Creado</th><th>Responsable</th><th></th>
           </tr>
@@ -363,6 +508,9 @@ function renderTable(items) {
             .map(
               (item) => `
             <tr data-case="${esc(item.id)}" tabindex="0">
+              <td>
+                <input type="checkbox" data-select="${esc(item.id)}" aria-label="Seleccionar caso ${esc(item.id)}" />
+              </td>
               <td>
                 <div class="table__case">
                   <strong>${esc(item.id)}</strong>
@@ -487,6 +635,8 @@ export async function openCaseDetail(caseId, ctx, onChanged) {
           "Evidencia digital",
           "Observaciones",
           "Historial",
+          "Retroalimentación",
+          "Vinculados",
         ]
           .map(
             (label, index) =>
@@ -505,6 +655,8 @@ export async function openCaseDetail(caseId, ctx, onChanged) {
         ${renderEvidence(data)}
         ${renderNotes(data, ctx)}
         ${renderHistory(data.history)}
+        ${renderFeedback(data, ctx)}
+        ${renderLinks(data, ctx)}
       </div>
     </div>
   `;
@@ -570,6 +722,8 @@ export async function openCaseDetail(caseId, ctx, onChanged) {
   });
   wireActions(body, data, ctx, modal, onChanged);
   wireNotes(body, data, ctx, modal, onChanged);
+  wireFeedback(body, data, ctx, onChanged);
+  wireLinks(body, data, ctx, modal, onChanged);
 }
 
 function renderSummary(data) {
@@ -852,6 +1006,7 @@ function renderMetadata(metadata) {
             <div><dt>Lente</dt><dd>${esc(metadata.camera_lens || "No declarada")}</dd></div>
             <div><dt>Fecha EXIF</dt><dd>${esc(metadata.created_at || "No declarada")}</dd></div>
             <div><dt>EXIF</dt><dd>${metadata.exif_present ? "Presente" : "Ausente"}</dd></div>
+            <div><dt>Procedencia C2PA</dt><dd>${metadata.c2pa_present ? "Declarada" : "No declarada"}</dd></div>
             <div><dt>GPS</dt><dd>${metadata.gps_present ? "Presente" : "Ausente"}</dd></div>
             <div><dt>Perfil ICC</dt><dd>${metadata.icc_profile ? "Sí" : "No"}</dd></div>
             <div><dt>Software</dt><dd>${esc((metadata.software || []).join(", ") || "No declarado")}</dd></div>
@@ -1080,6 +1235,212 @@ function renderNotes(data, ctx) {
   `;
 }
 
+function renderFeedback(data, ctx) {
+  const can = hasPermission(ctx.state.user, PERMISSIONS.casesComment);
+  return `
+    <section data-panel="8" class="tab-panel" hidden>
+      <p class="muted" style="margin-bottom:12px">
+        Registra si coinciden el analista y el modelo. No cambia el score del caso:
+        alimenta la evaluación del modelo y la mejora continua.
+      </p>
+      <form data-feedback-form style="display:grid;gap:12px;max-width:680px">
+        <label class="field">
+          <span class="field__label">Acuerdo con el modelo</span>
+          <select class="select" name="agreement" ${can ? "" : "disabled"}>
+            <option value="">Selecciona…</option>
+            <option value="agree">De acuerdo</option>
+            <option value="disagree">En desacuerdo</option>
+            <option value="unsure">No concluyente</option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="field__label">Clasificación final del analista</span>
+          <select class="select" name="final_label" ${can ? "" : "disabled"}>
+            <option value="">Sin clasificación</option>
+            <option value="real">Real</option>
+            <option value="fake">Fake</option>
+            <option value="inconclusive">No concluyente</option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="field__label">Motivo</span>
+          <textarea
+            class="textarea"
+            name="reason"
+            maxlength="1000"
+            placeholder="Explica por qué coincides o no con la sugerencia del modelo…"
+            ${can ? "" : "disabled"}
+          ></textarea>
+        </label>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">
+          <small class="muted" data-feedback-status></small>
+          ${
+            can
+              ? '<button class="btn btn--dark" type="submit">Guardar retroalimentación</button>'
+              : ""
+          }
+        </div>
+      </form>
+    </section>
+  `;
+}
+
+function wireFeedback(body, data, ctx, onChanged) {
+  const form = body.querySelector("[data-feedback-form]");
+  if (!form) return;
+  const status = form.querySelector("[data-feedback-status]");
+  const fill = (current) => {
+    if (!current?.available) {
+      status.textContent = "Aún no hay retroalimentación registrada.";
+      return;
+    }
+    form.agreement.value = current.agreement || "";
+    form.final_label.value = current.final_label || "";
+    form.reason.value = current.reason || "";
+    status.textContent = `Última: ${current.created_by_name} · ${fmtDateTime(
+      current.updated_at || current.created_at,
+    )}`;
+  };
+
+  api.cases
+    .feedback(data.id)
+    .then(fill)
+    .catch(() => {
+      status.textContent = "No se pudo cargar la retroalimentación.";
+    });
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!form.agreement.value) {
+      toast("Selecciona tu acuerdo con el modelo.", "warn");
+      return;
+    }
+    const button = form.querySelector("button[type='submit']");
+    setBusy(button, true);
+    try {
+      const saved = await api.cases.recordFeedback(data.id, {
+        agreement: form.agreement.value,
+        final_label: form.final_label.value || null,
+        reason: form.reason.value.trim(),
+      });
+      fill(saved);
+      toast("Retroalimentación guardada.", "ok");
+      onChanged?.();
+    } catch (error) {
+      toast(error.message, "error");
+    } finally {
+      setBusy(button, false);
+    }
+  });
+}
+
+function renderLinks(data, ctx) {
+  const can = hasPermission(ctx.state.user, PERMISSIONS.casesComment);
+  return `
+    <section data-panel="9" class="tab-panel" hidden>
+      <p class="muted" style="margin-bottom:12px">
+        Vínculos explícitos decididos por el analista, además de la similitud visual automática.
+      </p>
+      <div data-links><p class="muted">Cargando vínculos…</p></div>
+      ${
+        can
+          ? `<form data-link-form style="margin-top:16px;display:grid;gap:8px;max-width:560px">
+               <label class="field">
+                 <span class="field__label">ID del caso a vincular</span>
+                 <input class="input" name="linked_case_id" placeholder="C-20261213-XXXXXX-0001" required />
+               </label>
+               <label class="field">
+                 <span class="field__label">Motivo</span>
+                 <input class="input" name="reason" maxlength="500" placeholder="Misma campaña, mismo documento, reingreso…" />
+               </label>
+               <div style="display:flex;justify-content:flex-end">
+                 <button class="btn btn--dark" type="submit">Vincular caso</button>
+               </div>
+             </form>`
+          : ""
+      }
+    </section>
+  `;
+}
+
+async function wireLinks(body, data, ctx, modal, onChanged) {
+  const host = body.querySelector("[data-links]");
+  const load = async () => {
+    try {
+      const items = await api.cases.links(data.id);
+      host.innerHTML = items.length
+        ? `<div class="grid grid--two">${items
+            .map(
+              (item) => `
+                <article class="card" style="padding:12px">
+                  <div style="display:flex;justify-content:space-between;gap:8px;align-items:center">
+                    <span style="font-family:var(--mono);font-size:12px">${esc(item.case_id)}</span>
+                    <span class="badge badge--${esc(item.status)}">${esc(item.status_label)}</span>
+                  </div>
+                  <p class="muted" style="font-size:11.5px;margin-top:4px">${esc(item.reason || "Sin motivo")}</p>
+                  <p class="muted" style="font-size:11px">${esc(item.created_by_name)} · ${esc(
+                    fmtDateTime(item.created_at),
+                  )}</p>
+                  <div style="display:flex;gap:6px;justify-content:flex-end;margin-top:6px">
+                    <button class="btn btn--ghost btn--sm" data-open-link="${esc(item.case_id)}">Abrir</button>
+                    ${
+                      hasPermission(ctx.state.user, PERMISSIONS.casesComment)
+                        ? `<button class="btn btn--ghost btn--sm" data-unlink="${esc(item.case_id)}">Desvincular</button>`
+                        : ""
+                    }
+                  </div>
+                </article>`,
+            )
+            .join("")}</div>`
+        : '<p class="muted">Este caso no tiene vínculos explícitos.</p>';
+      host.querySelectorAll("[data-open-link]").forEach((button) => {
+        button.addEventListener("click", () => {
+          modal.close();
+          ctx.openCase(button.dataset.openLink);
+        });
+      });
+      host.querySelectorAll("[data-unlink]").forEach((button) => {
+        button.addEventListener("click", async () => {
+          try {
+            await api.cases.unlinkCase(data.id, button.dataset.unlink);
+            toast("Vínculo eliminado.", "ok");
+            await load();
+            onChanged?.();
+          } catch (error) {
+            toast(error.message, "error");
+          }
+        });
+      });
+    } catch (error) {
+      host.innerHTML = `<p class="form-error">${esc(error.message)}</p>`;
+    }
+  };
+
+  const form = body.querySelector("[data-link-form]");
+  form?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = form.querySelector("button[type='submit']");
+    setBusy(button, true);
+    try {
+      await api.cases.linkCase(
+        data.id,
+        form.linked_case_id.value.trim(),
+        form.reason.value.trim(),
+      );
+      toast("Caso vinculado.", "ok");
+      form.reset();
+      await load();
+      onChanged?.();
+    } catch (error) {
+      toast(error.message, "error");
+    } finally {
+      setBusy(button, false);
+    }
+  });
+
+  await load();
+}
+
 function renderHistory(history) {
   return `
     <section data-panel="7" class="tab-panel" hidden>
@@ -1161,6 +1522,7 @@ function wireActions(body, data, ctx, modal, onChanged) {
 
   if (can(PERMISSIONS.reportsGenerate)) {
     buttons.push('<button class="btn" data-report>Descargar reporte PDF</button>');
+    buttons.push('<button class="btn" data-package>Paquete de evidencia</button>');
   }
   if (can(PERMISSIONS.reportsSend)) {
     buttons.push('<button class="btn" data-email>Enviar por correo</button>');
@@ -1191,6 +1553,19 @@ function wireActions(body, data, ctx, modal, onChanged) {
       const blob = await api.cases.report(data.id);
       downloadBlob(blob, `${data.id}.pdf`);
       toast("Reporte PDF generado.", "ok");
+    } catch (error) {
+      toast(error.message, "error");
+    } finally {
+      setBusy(button, false);
+    }
+  });
+  host.querySelector("[data-package]")?.addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    setBusy(button, true);
+    try {
+      const blob = await api.cases.package(data.id);
+      downloadBlob(blob, `${data.id}-paquete.zip`);
+      toast("Paquete de evidencia generado.", "ok");
     } catch (error) {
       toast(error.message, "error");
     } finally {

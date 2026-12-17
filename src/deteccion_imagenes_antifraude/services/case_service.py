@@ -14,6 +14,7 @@ historial auditable con actor, fecha y motivo.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from ..domain.clock import to_iso, utc_now
@@ -22,6 +23,7 @@ from ..domain.errors import (
     ConflictError,
     NotFoundError,
     PermissionDeniedError,
+    PlatformError,
     ValidationError,
 )
 from ..domain.models import AuditEvent, Case, CaseNote, User
@@ -42,6 +44,7 @@ MAX_NOTE_LENGTH = 2000
 SIMILARITY_THRESHOLD = 0.9
 SIMILAR_LIMIT = 5
 MAX_SIMILAR_LIMIT = 20
+MAX_BULK_CASES = 50
 
 
 class CaseService:
@@ -509,6 +512,88 @@ class CaseService:
 
     def export(self, query: CaseQuery) -> list[Case]:
         return self._repository.iter_all(query)
+
+    # ------------------------------------------------------------- en lote
+    def bulk_assign(
+        self,
+        case_ids: list[str],
+        email: str,
+        actor: User,
+        *,
+        ip_address: str | None = None,
+        user_agent: str | None = None,
+    ) -> dict[str, Any]:
+        """Asigna un responsable a varios casos y devuelve el resultado por caso."""
+        return self._bulk(
+            case_ids,
+            lambda case_id: self.assign(
+                case_id,
+                email,
+                actor,
+                ip_address=ip_address,
+                user_agent=user_agent,
+            ),
+        )
+
+    def bulk_change_risk(
+        self,
+        case_ids: list[str],
+        risk: str,
+        actor: User,
+        *,
+        reason: str = "",
+        ip_address: str | None = None,
+        user_agent: str | None = None,
+    ) -> dict[str, Any]:
+        """Ajusta la prioridad de varios casos."""
+        return self._bulk(
+            case_ids,
+            lambda case_id: self.change_risk(
+                case_id,
+                risk,
+                actor,
+                reason=reason,
+                ip_address=ip_address,
+                user_agent=user_agent,
+            ),
+        )
+
+    def _bulk(self, case_ids: list[str], operation: Callable[[str], Case]) -> dict[str, Any]:
+        unique = list(dict.fromkeys(case_ids))
+        if not unique:
+            raise ValidationError("selecciona al menos un caso")
+        if len(unique) > MAX_BULK_CASES:
+            raise ValidationError(f"maximo {MAX_BULK_CASES} casos por operacion")
+        results: list[dict[str, Any]] = []
+        for case_id in unique:
+            try:
+                case = operation(case_id)
+            except PlatformError as exc:
+                results.append(
+                    {
+                        "case_id": case_id,
+                        "ok": False,
+                        "error": exc.message,
+                        "code": exc.code,
+                    }
+                )
+            else:
+                results.append(
+                    {
+                        "case_id": case_id,
+                        "ok": True,
+                        "status": case.status.value,
+                        "risk_level": case.risk_level.value,
+                        "assigned_to": case.assigned_to,
+                    }
+                )
+        succeeded = sum(1 for item in results if item["ok"])
+        return {
+            "results": results,
+            "total": len(results),
+            "succeeded": succeeded,
+            "failed": len(results) - succeeded,
+        }
 
     # ------------------------------------------------------------ internos
     def _reopen(

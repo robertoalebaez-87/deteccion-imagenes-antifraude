@@ -34,6 +34,7 @@ def capabilities(
 ) -> CapabilitiesResponse:
     email = container.reports.capabilities()
     settings = container.settings
+    threshold = container.analytics.threshold_summary()
     return CapabilitiesResponse(
         detectors=container.detection.capabilities,
         email_configured=bool(email["email_configured"]),
@@ -43,4 +44,7 @@ def capabilities(
         risk_levels=[risk.value for risk in RiskLevel],
         max_upload_bytes=settings.max_upload_bytes,
         max_batch_files=settings.max_batch_files,
+        threshold=threshold["active"],
+        frozen_threshold=threshold["frozen"],
+        threshold_consistent=threshold["consistent"],
     )

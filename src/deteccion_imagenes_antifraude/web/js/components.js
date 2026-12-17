@@ -454,6 +454,7 @@ export const PERMISSIONS = {
   dashboardRead: "dashboard:read",
   exportRun: "export:run",
   usersManage: "users:manage",
+  watchlistManage: "watchlist:manage",
 };
 
 /* ---------------------------------------------------------- mapa de calor */

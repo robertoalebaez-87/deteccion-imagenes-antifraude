@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import io
+import logging
 import secrets
 import tempfile
+import threading
 import time
 import warnings
 from collections.abc import Callable
@@ -28,6 +30,7 @@ from ..entities import Configuration, EvaluationOutcome
 from ..explain import build_case_explanation
 from ..heatmap import summarize_activation
 from ..inference import evaluate_and_audit, saliency_overlay
+from ..inference import warm_up as warm_up_model
 from ..infrastructure.storage import CaseStorage
 from ..perceptual import perceptual_hash
 from ..repositories.case_repository import CaseRepository
@@ -37,6 +40,9 @@ from .case_service import CaseService
 from .detection_service import DetectionService
 from .forensics_service import analyze_forensics
 from .metadata_service import analyze_metadata
+from .watchlist_service import WatchlistService, watchlist_signal
+
+_LOGGER = logging.getLogger(__name__)
 
 _ALLOWED_TYPES = frozenset({"image/jpeg", "image/png", "image/webp", "image/jpg"})
 _ALLOWED_SUFFIXES = frozenset({".jpg", ".jpeg", ".png", ".webp"})
@@ -64,6 +70,7 @@ class AnalysisService:
         saliency: Saliency | None = None,
         metadata_analyzer: Callable[[Path], dict[str, Any]] = analyze_metadata,
         forensics_analyzer: Callable[[Path], dict[str, Any]] = analyze_forensics,
+        watchlist: WatchlistService | None = None,
         config_loader: Callable[[], Configuration] = load_config,
     ) -> None:
         self._settings = settings
@@ -76,7 +83,22 @@ class AnalysisService:
         self._saliency = saliency or saliency_overlay
         self._metadata_analyzer = metadata_analyzer
         self._forensics_analyzer = forensics_analyzer
+        self._watchlist = watchlist
         self._config_loader = config_loader
+
+    def warm_up(self) -> None:
+        """Precarga el modelo local en segundo plano si se usa el motor real.
+
+        No hace nada cuando las pruebas inyectan un evaluador o una saliencia
+        dobles: evita cargar TensorFlow/PyTorch y el modelo real en la suite.
+        """
+        if self._evaluator is not evaluate_and_audit or self._saliency is not saliency_overlay:
+            return
+        threading.Thread(
+            target=_warm_up_quietly,
+            name="antifraude-warmup",
+            daemon=True,
+        ).start()
 
     def analyze(
         self,
@@ -103,6 +125,16 @@ class AnalysisService:
         responsible = self._resolve_responsible(assigned_to, actor)
         image_hash = hashlib.sha256(payload).hexdigest()
         phash = _perceptual_hash(payload)
+        watchlist_matches = (
+            self._watchlist.check(
+                image_hash=image_hash,
+                perceptual_hash=phash,
+                source_url=source_url,
+                emails=[actor.email, responsible.email],
+            )
+            if self._watchlist is not None
+            else []
+        )
         if not confirm_duplicate:
             self._ensure_not_duplicate(image_hash)
         config = self._config_loader()
@@ -116,9 +148,13 @@ class AnalysisService:
             temporary.write(payload)
             temp_path = Path(temporary.name)
         try:
+            # La saliencia corre primero: su pasada con gradiente deja la
+            # prediccion lista para que el evaluador no repita el forward.
+            heatmap = self._saliency(temp_path)
             outcome = self._evaluator(temp_path, config)
             evaluation = outcome.evaluation
-            heatmap = self._saliency(temp_path) if evaluation.source == "local" else None
+            if evaluation.source != "local":
+                heatmap = None
             metadata = self._metadata_analyzer(temp_path)
             forensics = self._forensics_analyzer(temp_path)
             detections = self._detection.evaluate(
@@ -127,6 +163,8 @@ class AnalysisService:
                 metadata=metadata,
                 forensics=forensics,
             )
+            if watchlist_matches:
+                detections["watchlist"] = watchlist_signal(watchlist_matches)
             explanation = build_case_explanation(
                 evaluation,
                 metadata=metadata,
@@ -194,6 +232,11 @@ class AnalysisService:
             except Exception:
                 self._storage.delete(resolved_id)
                 raise
+            if watchlist_matches:
+                try:
+                    self._watchlist.record_hits(resolved_id, watchlist_matches)
+                except Exception:
+                    _LOGGER.exception("No se pudieron registrar las coincidencias de vigilancia")
             return {
                 "case": created.as_detail(),
                 "record": {**record, "audit_line": outcome.audit_line, "case_id": resolved_id},
@@ -291,6 +334,14 @@ class AnalysisService:
             if not self._case_repository.exists(candidate):
                 return candidate
         return f"{base}-{secrets.token_hex(2).upper()}"
+
+
+def _warm_up_quietly() -> None:
+    """Precalienta el modelo sin tumbar el hilo si el entorno no lo permite."""
+    try:
+        warm_up_model()
+    except Exception:
+        return
 
 
 def _ensure_reasonable_pixels(payload: bytes) -> None:

@@ -8,6 +8,7 @@ import {
   chartCard,
   emptyChart,
   filtersToQuery,
+  heatLabelColor,
   kpiCard,
   mountApex,
   mountEChart,
@@ -105,10 +106,14 @@ function modelHtml(data, drift) {
         subtitle: "Tasa Fake observada frente al score medio de cada tramo.",
         className: "bi-span-6",
       })}
+      ${modelSourceTable(data.by_source || [])}
+      ${reviewerTable(data.reviewers || [], data.reviewer_summary || {})}
+      ${frozenCard(data.frozen || {})}
       <article class="card bi-span-6">
         <div class="card__head"><div><h2>Lectura de calidad</h2>
           <p class="muted">Qué significan estas métricas para la operación.</p></div></div>
         <div class="card__body">
+          ${qualityLine(data.calibration_quality || {}, data.uncertainty || {})}
           ${(data.insights || [])
             .map(
               (text) => `
@@ -131,6 +136,162 @@ function modelHtml(data, drift) {
       </article>
     </section>
   `;
+}
+
+function modelSourceTable(items) {
+  if (!items.length) {
+    return `
+      <article class="card bi-span-6">
+        <div class="card__head"><div><h2>Desempeño por fuente</h2>
+          <p class="muted">Aún no hay decisiones humanas para separar local y externo.</p></div></div>
+      </article>`;
+  }
+  return `
+    <article class="card bi-span-6">
+      <div class="card__head"><div><h2>Desempeño por fuente</h2>
+        <p class="muted">El modelo local y el respaldo externo pueden tener distribuciones distintas.</p></div></div>
+      <div class="card__body table-wrap">
+        <table class="table table-sm">
+          <thead><tr><th>Fuente</th><th class="text-end">n</th><th class="text-end">Acuerdo</th>
+            <th class="text-end">Precisión</th><th class="text-end">Recall</th>
+            <th class="text-end">Especificidad</th></tr></thead>
+          <tbody>
+            ${items
+              .map(
+                (item) => `
+              <tr>
+                <td>${esc(item.label || item.source)}</td>
+                <td class="text-end">${fmtNumber(item.total)}</td>
+                <td class="text-end">${fmtPct(item.metrics.agreement_rate)}</td>
+                <td class="text-end">${fmtPct(item.metrics.precision)}</td>
+                <td class="text-end">${fmtPct(item.metrics.recall)}</td>
+                <td class="text-end">${fmtPct(item.metrics.specificity)}</td>
+              </tr>`,
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>
+    </article>`;
+}
+
+function reviewerTable(items, summary) {
+  if (!items.length) {
+    return `
+      <article class="card bi-span-6">
+        <div class="card__head"><div><h2>Calidad de la referencia humana</h2>
+          <p class="muted">Aparecerá cuando los analistas cierren casos con decisión Real/Fake.</p></div></div>
+      </article>`;
+  }
+  return `
+    <article class="card bi-span-6">
+      <div class="card__head">
+        <div><h2>Calidad de la referencia humana</h2>
+          <p class="muted">El modelo solo prioriza: la decisión del revisor es la referencia.
+            Kappa descuenta el acuerdo esperado por azar.</p></div>
+        <span class="badge badge--${summary.small_sample ? "warning" : "ok"}">
+          ${summary.small_sample ? "Muestra pequeña" : "Muestra suficiente"}
+        </span>
+      </div>
+      <div class="card__body table-wrap">
+        <table class="table table-sm">
+          <thead><tr><th>Revisor</th><th class="text-end">n</th><th class="text-end">Acuerdo</th>
+            <th class="text-end">Kappa</th><th class="text-end">Anula</th>
+            <th class="text-end">Fake</th><th class="text-end">Baja conf.</th>
+            <th class="text-end">Auditoría</th><th class="text-end">Decisión</th></tr></thead>
+          <tbody>
+            ${items
+              .map(
+                (item) => `
+              <tr>
+                <td title="${esc(item.email)}">${esc(item.name)}</td>
+                <td class="text-end">${fmtNumber(item.labeled)}</td>
+                <td class="text-end">${fmtPct(item.agreement_rate)}</td>
+                <td class="text-end">${item.kappa === null ? "—" : Number(item.kappa).toFixed(2)}</td>
+                <td class="text-end">${fmtNumber(item.overrides)}</td>
+                <td class="text-end">${fmtPct(item.fake_rate)}</td>
+                <td class="text-end">${fmtNumber(item.low_confidence)}</td>
+                <td class="text-end">${
+                  item.audit_confirmation_rate === null
+                    ? "—"
+                    : `${fmtNumber(item.confirmed)}/${fmtNumber(item.confirmed + item.rejected)}`
+                }</td>
+                <td class="text-end">${
+                  item.avg_decision_seconds === null
+                    ? "—"
+                    : `${Math.max(1, Math.round(item.avg_decision_seconds / 60))} min`
+                }</td>
+              </tr>`,
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>
+    </article>`;
+}
+
+function qualityLine(quality, uncertainty) {
+  const parts = [];
+  if (quality.labeled) {
+    parts.push(`ECE ${Number(quality.ece || 0).toFixed(3)}`);
+    if (quality.brier !== null && quality.brier !== undefined) {
+      parts.push(`Brier ${Number(quality.brier).toFixed(3)}`);
+    }
+  }
+  const accuracy = uncertainty.metrics?.accuracy;
+  if (accuracy) {
+    parts.push(`Exactitud IC 95 % ${fmtPct(accuracy[0])}–${fmtPct(accuracy[1])}`);
+  }
+  if (!parts.length) {
+    return "";
+  }
+  return `<p class="muted" style="margin:0 0 10px">${esc(parts.join(" · "))}</p>`;
+}
+
+function frozenCard(frozen) {
+  if (!frozen.available) {
+    return `
+      <article class="card bi-span-6">
+        <div class="card__head"><div><h2>Evaluación congelada (test)</h2>
+          <p class="muted">No publicada todavía. El arnés está en scripts/evaluate.py y el umbral en config/threshold.yaml.</p></div></div>
+      </article>`;
+  }
+  const matrix = frozen.confusion_matrix || {};
+  const badge =
+    frozen.conclusive === false
+      ? '<span class="badge badge--warning">Muestra insuficiente</span>'
+      : `<span class="badge badge--${frozen.feasible ? "ok" : "warning"}">${
+          frozen.feasible ? "Factible" : "No factible"
+        }</span>`;
+  const caveat =
+    frozen.conclusive === false
+      ? `<p class="muted" style="margin-top:10px">n = ${fmtNumber(
+          frozen.sample_size,
+        )} &lt; ${fmtNumber(
+          frozen.minimum_sample,
+        )}: los porcentajes son anecdóticos. No los uses para afirmar desempeño del modelo.</p>`
+      : "";
+  return `
+    <article class="card bi-span-6">
+      <div class="card__head">
+        <div><h2>Evaluación congelada (test)</h2>
+          <p class="muted">Umbral ${fmtNumber(frozen.threshold)} · calibrado en ${esc(
+            frozen.calibrated_on || "-",
+          )} · ${fmtNumber(frozen.total)} casos</p></div>
+        ${badge}
+      </div>
+      <div class="card__body grid grid--two">
+        <p><span class="muted">Recall Fake</span><br /><b>${fmtPct(frozen.recall_fake)}</b></p>
+        <p><span class="muted">FPR Real</span><br /><b>${fmtPct(frozen.fpr_real)}</b></p>
+        <p><span class="muted">Exactitud</span><br /><b>${fmtPct(frozen.accuracy)}</b></p>
+        <p><span class="muted">Matriz</span><br /><b>TP ${fmtNumber(
+          matrix.true_positive,
+        )} · FP ${fmtNumber(matrix.false_positive)} · FN ${fmtNumber(
+          matrix.false_negative,
+        )} · TN ${fmtNumber(matrix.true_negative)}</b></p>
+      </div>
+      ${caveat}
+    </article>`;
 }
 
 function driftCard(drift) {
@@ -171,9 +332,15 @@ function driftCard(drift) {
 async function paintModel(body, data) {
   const theme = palette();
   const matrix = data.confusion.matrix;
+  const matrixMax = Math.max(1, ...matrix.values.flat());
   const dataPoints = [];
   matrix.values.forEach((row, y) => {
-    row.forEach((value, x) => dataPoints.push([x, y, value]));
+    row.forEach((value, x) =>
+      dataPoints.push({
+        value: [x, y, value],
+        label: { color: heatLabelColor(value, matrixMax, theme) },
+      }),
+    );
   });
   await mountEChart(body.querySelector(".bi-span-6 [data-chart]"), {
     ...baseChartOption(),
@@ -204,7 +371,7 @@ async function paintModel(body, data) {
     },
     visualMap: {
       min: 0,
-      max: Math.max(1, ...dataPoints.map((point) => point[2])),
+      max: matrixMax,
       show: false,
       inRange: {
         color: theme.dark ? ["#232936", "#6d3441", "#e06678"] : ["#f4efe4", "#d9a29f", "#8b1a28"],
@@ -255,14 +422,32 @@ async function paintModel(body, data) {
       },
     ],
     {
-      margin: { l: 46, r: 14, t: 12, b: 42 },
+      margin: { l: 8, r: 14, t: 26, b: 8 },
       paper_bgcolor: "rgba(0,0,0,0)",
       plot_bgcolor: "rgba(0,0,0,0)",
       font: { color: theme.inkSoft, size: 10 },
-      xaxis: { title: "Score medio", range: [0, 1], gridcolor: theme.line, color: theme.muted },
-      yaxis: { title: "Tasa Fake", range: [0, 1], gridcolor: theme.line, color: theme.muted },
-      legend: { orientation: "h", y: 1.14 },
+      hoverlabel: {
+        bgcolor: theme.surface,
+        bordercolor: theme.line,
+        font: { color: theme.ink, size: 11 },
+      },
+      xaxis: {
+        title: "Score medio",
+        range: [0, 1],
+        gridcolor: theme.line,
+        color: theme.muted,
+        automargin: true,
+      },
+      yaxis: {
+        title: "Tasa Fake",
+        range: [0, 1],
+        gridcolor: theme.line,
+        color: theme.muted,
+        automargin: true,
+      },
+      legend: { orientation: "h", y: 1.16, font: { color: theme.inkSoft } },
     },
+    { displayModeBar: false },
   );
 }
 
@@ -485,6 +670,7 @@ async function paintTrends(body, data, period) {
       type: "category",
       data: labels,
       axisLine: { lineStyle: { color: theme.line } },
+      axisTick: { show: false },
       axisLabel: { color: theme.muted, fontSize: 9, hideOverlap: true },
     },
     yAxis: {
@@ -558,10 +744,20 @@ async function paintTrends(body, data, period) {
     },
     xaxis: {
       categories: deltas.map(([key]) => deltaLabel(key)),
-      labels: { style: { fontSize: "10px" } },
+      labels: {
+        style: { fontSize: "10px", colors: [theme.inkSoft] },
+        hideOverlap: true,
+        trim: true,
+      },
     },
+    yaxis: { labels: { style: { colors: [theme.muted] } } },
     grid: { borderColor: theme.line, strokeDashArray: 3 },
-    dataLabels: { enabled: true, formatter: (value) => `${value}%`, style: { fontSize: "10px" } },
+    dataLabels: {
+      enabled: true,
+      formatter: (value) => `${value}%`,
+      style: { fontSize: "10px", colors: [theme.inkSoft] },
+      offsetX: 4,
+    },
     tooltip: { theme: theme.dark ? "dark" : "light" },
   });
 
@@ -572,7 +768,8 @@ async function paintTrends(body, data, period) {
       type: "category",
       data: series.map((row) => bucketLabel(row.bucket, period)),
       axisLine: { lineStyle: { color: theme.line } },
-      axisLabel: { color: theme.muted, fontSize: 10 },
+      axisTick: { show: false },
+      axisLabel: { color: theme.muted, fontSize: 10, hideOverlap: true },
     },
     yAxis: {
       type: "value",
@@ -770,7 +967,7 @@ async function paintTimeline(body, data) {
 async function paintActionBars(host, actions, theme) {
   await mountEChart(host, {
     ...baseChartOption(),
-    grid: { left: 140, right: 24, top: 16, bottom: 30, containLabel: true },
+    grid: { left: 8, right: 16, top: 8, bottom: 8, containLabel: true },
     xAxis: {
       type: "value",
       splitLine: { lineStyle: { color: theme.line, type: "dashed" } },
@@ -779,7 +976,8 @@ async function paintActionBars(host, actions, theme) {
     yAxis: {
       type: "category",
       data: actions.map((row) => row.label || row.key),
-      axisLabel: { color: theme.inkSoft, fontSize: 10 },
+      axisLabel: { color: theme.inkSoft, fontSize: 10, width: 120, overflow: "truncate" },
+      axisTick: { show: false },
       axisLine: { lineStyle: { color: theme.line } },
     },
     series: [
@@ -816,9 +1014,10 @@ async function paintHourlyActivity(host, byHour, theme) {
     },
     xaxis: {
       categories: Array.from({ length: 24 }, (_, hour) => `${String(hour).padStart(2, "0")}h`),
-      labels: { style: { fontSize: "9px" }, hideOverlap: true },
+      labels: { style: { fontSize: "9px", colors: [theme.muted] }, hideOverlap: true },
       tickAmount: 8,
     },
+    yaxis: { labels: { style: { colors: [theme.muted] } } },
     grid: { borderColor: theme.line, strokeDashArray: 3 },
     tooltip: { theme: theme.dark ? "dark" : "light" },
   });

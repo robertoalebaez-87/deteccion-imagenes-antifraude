@@ -20,6 +20,8 @@ DATASET ?= data/raw
 PROCESSED ?= data/processed
 MANIFEST ?= data/splits_manifest.json
 SCORES ?=
+SCORES_OUT ?= data/scores.json
+SCORES_ARGS ?=
 THRESHOLD ?= config/threshold.yaml
 REPORT ?= reports/test_frozen.json
 SPLIT_ARGS ?=
@@ -34,7 +36,7 @@ IMPORT_OUTPUT ?= data/raw
 IMPORT_MANIFEST ?= data/import_manifest.jsonl
 
 .DEFAULT_GOAL := help
-.PHONY: help install dev pre-commit-install pre-commit lint format format-check test test-e2e shots check build clean run serve serve-dev dataset import-dataset evaluate
+.PHONY: help install dev pre-commit-install pre-commit lint format format-check test test-e2e shots check build clean run serve serve-dev dataset import-dataset scores evaluate
 
 help: ## Muestra esta ayuda
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
@@ -88,6 +90,9 @@ dataset: ## Estandariza y divide Real/Fake en val/test (make dataset DATASET=dat
 import-dataset: ## Importa un dataset externo (make import-dataset REAL=... FAKE=... SOURCE=...)
 	@test -n "$(REAL)" -a -n "$(FAKE)" -a -n "$(SOURCE)" || { printf 'Faltan REAL/FAKE/SOURCE. Ej.: make import-dataset REAL=datos/real FAKE=datos/fake SOURCE=cifake\n' >&2; exit 2; }
 	uv run python scripts/import_dataset.py --real-dir "$(REAL)" --fake-dir "$(FAKE)" --source "$(SOURCE)" --output "$(IMPORT_OUTPUT)" --manifest "$(IMPORT_MANIFEST)" $(IMPORT_ARGS)
+
+scores: ## Calcula scores.json desde el manifiesto (make scores SCORES_OUT=data/scores.json)
+	uv run python scripts/score_manifest.py --manifest "$(MANIFEST)" --output "$(SCORES_OUT)" $(SCORES_ARGS)
 
 evaluate: ## Calibra el umbral en val y evalua test (make evaluate SCORES=data/scores.json)
 	@test -n "$(SCORES)" || { printf 'Falta SCORES: JSON sha256 -> score. Ej.: make evaluate SCORES=data/scores.json\n' >&2; exit 2; }

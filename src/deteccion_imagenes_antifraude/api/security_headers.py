@@ -47,6 +47,9 @@ def apply_security_headers(message: Message, *, path: str, hsts: bool = False) -
         headers.setdefault("Content-Security-Policy", SPA_CSP)
     if path.startswith(_API_PREFIXES) and "cache-control" not in headers:
         headers["Cache-Control"] = "no-store"
+    if path.startswith("/static/") and "cache-control" not in headers:
+        # Revalida con ETag: un despliegue no deja JS/CSS viejo en el navegador.
+        headers["Cache-Control"] = "no-cache"
 
 
 class SecurityHeadersMiddleware:

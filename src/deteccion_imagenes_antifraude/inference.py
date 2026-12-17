@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import contextlib
 import os
+import threading
+from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -17,8 +19,32 @@ from .maas import MaasClient, MaasTimeoutError
 from .scoring import score_from_probabilities, softmax
 
 LOCAL_MODEL_NAME = "king1oo1/deepfake-model"
+#: Revision fijada para que el mismo binario produzca el mismo score.
+DEFAULT_MODEL_REVISION = "d0bb73205003d6b4c5a312d071e12304ef819111"
+
+_model_revision = DEFAULT_MODEL_REVISION
+
+
+def configure_model_revision(revision: str | None) -> None:
+    """Fija la revision del modelo usada por las siguientes cargas."""
+    global _model_revision
+    _model_revision = (revision or "").strip() or DEFAULT_MODEL_REVISION
+
+
+def model_revision() -> str:
+    """Devuelve la revision configurada (util para pruebas y trazabilidad)."""
+    return _model_revision
+
 
 _LOCAL_CACHE: tuple[object, object] | None = None
+_LOAD_LOCK = threading.Lock()
+# Serializa el uso del modelo: Grad-CAM modifica gradientes compartidos.
+_INFERENCE_LOCK = threading.RLock()
+
+# Reutiliza la pasada con gradiente de Grad-CAM para la prediccion del caso.
+_PREDICTION_CACHE: OrderedDict[tuple[str, int, int], Prediction] = OrderedDict()
+_PREDICTION_LOCK = threading.Lock()
+_PREDICTION_CACHE_MAX = 8
 
 LocalPredictor = Callable[[Path], "Prediction"]
 ExternalPredictor = Callable[[Path, str], "Prediction"]
@@ -41,18 +67,79 @@ def _model_version(model: object) -> str:
 
 
 def _load_local_model() -> tuple[object, object]:
+    """Carga el modelo una sola vez; segura ante hilos concurrentes."""
     global _LOCAL_CACHE
-    if _LOCAL_CACHE is None:
-        from transformers import AutoImageProcessor, AutoModelForImageClassification
+    with _LOAD_LOCK:
+        if _LOCAL_CACHE is None:
+            from transformers import AutoImageProcessor, AutoModelForImageClassification
 
-        processor = AutoImageProcessor.from_pretrained(LOCAL_MODEL_NAME)
-        model = AutoModelForImageClassification.from_pretrained(LOCAL_MODEL_NAME)
-        model.eval()
-        _LOCAL_CACHE = (processor, model)
-    return _LOCAL_CACHE
+            processor = AutoImageProcessor.from_pretrained(
+                LOCAL_MODEL_NAME, revision=_model_revision
+            )
+            model = AutoModelForImageClassification.from_pretrained(
+                LOCAL_MODEL_NAME, revision=_model_revision
+            )
+            model.eval()
+            _LOCAL_CACHE = (processor, model)
+        return _LOCAL_CACHE
+
+
+def warm_up() -> None:
+    """Carga el modelo y hace una inferencia minima fuera de la ruta critica."""
+    import torch
+    from PIL import Image
+
+    processor, model = _load_local_model()
+    dummy = Image.new("RGB", (64, 64), (0, 0, 0))
+    inputs = processor(images=dummy, return_tensors="pt")
+    with _INFERENCE_LOCK, torch.inference_mode():
+        model(**inputs)
+
+
+def _prediction_key(image_path: Path) -> tuple[str, int, int] | None:
+    """Identidad barata del archivo para no reutilizar una prediccion vieja."""
+    try:
+        stat = Path(image_path).stat()
+    except OSError:
+        return None
+    return (str(Path(image_path).resolve()), stat.st_mtime_ns, stat.st_size)
+
+
+def _remember_prediction(image_path: Path, prediction: Prediction) -> None:
+    """Guarda la prediccion de la pasada de saliencia para reutilizarla."""
+    key = _prediction_key(image_path)
+    if key is None:
+        return
+    with _PREDICTION_LOCK:
+        _PREDICTION_CACHE[key] = prediction
+        _PREDICTION_CACHE.move_to_end(key)
+        while len(_PREDICTION_CACHE) > _PREDICTION_CACHE_MAX:
+            _PREDICTION_CACHE.popitem(last=False)
+
+
+def _take_prediction(image_path: Path) -> Prediction | None:
+    """Recupera (y consume) la prediccion cacheada para este archivo."""
+    key = _prediction_key(image_path)
+    if key is None:
+        return None
+    with _PREDICTION_LOCK:
+        return _PREDICTION_CACHE.pop(key, None)
+
+
+def _prediction_from_logits(model: object, logits: object) -> Prediction:
+    """Construye la prediccion a partir de los logits ya calculados."""
+    values = logits.detach().tolist()  # type: ignore[attr-defined]
+    id2label = {
+        int(key): str(value)
+        for key, value in model.config.id2label.items()  # type: ignore[attr-defined]
+    }
+    return Prediction(tuple(softmax(values)), id2label, _model_version(model), "local")
 
 
 def _predict_local(image_path: Path) -> Prediction:
+    cached = _take_prediction(image_path)
+    if cached is not None:
+        return cached
     import torch
     from PIL import Image
 
@@ -60,7 +147,7 @@ def _predict_local(image_path: Path) -> Prediction:
     with Image.open(image_path) as image:
         rgb = image.convert("RGB")
     inputs = processor(images=rgb, return_tensors="pt")
-    with torch.no_grad():
+    with _INFERENCE_LOCK, torch.inference_mode():
         logits = model(**inputs).logits[0].tolist()
     id2label = {int(key): str(value) for key, value in model.config.id2label.items()}
     return Prediction(tuple(softmax(logits)), id2label, _model_version(model), "local")
@@ -191,11 +278,13 @@ def _gradient_overlay(image_path: Path) -> str | None:
         pixels = inputs["pixel_values"].detach().requires_grad_(True)
         inputs["pixel_values"] = pixels
 
-        model.zero_grad(set_to_none=True)
-        with torch.enable_grad():
-            logits = model(**inputs).logits[0]
-            target = int(torch.argmax(logits))
-            logits[target].backward()
+        with _INFERENCE_LOCK:
+            model.zero_grad(set_to_none=True)
+            with torch.enable_grad():
+                logits = model(**inputs).logits[0]
+                target = int(torch.argmax(logits))
+                logits[target].backward()
+            _remember_prediction(image_path, _prediction_from_logits(model, logits))
 
         grads = pixels.grad
         if grads is None:
@@ -232,11 +321,13 @@ def _gradcam_overlay(image_path: Path) -> str | None:
     handle = layers[-1].register_forward_hook(capture)
     try:
         inputs = processor(images=rgb, return_tensors="pt")
-        model.zero_grad(set_to_none=True)
-        with torch.enable_grad():
-            logits = model(**inputs).logits[0]
-            target = int(torch.argmax(logits))
-            logits[target].backward()
+        with _INFERENCE_LOCK:
+            model.zero_grad(set_to_none=True)
+            with torch.enable_grad():
+                logits = model(**inputs).logits[0]
+                target = int(torch.argmax(logits))
+                logits[target].backward()
+            _remember_prediction(image_path, _prediction_from_logits(model, logits))
         activation = captured.get("activation")
         if activation is None or activation.grad is None:
             return None
@@ -265,23 +356,33 @@ def _gradcam_overlay(image_path: Path) -> str | None:
 
 
 def _heatmap_data_url(heat: object, rgb: object) -> str:
-    """Interpola el calor al tamano real, lo colorea y compone el PNG."""
+    """Interpola el calor, lo colorea y compone el PNG final.
+
+    El lienzo se reduce a 1024 px de ancho antes de colorear y componer: el
+    resultado es el mismo que escalar al final, pero evita procesar imagenes de
+    decenas de megapixeles. La compresion usa un nivel rapido porque el PNG se
+    guarda y se incrusta como data URL en la misma peticion.
+    """
     import base64
     import io
 
     import numpy as np
     from PIL import Image
 
+    rgb = rgb.convert("RGB")
+    if rgb.width > 1024:
+        ratio = 1024 / rgb.width
+        rgb = rgb.resize(
+            (1024, max(1, round(rgb.height * ratio))),
+            Image.Resampling.LANCZOS,
+        )
     heat_img = Image.fromarray(np.asarray(heat, dtype=np.float32), mode="F").resize(
         rgb.size, Image.Resampling.BILINEAR
     )
     tint = colorize_saliency(np.asarray(heat_img, dtype=np.float32))
     overlay = Image.alpha_composite(rgb.convert("RGBA"), Image.fromarray(tint, "RGBA"))
-    if overlay.width > 1024:
-        ratio = 1024 / overlay.width
-        overlay = overlay.resize((1024, max(1, round(overlay.height * ratio))))
     buffer = io.BytesIO()
-    overlay.save(buffer, format="PNG", optimize=True)
+    overlay.save(buffer, format="PNG", compress_level=3)
     encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
     return f"data:image/png;base64,{encoded}"
 

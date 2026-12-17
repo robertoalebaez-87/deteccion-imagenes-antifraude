@@ -11,9 +11,13 @@ humana registrada en el caso.
 
 from __future__ import annotations
 
+import json
 import math
+import random
 import statistics
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from ..domain.clock import to_iso, utc_now
@@ -47,6 +51,9 @@ RISK_COLORS = {
 }
 RESULT_COLORS = {"fake": "#a97c25", "real": "#2f6b4f"}
 
+#: Minimo de casos para que las metricas de un split sean concluyentes.
+MINIMUM_METRIC_SAMPLE = 30
+
 
 class AnalyticsService:
     """Casos de uso de analitica avanzada sobre casos y auditoria."""
@@ -56,10 +63,15 @@ class AnalyticsService:
         repository: AnalyticsRepository,
         cases: CaseRepository,
         settings: Settings,
+        *,
+        threshold_provider: Callable[[], float] | None = None,
     ) -> None:
         self._repository = repository
         self._cases = cases
         self._settings = settings
+        # Fuente unica del umbral operativo (config/threshold.yaml en la app);
+        # las pruebas pueden inyectar un proveedor determinista.
+        self._threshold_provider = threshold_provider or (lambda: 0.5)
 
     # ------------------------------------------------------------- filtros
     def filters(
@@ -361,7 +373,13 @@ class AnalyticsService:
         total_cases = _int(self._repository.totals(filters).get("total"))
 
         metrics = confusion["metrics"]
+        reviewers = _reviewers_payload(self._repository.reviewers(filters))
+        uncertainty = _bootstrap_intervals(labels)
+        calibration_quality = _calibration_quality(calibration, labels)
         insights = _model_insights(metrics, total, total_cases, calibration)
+        insights += _uncertainty_insights(uncertainty)
+        insights += _calibration_quality_insights(calibration_quality)
+        insights += _reviewer_insights(reviewers)
         return {
             "generated_at": to_iso(utc_now()),
             "filters": _filter_payload(filters),
@@ -372,7 +390,13 @@ class AnalyticsService:
                 "heatmaps": coverage,
             },
             "confusion": confusion,
+            "by_source": _confusion_by_source(labels),
             "calibration": _calibration_payload(calibration),
+            "calibration_quality": calibration_quality,
+            "uncertainty": uncertainty,
+            "reviewers": reviewers,
+            "reviewer_summary": _reviewer_summary(reviewers),
+            "frozen": _frozen_report(),
             "disagreements": self._summaries_by_ids(disagreement_ids),
             "low_confidence": self._summaries_by_ids(low_confidence_ids),
             "insights": insights,
@@ -475,9 +499,20 @@ class AnalyticsService:
         cases = self._cases.iter_all(_case_query(filters, page_size=10_000))
         return [_case_row(case) for case in cases]
 
+    def frozen_report(self) -> dict[str, Any]:
+        """Evaluacion congelada publicada o su ausencia declarada."""
+        return _frozen_report()
+
+    def threshold_summary(self) -> dict[str, Any]:
+        """Umbral operativo frente al del reporte congelado."""
+        return threshold_summary(self._threshold(), _frozen_report())
+
     # ------------------------------------------------------------ internos
     def _threshold(self) -> float:
-        return 0.5
+        try:
+            return float(self._threshold_provider())
+        except (TypeError, ValueError):
+            return 0.5
 
     def _summaries(
         self,
@@ -753,6 +788,292 @@ def _confusion(labels: list[dict[str, Any]]) -> dict[str, Any]:
             "agreement_rate": accuracy,
             "error_rate": _rate(fp + fn, total),
         },
+    }
+
+
+def _confusion_by_source(labels: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Metricas supervisadas separadas por origen de la inferencia."""
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for row in labels:
+        source = str(row.get("source") or "local")
+        grouped.setdefault(source, []).append(row)
+    payload: list[dict[str, Any]] = []
+    for source, rows in sorted(grouped.items()):
+        result = _confusion(rows)
+        payload.append(
+            {
+                "source": source,
+                "label": "Externo (MaaS)" if source == "external" else "Local",
+                "total": result["total"],
+                "matrix": result["matrix"],
+                "metrics": result["metrics"],
+            }
+        )
+    return payload
+
+
+def _percentile(values: list[float], fraction: float) -> float:
+    ordered = sorted(values)
+    if not ordered:
+        return 0.0
+    index = min(len(ordered) - 1, max(0, round(fraction * (len(ordered) - 1))))
+    return ordered[index]
+
+
+def _bootstrap_intervals(
+    labels: list[dict[str, Any]],
+    *,
+    iterations: int = 500,
+    seed: int = 20261213,
+) -> dict[str, Any]:
+    """Intervalo de confianza percentil para metricas binarias.
+
+    Con pocos casos las métricas puntuales engañan; el intervalo hace visible
+    la incertidumbre. Es determinista (semilla fija) para que el tablero no
+    cambie entre consultas idénticas.
+    """
+    pairs = [
+        (str(row.get("result") or ""), str(row.get("decision") or ""))
+        for row in labels
+        if str(row.get("result") or "") in {"real", "fake"}
+        and str(row.get("decision") or "") in {"real", "fake"}
+    ]
+    if len(pairs) < 5:
+        return {
+            "method": "bootstrap percentil",
+            "iterations": 0,
+            "level": 0.95,
+            "metrics": {},
+            "insufficient": True,
+        }
+    rng = random.Random(seed)
+    samples: dict[str, list[float]] = {"accuracy": [], "recall": [], "precision": [], "fpr": []}
+    total = len(pairs)
+    for _ in range(iterations):
+        draw = [pairs[rng.randrange(total)] for _ in range(total)]
+        tp = sum(1 for result, decision in draw if result == "fake" and decision == "fake")
+        fp = sum(1 for result, decision in draw if result == "real" and decision == "fake")
+        fn = sum(1 for result, decision in draw if result == "fake" and decision == "real")
+        tn = sum(1 for result, decision in draw if result == "real" and decision == "real")
+        samples["accuracy"].append((tp + tn) / total)
+        samples["recall"].append(tp / (tp + fn) if tp + fn else 0.0)
+        samples["precision"].append(tp / (tp + fp) if tp + fp else 0.0)
+        samples["fpr"].append(fp / (fp + tn) if fp + tn else 0.0)
+    return {
+        "method": "bootstrap percentil",
+        "iterations": iterations,
+        "level": 0.95,
+        "metrics": {
+            key: [round(_percentile(values, 0.025), 4), round(_percentile(values, 0.975), 4)]
+            for key, values in samples.items()
+        },
+        "insufficient": False,
+    }
+
+
+def _calibration_quality(
+    calibration: list[dict[str, Any]], labels: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """ECE (error de calibracion esperado) y Brier del score."""
+    total = sum(_int(row.get("total")) for row in calibration)
+    ece = 0.0
+    if total:
+        ece = sum(
+            _int(row.get("total"))
+            / total
+            * abs(float(row.get("fake_rate") or 0.0) - float(row.get("mean_score") or 0.0))
+            for row in calibration
+        )
+    errors: list[float] = []
+    for row in labels:
+        decision = str(row.get("decision") or "")
+        if decision not in {"real", "fake"}:
+            continue
+        try:
+            score = float(row.get("score") or 0.0)
+        except (TypeError, ValueError):
+            continue
+        target = 1.0 if decision == "fake" else 0.0
+        errors.append((score - target) ** 2)
+    return {
+        "ece": round(ece, 4),
+        "brier": round(statistics.fmean(errors), 4) if errors else None,
+        "bins": len(calibration),
+        "labeled": len(errors),
+    }
+
+
+def _kappa(agreement: int, total: int, human_fake: int, model_fake: int) -> float | None:
+    """Kappa de Cohen entre el modelo y el revisor (variables binarias)."""
+    if not total:
+        return None
+    observed = agreement / total
+    human = human_fake / total
+    model = model_fake / total
+    expected = human * model + (1 - human) * (1 - model)
+    if expected >= 1:
+        return None
+    return round((observed - expected) / (1 - expected), 4)
+
+
+def _reviewers_payload(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Normaliza los agregados por revisor y calcula su acuerdo corregido."""
+    payload: list[dict[str, Any]] = []
+    for row in rows:
+        labeled = _int(row.get("labeled"))
+        agreement = _int(row.get("agreement"))
+        confirmed = _int(row.get("confirmed"))
+        rejected = _int(row.get("rejected"))
+        audited = confirmed + rejected
+        payload.append(
+            {
+                "email": str(row.get("email") or ""),
+                "name": str(row.get("name") or row.get("email") or ""),
+                "labeled": labeled,
+                "agreement": agreement,
+                "agreement_rate": _rate(agreement, labeled),
+                "overrides": _int(row.get("overrides")),
+                "override_rate": _rate(_int(row.get("overrides")), labeled),
+                "kappa": _kappa(
+                    agreement,
+                    labeled,
+                    _int(row.get("fake")),
+                    _int(row.get("model_fake")),
+                ),
+                "fake_rate": _rate(_int(row.get("fake")), labeled),
+                "model_fake_rate": _rate(_int(row.get("model_fake")), labeled),
+                "low_confidence": _int(row.get("low_confidence")),
+                "low_confidence_rate": _rate(_int(row.get("low_confidence")), labeled),
+                "mean_score": _round(row.get("mean_score")),
+                "mean_override_score": _round(row.get("mean_override_score")),
+                "confirmed": confirmed,
+                "rejected": rejected,
+                "pending": _int(row.get("pending")),
+                "audit_confirmation_rate": _rate(confirmed, audited) if audited else None,
+                "avg_decision_seconds": _round(row.get("avg_decision_seconds")),
+            }
+        )
+    return payload
+
+
+def _reviewer_summary(reviewers: list[dict[str, Any]]) -> dict[str, Any]:
+    labeled = sum(item["labeled"] for item in reviewers)
+    agreement = sum(item["agreement"] for item in reviewers)
+    kappas = [item["kappa"] for item in reviewers if item["kappa"] is not None]
+    return {
+        "reviewers": len(reviewers),
+        "labeled": labeled,
+        "agreement_rate": _rate(agreement, labeled),
+        "mean_kappa": round(statistics.fmean(kappas), 4) if kappas else None,
+        "overrides": sum(item["overrides"] for item in reviewers),
+        "min_reliable_sample": 30,
+        "small_sample": labeled < 30,
+    }
+
+
+def _uncertainty_insights(uncertainty: dict[str, Any]) -> list[str]:
+    metrics = uncertainty.get("metrics") or {}
+    if uncertainty.get("insufficient") or not metrics:
+        return []
+    accuracy = metrics.get("accuracy") or [0.0, 0.0]
+    recall = metrics.get("recall") or [0.0, 0.0]
+    return [
+        f"IC 95 % (bootstrap): exactitud {accuracy[0] * 100:.0f}-{accuracy[1] * 100:.0f} %, "
+        f"exhaustividad Fake {recall[0] * 100:.0f}-{recall[1] * 100:.0f} %. Un rango amplio "
+        "significa que aún no se pueden sacar conclusiones firmes."
+    ]
+
+
+def _calibration_quality_insights(quality: dict[str, Any]) -> list[str]:
+    ece = quality.get("ece")
+    if ece is None or not quality.get("labeled"):
+        return []
+    if ece >= 0.15:
+        return [
+            f"ECE {ece:.2f}: el score está descalibrado; no interpretes 0.8 como "
+            "80 % de probabilidad de Fake, solo como prioridad de revisión."
+        ]
+    return []
+
+
+def _reviewer_insights(reviewers: list[dict[str, Any]]) -> list[str]:
+    if not reviewers:
+        return []
+    total = sum(item["labeled"] for item in reviewers)
+    if total < 30:
+        return [
+            f"Solo hay {total} decisiones humanas: la comparación entre revisores "
+            "todavía no es fiable (se recomiendan 30 o más por revisor)."
+        ]
+    insights: list[str] = []
+    for item in reviewers:
+        if item["labeled"] >= 10 and item["agreement_rate"] < 0.5:
+            insights.append(
+                f"{item['name']} coincide con el modelo en "
+                f"{item['agreement_rate'] * 100:.0f} % de {item['labeled']} casos: "
+                "conviene revisar sus criterios o su calibración."
+            )
+        if item["labeled"] >= 10 and item["low_confidence_rate"] >= 0.5:
+            insights.append(
+                f"{item['name']} decidió sobre {item['low_confidence']} casos de baja "
+                "confianza; verifica que el detalle del caso se haya revisado."
+            )
+    return insights
+
+
+def _frozen_report() -> dict[str, Any]:
+    """Lee la evaluacion congelada si fue publicada; nunca la inventa."""
+    path = Path("reports/test_frozen.json")
+    if not path.is_file():
+        return {"available": False, "path": path.as_posix()}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"available": False, "path": path.as_posix(), "error": "ilegible"}
+    test = data.get("test") if isinstance(data.get("test"), dict) else {}
+    required = {"total", "recall_fake", "fpr_real", "accuracy", "confusion_matrix"}
+    if not isinstance(data, dict) or not required <= set(test):
+        return {"available": False, "path": path.as_posix(), "error": "esquema invalido"}
+    total = _int(test.get("total"))
+    return {
+        "available": True,
+        "path": path.as_posix(),
+        "threshold": data.get("threshold"),
+        "calibrated_on": data.get("calibrated_on"),
+        "target_recall": data.get("target_recall"),
+        "max_fpr": data.get("max_fpr"),
+        "feasible": data.get("feasible"),
+        "total": total,
+        "sample_size": total,
+        "minimum_sample": MINIMUM_METRIC_SAMPLE,
+        # Con pocas muestras el porcentaje es anecdota, no desempeno medido.
+        "conclusive": total >= MINIMUM_METRIC_SAMPLE,
+        "recall_fake": test.get("recall_fake"),
+        "fpr_real": test.get("fpr_real"),
+        "accuracy": test.get("accuracy"),
+        "confusion_matrix": test.get("confusion_matrix"),
+    }
+
+
+def threshold_summary(active: float, frozen: dict[str, Any]) -> dict[str, Any]:
+    """Compara el umbral operativo con el congelado y resume su consistencia.
+
+    Devuelve ``consistent=None`` cuando no hay reporte congelado legible: la
+    ausencia de evidencia no se interpreta como coincidencia.
+    """
+    frozen_threshold: float | None = None
+    if frozen.get("available"):
+        try:
+            frozen_threshold = float(frozen.get("threshold"))
+        except (TypeError, ValueError):
+            frozen_threshold = None
+    consistent: bool | None = None
+    if frozen_threshold is not None:
+        consistent = abs(frozen_threshold - float(active)) < 1e-6
+    return {
+        "active": round(float(active), 4),
+        "frozen": round(frozen_threshold, 6) if frozen_threshold is not None else None,
+        "consistent": consistent,
     }
 
 

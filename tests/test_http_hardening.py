@@ -85,6 +85,11 @@ def _login(client: TestClient) -> None:
         "/api/auth/login", json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD}
     )
     assert response.status_code == 200, response.text
+    client.headers["x-csrf-token"] = client.cookies.get("antifraude_csrf", "")
+    container = client.app.state.container
+    with container.database.connect() as connection:
+        connection.execute("UPDATE users SET must_change_password = 0")
+        connection.commit()
 
 
 # --------------------------------------------------------------- cabeceras
@@ -144,6 +149,8 @@ def test_capabilities_publish_ingest_limits(client: TestClient) -> None:
 
     assert body["max_upload_bytes"] == MAX_UPLOAD_BYTES
     assert body["max_batch_files"] == 20
+    assert 0.0 <= body["threshold"] <= 1.0
+    assert body["threshold_source"] == "config/threshold.yaml"
 
 
 def test_upload_over_limit_is_rejected_with_server_message(client: TestClient) -> None:
@@ -254,3 +261,22 @@ def test_case_image_is_private_and_not_sniffable(client: TestClient) -> None:
     assert image.headers["content-type"].startswith("image/")
     assert image.headers["cache-control"].startswith("private")
     assert image.headers["x-content-type-options"] == "nosniff"
+
+
+def test_hosts_permitidos_y_docs_desactivables(tmp_path: Path) -> None:
+    # Arrange
+    app = _app(_settings(tmp_path, trusted_hosts=("permitido.test",), docs_enabled=False))
+
+    # Act / Assert
+    with TestClient(app) as client:
+        assert client.get("/api/health", headers={"host": "permitido.test"}).status_code == 200
+        assert client.get("/api/health", headers={"host": "otro.test"}).status_code == 400
+        docs = client.get("/api/openapi.json", headers={"host": "permitido.test"})
+        assert docs.status_code == 404
+
+
+def test_static_revalida_para_no_servir_codigo_viejo(client: TestClient) -> None:
+    response = client.get("/static/js/api.js")
+
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-cache"

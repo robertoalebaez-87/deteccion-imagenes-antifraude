@@ -6,6 +6,7 @@ import contextlib
 import hashlib
 import json
 import os
+import threading
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
@@ -16,6 +17,8 @@ from .entities import AnalyzedImage, Evaluation
 from .errors import ConfigurationError, InvalidInputError
 
 _FORMAT_BY_PILLOW = {"JPEG": "jpeg", "PNG": "png", "WEBP": "webp"}
+#: Serializa el calculo de la linea y la escritura dentro del proceso.
+_APPEND_LOCK = threading.Lock()
 
 
 def hash_image(path: Path) -> str:
@@ -75,14 +78,15 @@ def append_record(audit_path: Path, evaluation: Evaluation) -> int:
     record = evaluation.as_record()
     try:
         audit_path.parent.mkdir(parents=True, exist_ok=True)
-        complete_lines, has_partial = _line_stats(audit_path)
-        line_number = complete_lines + (2 if has_partial else 1)
-        with audit_path.open("a", encoding="utf-8", newline="\n") as handle:
-            if has_partial:
-                handle.write("\n")
-            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
-            handle.flush()
-            os.fsync(handle.fileno())
+        with _APPEND_LOCK:
+            complete_lines, has_partial = _line_stats(audit_path)
+            line_number = complete_lines + (2 if has_partial else 1)
+            with audit_path.open("a", encoding="utf-8", newline="\n") as handle:
+                if has_partial:
+                    handle.write("\n")
+                handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+                handle.flush()
+                os.fsync(handle.fileno())
         _restrict_permissions(audit_path)
     except OSError as exc:
         raise ConfigurationError(

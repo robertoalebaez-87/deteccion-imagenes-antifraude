@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import shutil
+import tempfile
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
@@ -13,8 +16,15 @@ from ...domain.enums import EvidenceSource
 from ...domain.errors import PlatformError, ValidationError
 from ...domain.models import User
 from ...domain.permissions import ANALYSIS_RUN
+from ...services.analysis_job_service import PendingUpload
 from ..deps import client_meta, get_container, require
-from ..schemas import AnalyzeResponse, BatchAnalysisResponse, UrlPreviewRequest
+from ..schemas import (
+    AnalyzeResponse,
+    BatchAnalysisResponse,
+    BatchJobResponse,
+    BatchJobStatusResponse,
+    UrlPreviewRequest,
+)
 from ..uploads import read_upload
 
 router = APIRouter(prefix="/analyze", tags=["Análisis"])
@@ -110,6 +120,75 @@ async def preview_url(
         media_type=fetched.content_type,
         headers={"Cache-Control": "private, no-store"},
     )
+
+
+@router.post(
+    "/batch/async",
+    response_model=BatchJobResponse,
+    status_code=202,
+    summary="Analizar un lote en segundo plano",
+    description=(
+        "Guarda las imagenes, crea un lote y lo procesa en un hilo. Consulta el "
+        "progreso en /api/analyze/jobs/{job_id}."
+    ),
+)
+async def analyze_batch_async(
+    images: Annotated[list[UploadFile], File(description="Imagenes del lote")],
+    request: Request,
+    assigned_to: Annotated[str | None, Form()] = None,
+    tau: Annotated[float | None, Form()] = None,
+    user: User = Depends(require(ANALYSIS_RUN)),
+    container: Container = Depends(get_container),
+) -> BatchJobResponse:
+    if not images:
+        raise ValidationError("no se recibio ninguna imagen")
+    if len(images) > container.settings.max_batch_files:
+        raise ValidationError(f"maximo {container.settings.max_batch_files} imagenes por lote")
+    if tau is not None and not 0.0 <= tau <= 1.0:
+        raise ValidationError("tau debe estar en [0, 1]")
+
+    work_dir = Path(tempfile.mkdtemp(prefix="antifraude_job_"))
+    uploads: list[PendingUpload] = []
+    try:
+        for index, upload in enumerate(images):
+            payload = await read_upload(upload, container.settings.max_upload_bytes)
+            destination = work_dir / f"{index:02d}.bin"
+            destination.write_bytes(payload)
+            uploads.append(
+                PendingUpload(
+                    filename=upload.filename or destination.name,
+                    content_type=upload.content_type or "",
+                    path=destination,
+                )
+            )
+    except Exception:
+        shutil.rmtree(work_dir, ignore_errors=True)
+        raise
+
+    ip, agent = client_meta(request)
+    job = container.jobs.start(
+        uploads,
+        work_dir=work_dir,
+        actor=user,
+        assigned_to=assigned_to,
+        tau=tau,
+        ip_address=ip,
+        user_agent=agent,
+    )
+    return BatchJobResponse(**job.as_dict())
+
+
+@router.get(
+    "/jobs/{job_id}",
+    response_model=BatchJobStatusResponse,
+    summary="Estado de un lote asincrono",
+)
+def batch_job_status(
+    job_id: str,
+    user: User = Depends(require(ANALYSIS_RUN)),
+    container: Container = Depends(get_container),
+) -> BatchJobStatusResponse:
+    return BatchJobStatusResponse(**container.jobs.status(job_id, user))
 
 
 @router.post(

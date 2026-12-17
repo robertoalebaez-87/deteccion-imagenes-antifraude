@@ -195,6 +195,16 @@ def image_server_url() -> Iterator[str]:
 def login(client: TestClient, email: str = ADMIN_EMAIL, password: str = ADMIN_PASSWORD) -> None:
     response = client.post("/api/auth/login", json={"email": email, "password": password})
     assert response.status_code == 200, response.text
+    # Las pruebas simulan cuentas ya incorporadas: el bloqueo por contraseña
+    # temporal tiene su propia prueba.
+    container = client.app.state.container
+    with container.database.connect() as connection:
+        connection.execute(
+            "UPDATE users SET must_change_password = 0 WHERE email = ?",
+            (email.lower(),),
+        )
+        connection.commit()
+    client.headers["x-csrf-token"] = client.cookies.get("antifraude_csrf", "")
 
 
 def create_user(
@@ -250,6 +260,27 @@ def test_health_is_public(client: TestClient) -> None:
     response = client.get("/api/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
+
+
+def test_request_id_se_registra_y_devuelve(client: TestClient, caplog) -> None:
+    import json
+    import logging
+
+    # Arrange / Act
+    with caplog.at_level(logging.INFO, logger="antifraude.http"):
+        response = client.get("/api/health")
+
+    # Assert
+    request_id = response.headers.get("x-request-id")
+    assert request_id
+    entries = [
+        json.loads(record.message) for record in caplog.records if record.name == "antifraude.http"
+    ]
+    entry = next(item for item in entries if item["request_id"] == request_id)
+    assert entry["method"] == "GET"
+    assert entry["path"] == "/api/health"
+    assert entry["status"] == 200
+    assert entry["duration_ms"] >= 0
 
 
 def test_openapi_exposes_documented_routes(client: TestClient) -> None:
@@ -347,6 +378,100 @@ def test_login_sets_cookie_and_returns_permissions(client: TestClient) -> None:
     me = client.get("/api/auth/me")
     assert me.status_code == 200
     assert me.json()["email"] == ADMIN_EMAIL
+
+
+def test_password_temporal_bloquea_operaciones(client: TestClient) -> None:
+    # Arrange
+    login(client)
+    container = client.app.state.container
+    with container.database.connect() as connection:
+        connection.execute(
+            "UPDATE users SET must_change_password = 1 WHERE email = ?",
+            (ADMIN_EMAIL,),
+        )
+        connection.commit()
+
+    # Act
+    blocked = client.get("/api/cases")
+    profile = client.get("/api/auth/me")
+
+    # Assert
+    assert blocked.status_code == 403
+    assert "contrasena temporal" in blocked.json()["error"]
+    assert profile.status_code == 200
+
+
+def test_logout_revoca_el_token(client: TestClient) -> None:
+    login_response = client.post(
+        "/api/auth/login?issue_token=true",
+        json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD},
+    )
+    token = login_response.json()["access_token"]
+    assert token
+
+    logout_response = client.post(
+        "/api/auth/logout",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    reused = client.get(
+        "/api/auth/me",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert logout_response.status_code == 200
+    assert reused.status_code == 401
+
+
+def test_post_sin_token_csrf_se_rechaza(client: TestClient) -> None:
+    # Arrange: login directo, sin el helper que configura la cabecera.
+    client.post(
+        "/api/auth/login",
+        json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD},
+    )
+
+    # Act
+    sin_token = client.post("/api/auth/logout")
+    con_token = client.post(
+        "/api/auth/logout",
+        headers={"x-csrf-token": client.cookies.get("antifraude_csrf", "")},
+    )
+
+    # Assert
+    assert sin_token.status_code == 403
+    assert con_token.status_code == 200
+
+
+def test_sesion_sin_cookie_csrf_se_regenera(client: TestClient) -> None:
+    # Arrange: simula una sesion creada antes de existir la cookie CSRF.
+    login(client)
+    client.cookies.delete("antifraude_csrf")
+
+    # Act: una carga segura vuelve a emitir la cookie.
+    client.get("/api/auth/me")
+    token = client.cookies.get("antifraude_csrf")
+    client.headers["x-csrf-token"] = token
+    logout = client.post("/api/auth/logout")
+
+    # Assert
+    assert token
+    assert logout.status_code == 200
+
+
+def test_post_con_origen_ajeno_se_rechaza(client: TestClient) -> None:
+    login(client)
+
+    ajeno = client.post(
+        "/api/auth/logout",
+        headers={"Origin": "https://malicioso.example"},
+    )
+    propio = client.post(
+        "/api/auth/logout",
+        headers={"Origin": "http://testserver"},
+    )
+
+    assert ajeno.status_code == 403
+    assert ajeno.json()["error"] == "origen no permitido"
+    assert propio.status_code == 200
 
 
 def test_seed_admin_password_can_be_changed(client: TestClient) -> None:
@@ -1279,8 +1404,18 @@ def test_analytics_endpoints_and_executive_exports(client: TestClient) -> None:
     assert risk.json()["matrix"]["cells"]
 
     assert model.status_code == 200, model.text
-    assert model.json()["confusion"]["total"] == 1
-    assert model.json()["confusion"]["metrics"]["agreement_rate"] == 1.0
+    model_body = model.json()
+    assert model_body["confusion"]["total"] == 1
+    assert model_body["confusion"]["metrics"]["agreement_rate"] == 1.0
+    assert model_body["by_source"][0]["total"] == 1
+    assert model_body["by_source"][0]["source"] in {"local", "external"}
+    assert isinstance(model_body["frozen"]["available"], bool)
+    assert model_body["reviewers"][0]["labeled"] == 1
+    assert model_body["reviewers"][0]["agreement_rate"] == 1.0
+    assert model_body["reviewer_summary"]["reviewers"] == 1
+    assert model_body["reviewer_summary"]["small_sample"] is True
+    assert model_body["calibration_quality"]["labeled"] == 1
+    assert model_body["uncertainty"]["insufficient"] is True
 
     assert audit.status_code == 200, audit.text
     assert audit.json()["total"] >= 1
@@ -1322,6 +1457,391 @@ def test_analytics_rejects_invalid_filters(client: TestClient) -> None:
     # Assert
     assert inverted.status_code == 422
     assert invalid_risk.status_code == 422
+
+
+def test_purga_elimina_evidencia_vencida_y_audita(client: TestClient) -> None:
+    # Arrange: un caso real con evidencia en disco y fecha muy antigua.
+    login(client)
+    case_id = analyze(client)["case"]["id"]
+    container = client.app.state.container
+    case = container.cases_repository.get(case_id)
+    assert case is not None and case.original_path
+    evidence = container.storage.resolve(case.original_path)
+    assert evidence is not None and evidence.is_file()
+    with container.database.connect() as connection:
+        connection.execute(
+            "UPDATE cases SET created_at = ?, retention_days = ? WHERE id = ?",
+            ("2020-01-01T00:00:00+00:00", 1, case_id),
+        )
+        connection.commit()
+
+    from deteccion_imagenes_antifraude.services.retention_service import RetentionService
+
+    service = RetentionService(container.cases_repository, container.storage, container.audit)
+
+    # Act
+    preview = service.purge(apply=False)
+    applied = service.purge(apply=True)
+
+    # Assert
+    assert any(item.case_id == case_id for item in preview.candidates)
+    assert applied.purged == 1
+    assert not evidence.exists()
+    purged = container.cases_repository.get(case_id)
+    assert purged is not None and purged.original_path is None
+    assert any(event.action == "case.purged" for event in container.audit.for_case(case_id))
+    assert service.purge(apply=True).purged == 0
+
+
+def test_feedback_del_analista_se_guarda_y_audita(client: TestClient) -> None:
+    # Arrange
+    login(client)
+    case_id = analyze(client)["case"]["id"]
+    empty = client.get(f"/api/cases/{case_id}/feedback")
+    assert empty.status_code == 200
+    assert empty.json()["available"] is False
+
+    # Act
+    saved = client.post(
+        f"/api/cases/{case_id}/feedback",
+        json={
+            "agreement": "disagree",
+            "final_label": "real",
+            "reason": "El documento y la tipografia son consistentes.",
+        },
+    )
+    invalid = client.post(
+        f"/api/cases/{case_id}/feedback",
+        json={"agreement": "disagree", "final_label": None, "reason": "corto"},
+    )
+
+    # Assert
+    assert saved.status_code == 200
+    assert saved.json()["agreement"] == "disagree"
+    current = client.get(f"/api/cases/{case_id}/feedback").json()
+    assert current["available"] is True
+    assert current["final_label"] == "real"
+    assert invalid.status_code == 422
+    history = client.get(f"/api/cases/{case_id}/audit").json()
+    assert any(event["action"] == "case.feedback_recorded" for event in history)
+
+
+def test_paquete_de_evidencia_y_codigo_de_verificacion(client: TestClient) -> None:
+    import io
+    import json
+    import zipfile
+
+    # Arrange
+    login(client)
+    case_id = analyze(client)["case"]["id"]
+    verified = client.get(f"/api/cases/{case_id}/verify")
+    assert verified.status_code == 200
+    code = verified.json()["code"]
+    assert len(code) == 16
+
+    # Act
+    package = client.get(f"/api/cases/{case_id}/package")
+
+    # Assert
+    assert package.status_code == 200
+    assert package.headers["content-type"] == "application/zip"
+    with zipfile.ZipFile(io.BytesIO(package.content)) as archive:
+        names = set(archive.namelist())
+        assert {"manifest.json", "metadata.json", "report.pdf"} <= names
+        manifest = json.loads(archive.read("manifest.json"))
+        assert manifest["verification_code"] == code
+        for name, digest in manifest["files"].items():
+            assert hashlib.sha256(archive.read(name)).hexdigest() == digest
+
+
+def test_watchlist_marca_coincidencias_en_el_caso(client: TestClient) -> None:
+    # Arrange
+    login(client)
+    digest = hashlib.sha256(_image_bytes()).hexdigest()
+    created = client.post(
+        "/api/watchlist",
+        json={"entry_type": "hash", "value": digest, "label": "Evidencia conocida"},
+    )
+    assert created.status_code == 201
+
+    # Act
+    data = analyze(client)
+
+    # Assert
+    case = data["case"]
+    assert case["detections"]["watchlist"]["alarming"] is True
+    detail = client.get(f"/api/cases/{case['id']}").json()
+    assert detail["watchlist_hits"][0]["value"] == digest
+    assert detail["watchlist_hits"][0]["label"] == "Evidencia conocida"
+
+
+def test_watchlist_crud_y_permisos(client: TestClient) -> None:
+    # Arrange
+    login(client)
+    created = client.post(
+        "/api/watchlist",
+        json={"entry_type": "domain", "value": "https://www.ejemplo.test/x", "label": "Origen"},
+    )
+    assert created.status_code == 201
+    entry = created.json()
+    assert entry["value"] == "ejemplo.test"
+
+    # Act
+    duplicate = client.post(
+        "/api/watchlist",
+        json={"entry_type": "domain", "value": "ejemplo.test"},
+    )
+    updated = client.patch(f"/api/watchlist/{entry['id']}", json={"active": False})
+    _team(client)
+    _switch(client, ANALYST)
+    forbidden = client.get("/api/watchlist")
+
+    # Assert
+    assert duplicate.status_code == 409, duplicate.text
+    assert updated.status_code == 200
+    assert updated.json()["active"] is False
+    assert forbidden.status_code == 403
+
+
+def test_acciones_masivas_reportan_resultado_por_caso(client: TestClient) -> None:
+    # Arrange
+    login(client)
+    _team(client)
+    first = analyze(client, assigned_to=ANALYST)["case"]["id"]
+    second = analyze(
+        client,
+        name="patron.png",
+        assigned_to=ANALYST,
+        payload=_pattern_image_bytes(),
+    )["case"]["id"]
+
+    # Act
+    assigned = client.post(
+        "/api/cases/bulk/assign",
+        json={"case_ids": [first, second, "C-20260101-NOEXISTE-0001"], "email": SUPERVISOR},
+    )
+    risk = client.post(
+        "/api/cases/bulk/risk",
+        json={
+            "case_ids": [first, second],
+            "risk_level": "medium",
+            "reason": "Lote de prueba",
+        },
+    )
+
+    # Assert
+    assert assigned.status_code == 200, assigned.text
+    body = assigned.json()
+    assert body["total"] == 3
+    assert body["succeeded"] == 2
+    assert body["failed"] == 1
+    assert client.get(f"/api/cases/{first}").json()["assigned_to"] == SUPERVISOR
+    assert risk.status_code == 200, risk.text
+    assert risk.json()["succeeded"] == 2
+    assert client.get(f"/api/cases/{first}").json()["risk_level"] == "medium"
+
+
+def test_mfa_activa_login_y_codigos_de_recuperacion(client: TestClient) -> None:
+    from deteccion_imagenes_antifraude.infrastructure.totp import totp
+
+    # Arrange: activa MFA desde una sesión ya establecida.
+    login(client)
+    setup = client.post("/api/auth/mfa/setup")
+    assert setup.status_code == 200
+    secret = setup.json()["secret"]
+    enabled = client.post("/api/auth/mfa/enable", json={"code": totp(secret)})
+    assert enabled.status_code == 200
+    codes = enabled.json()["recovery_codes"]
+    assert len(codes) == 8
+    client.post("/api/auth/logout")
+
+    # Act / Assert: sin código no hay sesión; con TOTP o recuperación sí.
+    missing = client.post(
+        "/api/auth/login",
+        json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD},
+    )
+    assert missing.status_code == 401
+
+    with_totp = client.post(
+        "/api/auth/login",
+        json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD, "otp": totp(secret)},
+    )
+    assert with_totp.status_code == 200
+    client.headers["x-csrf-token"] = client.cookies.get("antifraude_csrf", "")
+    client.post("/api/auth/logout")
+
+    with_recovery = client.post(
+        "/api/auth/login",
+        json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD, "otp": codes[0]},
+    )
+    assert with_recovery.status_code == 200
+    client.headers["x-csrf-token"] = client.cookies.get("antifraude_csrf", "")
+
+    # Desactiva MFA y vuelve al login simple.
+    disabled = client.post(
+        "/api/auth/mfa/disable",
+        json={"password": ADMIN_PASSWORD, "code": totp(secret)},
+    )
+    assert disabled.status_code == 200
+    client.post("/api/auth/logout")
+    simple = client.post(
+        "/api/auth/login",
+        json={"email": ADMIN_EMAIL, "password": ADMIN_PASSWORD},
+    )
+    assert simple.status_code == 200
+
+
+def test_vincula_y_desvincula_casos(client: TestClient) -> None:
+    # Arrange
+    login(client)
+    _team(client)
+    first = analyze(client, assigned_to=ANALYST)["case"]["id"]
+    second = analyze(
+        client,
+        name="patron.png",
+        assigned_to=ANALYST,
+        payload=_pattern_image_bytes(),
+    )["case"]["id"]
+
+    # Act
+    linked = client.post(
+        f"/api/cases/{first}/links",
+        json={"linked_case_id": second, "reason": "Misma campaña de fraude"},
+    )
+    duplicate = client.post(
+        f"/api/cases/{first}/links",
+        json={"linked_case_id": second},
+    )
+    self_link = client.post(
+        f"/api/cases/{first}/links",
+        json={"linked_case_id": first},
+    )
+    reverse = client.get(f"/api/cases/{second}/links")
+    removed = client.delete(f"/api/cases/{first}/links/{second}")
+
+    # Assert
+    assert linked.status_code == 201, linked.text
+    assert linked.json()[0]["case_id"] == second
+    assert duplicate.status_code == 409
+    assert self_link.status_code == 422
+    assert reverse.status_code == 200
+    assert reverse.json()[0]["case_id"] == first
+    assert reverse.json()[0]["direction"] == "in"
+    assert removed.status_code == 204
+    assert client.get(f"/api/cases/{first}/links").json() == []
+    history = client.get(f"/api/cases/{first}/audit").json()
+    actions = {event["action"] for event in history}
+    assert {"case.linked", "case.unlinked"} <= actions
+
+
+def test_exportacion_siem_es_incremental(client: TestClient) -> None:
+    import json
+
+    # Arrange
+    login(client)
+
+    # Act
+    first = client.get("/api/audit/siem?since_id=0&limit=5")
+
+    # Assert
+    assert first.status_code == 200
+    assert first.headers["content-type"].startswith("application/x-ndjson")
+    events = [json.loads(line) for line in first.text.splitlines() if line]
+    assert events
+    ids = [event["id"] for event in events]
+    assert ids == sorted(ids)
+    last = ids[-1]
+    second = client.get(f"/api/audit/siem?since_id={last}&limit=5")
+    assert second.status_code == 200
+    newer = [json.loads(line)["id"] for line in second.text.splitlines() if line]
+    assert all(identifier > last for identifier in newer)
+
+
+def test_revision_ortografica_sugiere_sin_modificar(client: TestClient) -> None:
+    # Arrange
+    login(client)
+
+    # Act
+    response = client.post("/api/spelling/check", json={"text": "holaa equipo"})
+
+    # Assert
+    assert response.status_code == 200
+    suggestions = response.json()["suggestions"]
+    assert suggestions[0]["word"] == "holaa"
+    assert "hola" in suggestions[0]["suggestions"]
+
+
+def test_revision_ortografica_requiere_sesion_y_limite(client: TestClient) -> None:
+    # Sin sesión
+    assert client.post("/api/spelling/check", json={"text": "hola"}).status_code == 401
+    login(client)
+    assert client.post("/api/spelling/check", json={"text": "a" * 2001}).status_code == 422
+
+
+def test_webhooks_crud_y_permisos(client: TestClient) -> None:
+    # Arrange
+    login(client)
+
+    # Act
+
+    created = client.post(
+        "/api/webhooks",
+        json={
+            "url": "https://siem.example/hook",
+            "secret": "secreto-de-prueba-1234567890",
+            "description": "SIEM",
+            "events": ["case.created"],
+        },
+    )
+    entry = created.json()
+    listed = client.get("/api/webhooks")
+    updated = client.patch(f"/api/webhooks/{entry['id']}", json={"active": False})
+    _team(client)
+    _switch(client, ANALYST)
+    forbidden = client.get("/api/webhooks")
+
+    # Assert
+    assert created.status_code == 201, created.text
+    assert "secret" not in entry
+    assert listed.status_code == 200 and len(listed.json()) == 1
+    assert updated.status_code == 200 and updated.json()["active"] is False
+    assert forbidden.status_code == 403
+
+
+def test_lote_asincrono_procesa_y_reporta(client: TestClient) -> None:
+    import time
+
+    # Arrange
+    login(client)
+    started = client.post(
+        "/api/analyze/batch/async",
+        files=[
+            ("images", ("uno.jpg", _image_bytes(), "image/jpeg")),
+            ("images", ("dos.jpg", _pattern_image_bytes(), "image/jpeg")),
+            ("images", ("malo.jpg", b"no es imagen", "image/jpeg")),
+        ],
+        data={"assigned_to": ADMIN_EMAIL},
+    )
+    assert started.status_code == 202, started.text
+    job_id = started.json()["job_id"]
+
+    # Act: espera acotada del worker
+    deadline = time.monotonic() + 30
+    body = {}
+    while time.monotonic() < deadline:
+        response = client.get(f"/api/analyze/jobs/{job_id}")
+        assert response.status_code == 200, response.text
+        body = response.json()
+        if body["status"] in {"completed", "failed"}:
+            break
+        time.sleep(0.1)
+
+    # Assert
+    assert body["status"] == "completed"
+    assert body["total"] == 3
+    assert body["succeeded"] == 2
+    assert body["failed"] == 1
+    assert [item["status"] for item in body["items"]].count("ok") == 2
 
 
 # ---------------------------------------------------------------------- IA
@@ -1381,10 +1901,12 @@ def test_v1_health_contract(client: TestClient) -> None:
 
 
 def test_v1_predict_contract_delgado(client: TestClient) -> None:
+
     # Arrange
     login(client)
 
     # Act
+
     response = client.post(
         "/api/v1/predict",
         files={"image": ("foto.jpg", _image_bytes(), "image/jpeg")},

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from ..domain.clock import utc_now
@@ -26,7 +26,15 @@ from ..infrastructure.security import (
     validate_password_strength,
     verify_password,
 )
+from ..infrastructure.totp import (
+    generate_recovery_codes,
+    generate_secret,
+    hash_recovery_code,
+    provisioning_uri,
+    verify_totp,
+)
 from ..repositories.login_attempt_repository import LoginAttemptRepository
+from ..repositories.token_repository import TokenRepository
 from ..repositories.user_repository import UserRepository
 from ..settings import Settings
 from .audit_service import AuditService
@@ -56,11 +64,13 @@ class AuthService:
     def __init__(
         self,
         repository: UserRepository,
+        tokens: TokenRepository,
         audit: AuditService,
         settings: Settings,
         attempts: LoginAttemptRepository,
     ) -> None:
         self._repository = repository
+        self._tokens = tokens
         self._audit = audit
         self._settings = settings
         self._attempts = attempts
@@ -98,10 +108,11 @@ class AuthService:
         email: str,
         password: str,
         *,
+        otp: str | None = None,
         ip_address: str | None = None,
         user_agent: str | None = None,
     ) -> Session:
-        """Autentica credenciales y emite un JWT."""
+        """Autentica credenciales (y segundo factor) y emite un JWT."""
         normalized = email.strip().lower()
         self._check_rate_limit(normalized, ip_address)
         credentials = self._repository.credentials(normalized)
@@ -116,8 +127,12 @@ class AuthService:
         if not user.is_active:
             self._register_failure(normalized, ip_address, user_agent, reason="inactivo")
             raise AuthenticationError("la cuenta esta desactivada")
+        if user.mfa_enabled and not self._verify_mfa(user, otp):
+            self._register_failure(normalized, ip_address, user_agent, reason="mfa")
+            raise AuthenticationError("codigo MFA invalido o ausente")
         self._clear_attempts(normalized, ip_address)
         at = utc_now()
+        self._tokens.purge_expired(at)
         self._repository.mark_login(user.id, at)
         refreshed = self._repository.get_by_id(user.id) or user
         token, expires = create_access_token(
@@ -139,8 +154,11 @@ class AuthService:
         return Session(token=token, expires_at=expires, user=refreshed)
 
     def authenticate(self, token: str) -> User:
-        """Resuelve el usuario de un token vigente."""
+        """Resuelve el usuario de un token vigente y no revocado."""
         payload = decode_access_token(token, self._settings.jwt_secret)
+        jti = str(payload.get("jti") or "")
+        if jti and self._tokens.is_revoked(jti):
+            raise AuthenticationError("sesion revocada")
         user = self._repository.get_by_id(str(payload.get("sub", "")))
         if user is None or not user.is_active:
             raise AuthenticationError("sesion invalida o cuenta desactivada")
@@ -150,9 +168,11 @@ class AuthService:
         self,
         user: User,
         *,
+        token: str | None = None,
         ip_address: str | None = None,
         user_agent: str | None = None,
     ) -> None:
+        self._revoke(token, user)
         self._audit.record(
             AuditAction.AUTH_LOGOUT,
             actor=user,
@@ -160,6 +180,89 @@ class AuthService:
             description=f"Cierre de sesion de {user.email}",
             ip_address=ip_address,
             user_agent=user_agent,
+        )
+
+    # ---------------------------------------------------------------- MFA
+    def setup_mfa(self, user: User) -> dict[str, str]:
+        """Genera un secreto pendiente y la URI para el autenticador."""
+        if user.mfa_enabled:
+            raise ConflictError("la autenticacion en dos pasos ya esta activa")
+        secret = generate_secret()
+        self._repository.set_mfa_secret(user.id, secret)
+        return {
+            "secret": secret,
+            "otpauth_url": provisioning_uri(secret, user.email),
+        }
+
+    def enable_mfa(self, user: User, code: str) -> list[str]:
+        """Confirma el primer codigo y entrega los codigos de recuperacion."""
+        secret = self._repository.mfa_secret(user.id)
+        if not secret:
+            raise ValidationError("inicia la configuracion de MFA antes de confirmar")
+        if not verify_totp(secret, code):
+            raise ValidationError("codigo MFA invalido")
+        self._repository.set_mfa_enabled(user.id, True)
+        codes = generate_recovery_codes()
+        self._repository.replace_recovery_codes(
+            user.id,
+            [hash_recovery_code(code) for code in codes],
+            utc_now(),
+        )
+        self._audit.record(
+            AuditAction.MFA_ENABLED,
+            actor=user,
+            result="ok",
+            description="Autenticacion en dos pasos activada",
+            detail={"recovery_codes": len(codes)},
+        )
+        return codes
+
+    def disable_mfa(self, user: User, password: str, code: str) -> None:
+        """Exige contrasena y segundo factor para desactivar MFA."""
+        credentials = self._repository.credentials(user.email)
+        if credentials is None or not verify_password(password, credentials[1]):
+            raise AuthenticationError("la contrasena actual no es correcta")
+        if not self._verify_mfa(user, code):
+            raise ValidationError("codigo MFA invalido")
+        self._repository.disable_mfa(user.id)
+        self._audit.record(
+            AuditAction.MFA_DISABLED,
+            actor=user,
+            result="ok",
+            description="Autenticacion en dos pasos desactivada",
+        )
+
+    def _verify_mfa(self, user: User, otp: str | None) -> bool:
+        """Valida TOTP o, como respaldo, un codigo de recuperacion."""
+        secret = self._repository.mfa_secret(user.id)
+        if secret and verify_totp(secret, otp or ""):
+            return True
+        if otp:
+            return self._repository.consume_recovery_code(
+                user.id,
+                hash_recovery_code(otp),
+                utc_now(),
+            )
+        return False
+
+    def _revoke(self, token: str | None, user: User) -> None:
+        """Invalida el token actual antes de borrar la cookie."""
+        if not token:
+            return
+        try:
+            payload = decode_access_token(token, self._settings.jwt_secret)
+            jti = str(payload.get("jti") or "")
+            expires = int(payload.get("exp") or 0)
+        except (AuthenticationError, TypeError, ValueError):
+            return
+        if not jti or not expires:
+            return
+        self._tokens.revoke(
+            jti=jti,
+            user_id=user.id,
+            expires_at=datetime.fromtimestamp(expires, tz=UTC),
+            revoked_at=utc_now(),
+            reason="logout",
         )
 
     # ------------------------------------------------------------ contrasena

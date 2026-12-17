@@ -8,10 +8,14 @@ from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 
+import yaml
+
 from .entities import Configuration
 from .errors import ConfigurationError
 
 DEFAULT_CONFIG_PATH = Path(".deteccion/config.toml")
+#: Umbral calibrado por scripts/evaluate.py sobre el split de validacion.
+DEFAULT_THRESHOLD_PATH = Path("config/threshold.yaml")
 
 _TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 
@@ -33,18 +37,40 @@ def load_config(
     path: Path | None = None,
     *,
     environ: Mapping[str, str] | None = None,
+    threshold_path: Path | None = None,
 ) -> Configuration:
     """Construye la configuracion efectiva.
 
-    Precedencia: valores por defecto < archivo TOML < variables de entorno. Los
-    overrides de la CLI se aplican despues, fuera de esta funcion.
+    Precedencia: valores por defecto < umbral calibrado < archivo TOML <
+    variables de entorno. Los overrides de la CLI se aplican despues, fuera de
+    esta funcion.
     """
     env = os.environ if environ is None else environ
     source = DEFAULT_CONFIG_PATH if path is None else path
+    calibrated = DEFAULT_THRESHOLD_PATH if threshold_path is None else threshold_path
     config = Configuration()
+    config = _apply_mapping(config, _read_threshold(calibrated))
     config = _apply_mapping(config, _read_toml(source))
     config = _apply_env(config, env)
     return config
+
+
+def _read_threshold(path: Path) -> dict[str, object]:
+    """Lee el umbral calibrado; ignora metadatos de calibracion."""
+    if not path.is_file():
+        return {}
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError) as exc:
+        raise ConfigurationError(f"no se pudo leer el umbral calibrado: {path}") from exc
+    if not isinstance(data, dict):
+        raise ConfigurationError("el archivo de umbral debe ser un mapa YAML")
+    if "threshold" not in data:
+        return {}
+    try:
+        return {"threshold": float(data["threshold"])}
+    except (TypeError, ValueError) as exc:
+        raise ConfigurationError("el umbral calibrado no es numerico") from exc
 
 
 def _read_toml(path: Path) -> dict[str, object]:

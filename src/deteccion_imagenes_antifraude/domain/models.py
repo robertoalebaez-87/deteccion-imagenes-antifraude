@@ -33,6 +33,7 @@ class User:
     created_at: datetime
     last_login_at: datetime | None = None
     must_change_password: bool = False
+    mfa_enabled: bool = False
 
     def as_public_dict(self) -> dict[str, Any]:
         """Representacion segura (sin hash de contrasena) para la API."""
@@ -46,6 +47,7 @@ class User:
             "created_at": to_iso(self.created_at),
             "last_login_at": to_iso(self.last_login_at),
             "must_change_password": self.must_change_password,
+            "mfa_enabled": self.mfa_enabled,
         }
 
 

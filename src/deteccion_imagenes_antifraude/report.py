@@ -12,7 +12,9 @@ history).
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -86,6 +88,26 @@ def _text(value: object) -> str:
     return raw.encode("latin-1", "replace").decode("latin-1")
 
 
+#: Campos inmutables que identifican la evidencia y el modelo.
+_VERIFICATION_FIELDS = (
+    "case_id",
+    "image_hash",
+    "model_version",
+    "threshold",
+    "audit_line",
+)
+
+
+def verification_code(record: Mapping[str, Any]) -> str:
+    """Codigo corto y reproducible para cotejar un reporte con su caso.
+
+    Se calcula solo con campos inmutables (evidencia, modelo, umbral y linea
+    auditable), de modo que una reapertura o un cambio de decision no lo altera.
+    """
+    payload = "|".join(str(record.get(key, "")) for key in _VERIFICATION_FIELDS)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16].upper()
+
+
 def _human_size(size: object) -> str:
     try:
         value = int(size)
@@ -96,6 +118,31 @@ def _human_size(size: object) -> str:
     if value < 1024 * 1024:
         return f"{value / 1024:.1f} KB"
     return f"{value / (1024 * 1024):.1f} MB"
+
+
+def _stamp(value: object) -> str:
+    """Fecha ISO legible en UTC; si no se puede interpretar se conserva."""
+    raw = str(value or "").strip()
+    if not raw or raw in {"-", "None", "no aplica"}:
+        return "-"
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return raw
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def _fit_text(pdf: ReportPDF, text: object, width: float) -> str:
+    """Recorta un texto para que quepa en ``width`` mm con la fuente actual."""
+    value = _text(text)
+    if pdf.get_string_width(value) <= width:
+        return value
+    suffix = "..."
+    while value and pdf.get_string_width(value + suffix) > width:
+        value = value[:-1]
+    return f"{value}{suffix}" if value else suffix
 
 
 class ReportPDF(FPDF):
@@ -143,7 +190,7 @@ def build_report_pdf(
     _two_column(
         pdf,
         [
-            ("Resultado (tau)", str(record.get("result_label") or record.get("label") or "-")),
+            ("Resultado del modelo", str(record.get("result_label") or record.get("label") or "-")),
             ("Score de sintesis", f"{float(record.get('score', 0)):.4f}"),
             ("Umbral tau", f"{float(record.get('threshold', 0.5)):.2f}"),
             ("Recomendacion", str(record.get("recommendation", "-"))),
@@ -165,13 +212,15 @@ def build_report_pdf(
         pdf,
         [
             ("Tipo de fuente", str(record.get("evidence_source_label") or "Archivo local")),
-            ("URL original", str(record.get("source_url") or "no aplica")),
-            ("Fecha de descarga", str(record.get("downloaded_at") or "no aplica")),
+            ("Fecha de descarga", _stamp(record.get("downloaded_at"))),
             ("Nombre del archivo", str(record.get("image_filename") or "-")),
             ("Tamano", _human_size(record.get("image_size_bytes"))),
             ("Formato", str(record.get("image_format") or "-").upper()),
+            ("Codigo de verificacion", verification_code(record)),
         ],
     )
+    if record.get("source_url"):
+        _hash_line(pdf, "URL original", str(record["source_url"]))
 
     _section(pdf, "Decision humana y validacion")
     _two_column(
@@ -184,8 +233,8 @@ def build_report_pdf(
             ),
             ("Decidido por", str(record.get("decision_by_name") or "-")),
             ("Validado por", str(record.get("audit_validated_by_name") or "-")),
-            ("Fecha de decision", str(record.get("decision_at") or "-")),
-            ("Fecha de validacion", str(record.get("audit_validated_at") or "-")),
+            ("Fecha de decision", _stamp(record.get("decision_at"))),
+            ("Fecha de validacion", _stamp(record.get("audit_validated_at"))),
             ("Rol que cerro", str(record.get("closed_by_role") or "-")),
             ("Nota de validacion", str(record.get("audit_validation_note") or "-")),
         ],
@@ -252,6 +301,7 @@ def build_report_pdf(
     pdf.ln(2)
     pdf.set_font("Helvetica", "B", 7.8)
     pdf.set_text_color(*ACCENT)
+    pdf.set_x(MARGIN)
     pdf.multi_cell(
         CONTENT_WIDTH,
         4,
@@ -259,11 +309,14 @@ def build_report_pdf(
             "El sistema no determina fraude: prioriza casos para revision humana. "
             "La decision final corresponde al analista."
         ),
+        new_x="LMARGIN",
+        new_y="NEXT",
     )
     pdf.set_font("Helvetica", "", 6.8)
     pdf.set_text_color(*MUTED)
     stamp = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
     generated = f" Generado por {generated_by}." if generated_by else ""
+    pdf.set_x(MARGIN)
     pdf.multi_cell(
         CONTENT_WIDTH,
         3.6,
@@ -272,6 +325,8 @@ def build_report_pdf(
             "auditable del servidor; el score es una probabilidad sobre la imagen completa "
             "y no una certeza."
         ),
+        new_x="LMARGIN",
+        new_y="NEXT",
     )
     return bytes(pdf.output())
 
@@ -301,7 +356,7 @@ def _header(pdf: ReportPDF, record: dict[str, Any], logo_text: str) -> None:
     pdf.cell(
         55,
         4,
-        _text(str(record.get("created_at", ""))[:19].replace("T", " ")),
+        _text(_stamp(record.get("created_at"))),
         align="R",
     )
     pdf.set_y(34)
@@ -347,7 +402,7 @@ def _summary_block(pdf: ReportPDF, record: dict[str, Any]) -> None:
     _summary_item(pdf, left, row, "Resultado", str(record.get("result_label") or "—"))
     _summary_item(
         pdf,
-        left + 45,
+        left + 59,
         row,
         "Riesgo",
         str(record.get("risk_label") or PRIORITY_LABELS.get(risk, risk)),
@@ -363,14 +418,14 @@ def _summary_block(pdf: ReportPDF, record: dict[str, Any]) -> None:
     )
     _summary_item(
         pdf,
-        left + 45,
+        left + 59,
         row,
         "Asignado a",
         str(record.get("assigned_to_name") or "Sin asignar"),
     )
     row += 8
     _summary_item(pdf, left, row, "Creado por", str(record.get("created_by_name") or "-"))
-    _summary_item(pdf, left + 45, row, "Resolucion", str(record.get("resolution") or "-"))
+    _summary_item(pdf, left + 59, row, "Resolucion", str(record.get("resolution") or "-"))
     pdf.set_y(top + 33)
 
 
@@ -386,11 +441,11 @@ def _summary_item(
     pdf.set_xy(x, y)
     pdf.set_font("Helvetica", "", 6.8)
     pdf.set_text_color(*MUTED)
-    pdf.cell(43, 3.5, _text(label.upper()))
+    pdf.cell(57, 3.5, _fit_text(pdf, label.upper(), 56))
     pdf.set_xy(x, y + 3.4)
     pdf.set_font("Helvetica", "B", 9)
     pdf.set_text_color(*color)
-    pdf.cell(43, 4.2, _text(value)[:46])
+    pdf.cell(57, 4.2, _fit_text(pdf, value, 56))
 
 
 def _score_scale(pdf: ReportPDF, record: dict[str, Any]) -> None:
@@ -407,10 +462,21 @@ def _score_scale(pdf: ReportPDF, record: dict[str, Any]) -> None:
     pdf.set_line_width(0.7)
     pdf.line(marker, top - 1.5, marker, top + 5.5)
     pdf.set_line_width(0.2)
-    pdf.set_xy(MARGIN, top + 5.5)
+    label_y = top + 5.5
     pdf.set_font("Helvetica", "", 6.5)
     pdf.set_text_color(*MUTED)
-    pdf.cell(width, 3.5, _text(f"0.00{' ' * 30}tau {threshold:.2f}{' ' * 44}1.00"))
+    pdf.set_xy(MARGIN, label_y)
+    pdf.cell(20, 3.5, _text("0.00"))
+    pdf.set_xy(MARGIN + width - 20, label_y)
+    pdf.cell(20, 3.5, _text("1.00"), align="R")
+    tau = _text(f"tau {threshold:.2f}")
+    tau_width = pdf.get_string_width(tau) + 1.0
+    tau_x = min(
+        max(marker - tau_width / 2, MARGIN + 20),
+        MARGIN + width - 20 - tau_width,
+    )
+    pdf.set_xy(tau_x, label_y)
+    pdf.cell(tau_width, 3.5, tau, align="C")
     pdf.set_y(top + 11)
 
 
@@ -418,6 +484,7 @@ def _section(pdf: ReportPDF, title: str) -> None:
     if pdf.get_y() > 250:
         pdf.add_page()
     pdf.ln(2.5)
+    pdf.set_x(MARGIN)
     pdf.set_font("Helvetica", "B", 8.8)
     pdf.set_text_color(*INK)
     pdf.cell(0, 5, _text(title.upper()), new_x="LMARGIN", new_y="NEXT")
@@ -429,7 +496,8 @@ def _section(pdf: ReportPDF, title: str) -> None:
 def _paragraph(pdf: ReportPDF, text: str) -> None:
     pdf.set_font("Helvetica", "", 8.6)
     pdf.set_text_color(*INK)
-    pdf.multi_cell(CONTENT_WIDTH, 4.4, _text(text))
+    pdf.set_x(MARGIN)
+    pdf.multi_cell(CONTENT_WIDTH, 4.4, _text(text), new_x="LMARGIN", new_y="NEXT")
     pdf.ln(1)
 
 
@@ -437,22 +505,30 @@ def _bullets(pdf: ReportPDF, items: list[str]) -> None:
     pdf.set_font("Helvetica", "", 8.2)
     pdf.set_text_color(*INK)
     for item in items:
-        pdf.multi_cell(CONTENT_WIDTH, 4.2, _text(f"-  {item}"))
+        pdf.set_x(MARGIN)
+        pdf.multi_cell(CONTENT_WIDTH, 4.2, _text(f"-  {item}"), new_x="LMARGIN", new_y="NEXT")
     pdf.ln(1)
 
 
 def _factor(pdf: ReportPDF, label: str, value: str, detail: str) -> None:
+    pdf.set_x(MARGIN)
     pdf.set_font("Helvetica", "B", 8)
     pdf.set_text_color(*INK)
-    pdf.cell(58, 4.2, _text(label)[:42])
+    pdf.cell(58, 4.2, _fit_text(pdf, label, 57))
     pdf.set_font("Courier", "", 7.6)
     pdf.set_text_color(*ACCENT)
-    pdf.cell(CONTENT_WIDTH - 58, 4.2, _text(value)[:60], new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(
+        CONTENT_WIDTH - 58,
+        4.2,
+        _fit_text(pdf, value, CONTENT_WIDTH - 59),
+        new_x="LMARGIN",
+        new_y="NEXT",
+    )
     if detail:
         pdf.set_x(MARGIN)
         pdf.set_font("Helvetica", "", 7.2)
         pdf.set_text_color(*MUTED)
-        pdf.multi_cell(CONTENT_WIDTH, 3.6, _text(detail))
+        pdf.multi_cell(CONTENT_WIDTH, 3.6, _text(detail), new_x="LMARGIN", new_y="NEXT")
 
 
 def _detection_row(pdf: ReportPDF, signal: dict[str, Any]) -> None:
@@ -466,21 +542,28 @@ def _detection_row(pdf: ReportPDF, signal: dict[str, Any]) -> None:
         "not_applicable": (120, 120, 120),
     }.get(status, MUTED)
     label = str(signal.get("label", signal.get("key", "-")))
+    pdf.set_x(MARGIN)
     pdf.set_font("Helvetica", "B", 8.2)
     pdf.set_text_color(*INK)
-    pdf.cell(58, 4.5, _text(label)[:42])
+    pdf.cell(58, 4.5, _fit_text(pdf, label, 57))
     pdf.set_font("Helvetica", "B", 7.4)
     pdf.set_text_color(*color)
-    pdf.cell(24, 4.5, _text(DETECTION_STATUS_LABELS.get(status, status)).upper())
+    pdf.cell(26, 4.5, _fit_text(pdf, DETECTION_STATUS_LABELS.get(status, status).upper(), 25))
     pdf.set_font("Helvetica", "", 7.4)
     pdf.set_text_color(*MUTED)
-    pdf.cell(22, 4.5, _text(str(signal.get("source", "")))[:20], new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(
+        44,
+        4.5,
+        _fit_text(pdf, signal.get("source", ""), 43),
+        new_x="LMARGIN",
+        new_y="NEXT",
+    )
     detail = str(signal.get("detail", ""))
     if detail:
         pdf.set_x(MARGIN)
         pdf.set_font("Helvetica", "", 7.4)
         pdf.set_text_color(*INK)
-        pdf.multi_cell(CONTENT_WIDTH, 3.7, _text(detail))
+        pdf.multi_cell(CONTENT_WIDTH, 3.7, _text(detail), new_x="LMARGIN", new_y="NEXT")
     pdf.ln(0.6)
 
 
@@ -500,7 +583,12 @@ def _metadata_block(pdf: ReportPDF, metadata: dict[str, Any]) -> None:
             ("Modo de color", str(metadata.get("mode", "-"))),
             ("Camara", str(metadata.get("camera_label") or "no declarada")),
             ("Dispositivo", str(metadata.get("camera_model") or "no declarado")),
-            ("Fecha de creacion", str(metadata.get("created_at") or "no declarada")),
+            (
+                "Fecha de creacion",
+                _stamp(metadata.get("created_at"))
+                if metadata.get("created_at")
+                else "no declarada",
+            ),
             ("EXIF", "presente" if metadata.get("exif_present") else "ausente"),
             ("GPS", "presente" if metadata.get("gps_present") else "ausente"),
             ("Perfil ICC", "si" if metadata.get("icc_profile") else "no"),
@@ -518,10 +606,13 @@ def _metadata_block(pdf: ReportPDF, metadata: dict[str, Any]) -> None:
             color = SEVERITY_COLORS.get(severity, MUTED)
             pdf.set_font("Helvetica", "B", 7.8)
             pdf.set_text_color(*color)
+            pdf.set_x(MARGIN)
             pdf.multi_cell(
                 CONTENT_WIDTH,
                 3.8,
                 _text(f"[{severity.upper()}] {flag.get('label', '')}: {flag.get('detail', '')}"),
+                new_x="LMARGIN",
+                new_y="NEXT",
             )
     else:
         _note_box(pdf, "No se encontraron senales relevantes en los metadatos.")
@@ -534,22 +625,30 @@ def _notes_block(pdf: ReportPDF, notes: list[dict[str, Any]]) -> None:
         pdf.cell(0, 5, _text("Sin observaciones registradas."), new_x="LMARGIN", new_y="NEXT")
         return
     for note in notes:
-        stamp = str(note.get("created_at") or "")[:19].replace("T", " ")
+        stamp = _stamp(note.get("created_at"))
         author = str(note.get("author_name") or note.get("author") or "")
+        pdf.set_x(MARGIN)
         pdf.set_font("Helvetica", "B", 7.8)
         pdf.set_text_color(*INK)
         pdf.cell(0, 4, _text(f"{stamp}  {author}"), new_x="LMARGIN", new_y="NEXT")
         pdf.set_font("Helvetica", "", 8.2)
-        pdf.multi_cell(CONTENT_WIDTH, 4, _text(str(note.get("note", ""))))
+        pdf.multi_cell(
+            CONTENT_WIDTH,
+            4,
+            _text(str(note.get("note", ""))),
+            new_x="LMARGIN",
+            new_y="NEXT",
+        )
         pdf.ln(1)
 
 
 def _history_block(pdf: ReportPDF, history: list[dict[str, Any]]) -> None:
     for event in history[:40]:
-        stamp = str(event.get("created_at") or "")[:19].replace("T", " ")
+        stamp = _stamp(event.get("created_at")).replace(" UTC", "")
         label = str(event.get("action_label") or event.get("action") or "")
         actor = str(event.get("actor_name") or event.get("actor") or "")
         description = str(event.get("description") or "")
+        pdf.set_x(MARGIN)
         pdf.set_font("Helvetica", "B", 7.4)
         pdf.set_text_color(*ACCENT)
         pdf.cell(33, 3.8, _text(stamp))
@@ -559,6 +658,8 @@ def _history_block(pdf: ReportPDF, history: list[dict[str, Any]]) -> None:
             CONTENT_WIDTH - 33,
             3.8,
             _text(f"{label} - {description} ({actor})"),
+            new_x="LMARGIN",
+            new_y="NEXT",
         )
 
 
@@ -569,29 +670,33 @@ def _hash_line(pdf: ReportPDF, label: str, value: str) -> None:
     pdf.cell(0, 3.4, _text(label.upper()), new_x="LMARGIN", new_y="NEXT")
     pdf.set_font("Courier", "", 7.6)
     pdf.set_text_color(*INK)
-    pdf.multi_cell(CONTENT_WIDTH, 4.0, _text(value))
+    pdf.set_x(MARGIN)
+    pdf.multi_cell(CONTENT_WIDTH, 4.0, _text(value), new_x="LMARGIN", new_y="NEXT")
     pdf.ln(1)
 
 
 def _related_block(pdf: ReportPDF, related: list[dict[str, Any]]) -> None:
     for item in related[:8]:
         similarity = float(item.get("similarity") or 0)
+        pdf.set_x(MARGIN)
         pdf.set_font("Helvetica", "B", 8)
         pdf.set_text_color(*ACCENT)
-        pdf.cell(34, 4.2, _text(str(item.get("case_id", "-"))))
+        pdf.cell(40, 4.2, _fit_text(pdf, item.get("case_id", "-"), 39))
         pdf.set_font("Helvetica", "B", 8)
         pdf.set_text_color(*INK)
-        pdf.cell(18, 4.2, f"{similarity:.1f}%")
+        pdf.cell(16, 4.2, f"{similarity:.1f}%")
         pdf.set_font("Helvetica", "", 7.6)
         pdf.set_text_color(*MUTED)
         pdf.multi_cell(
-            CONTENT_WIDTH - 52,
+            CONTENT_WIDTH - 56,
             4.2,
             _text(
                 f"{item.get('status_label', '')} - "
                 f"{item.get('assigned_to_name') or 'sin asignar'} - "
                 f"resultado {item.get('result_label', '')}"
             ),
+            new_x="LMARGIN",
+            new_y="NEXT",
         )
 
 
@@ -600,10 +705,24 @@ def _note_box(pdf: ReportPDF, text: str) -> None:
     pdf.set_fill_color(244, 238, 220)
     pdf.set_font("Helvetica", "", 7.6)
     pdf.set_text_color(*MUTED)
-    height = max(7.0, 4.4 * (len(text) // 105 + 1) + 3)
+    value = _text(text)
+    measured = pdf.multi_cell(
+        CONTENT_WIDTH - 5,
+        3.6,
+        value,
+        dry_run=True,
+        output="HEIGHT",
+    )
+    height = max(7.0, float(measured) + 4.0)
     pdf.rect(MARGIN, top, CONTENT_WIDTH, height, "F")
     pdf.set_xy(MARGIN + 2.5, top + 2)
-    pdf.multi_cell(CONTENT_WIDTH - 5, 3.6, _text(text))
+    pdf.multi_cell(
+        CONTENT_WIDTH - 5,
+        3.6,
+        value,
+        new_x="LMARGIN",
+        new_y="NEXT",
+    )
     pdf.set_y(top + height + 2)
 
 
@@ -613,6 +732,9 @@ def _two_column(pdf: ReportPDF, rows: list[tuple[str, str]]) -> None:
         left = rows[index]
         right = rows[index + 1] if index + 1 < len(rows) else None
         top = pdf.get_y()
+        if top + 7.2 > pdf.h - 20:
+            pdf.add_page()
+            top = pdf.get_y()
         _kv(pdf, MARGIN, top, column_width, left[0], left[1])
         if right:
             _kv(pdf, MARGIN + column_width + 4, top, column_width, right[0], right[1])
@@ -623,11 +745,11 @@ def _kv(pdf: ReportPDF, x: float, y: float, width: float, label: str, value: str
     pdf.set_xy(x, y)
     pdf.set_font("Helvetica", "", 6.8)
     pdf.set_text_color(*MUTED)
-    pdf.cell(width, 3.4, _text(label.upper()))
+    pdf.cell(width, 3.4, _fit_text(pdf, label.upper(), width - 1))
     pdf.set_xy(x, y + 3.2)
     pdf.set_font("Helvetica", "B", 8.2)
     pdf.set_text_color(*INK)
-    pdf.cell(width, 3.8, _text(value)[:70])
+    pdf.cell(width, 3.8, _fit_text(pdf, value, width - 1))
 
 
 def _latency(value: object) -> str:
@@ -689,5 +811,5 @@ def _image_block(
     top = pdf.get_y()
     pdf.image(io.BytesIO(image_bytes), x=x, y=top, w=width)
     pdf.set_xy(x, top + height + 1.5)
-    pdf.cell(max_w, 4, _text(caption))
+    pdf.cell(max_w, 4, _fit_text(pdf, caption, max_w))
     return height + 6

@@ -96,6 +96,9 @@ uv sync
 uv run pre-commit install   # equivalente a: make dev
 ```
 
+Extras opcionales: `uv sync --extra external` (respaldo MaaS) y
+`uv sync --extra document` (OCR documental con RapidOCR/ONNX).
+
 ### Verificación
 
 ```bash
@@ -138,12 +141,27 @@ inicial:
   la decisión sigue siendo humana.
 - **Explicabilidad:** factores y señales derivados del score, metadatos y forense; nunca
   se inventan hallazgos. Los detectores no disponibles se declaran como tales.
+- **Consistencia documental (OCR):** con el extra `document` se reconoce el texto y se buscan
+  totales contradictorios, fechas futuras, campos repetidos con valores distintos o montos
+  ilegibles. Sin el extra el detector se declara no disponible; el texto completo nunca se
+  persiste, solo los indicios.
 - **Reportes:** PDF profesional y envío por correo con evidencia adjunta (si hay SMTP).
 - **Roles:** Soporte TI (ingesta y asignación a analistas), Analista → Supervisor →
   Auditor, con asignación obligatoria, clasificación humana Real/Fake al cerrar,
   validación final del auditor y permisos centralizados.
 - **API REST:** Swagger en `/api/docs`, ReDoc en `/api/redoc` y OpenAPI en
   `/api/openapi.json`.
+- **Lotes asíncronos:** `POST /api/analyze/batch/async` devuelve un `job_id` y el progreso se
+  consulta en `GET /api/analyze/jobs/{job_id}`. Los lotes interrumpidos por un reinicio se
+  marcan como fallidos.
+- **Analítica del modelo:** matriz de confusión y calibración con referencia humana, desempeño
+  separado por fuente (local/externo) y lectura de `reports/test_frozen.json` cuando se publica.
+- **Calidad de la referencia humana:** por revisor, acuerdo con el modelo, kappa de Cohen,
+  anulaciones, baja confianza, validación del auditor y tiempo medio de decisión.
+- **Incertidumbre visible:** intervalos bootstrap al 95 % para exactitud, exhaustividad,
+  precisión y FPR, más ECE y Brier de la calibración del score.
+- **Procedencia:** detección de credenciales C2PA y alerta cuando las fechas EXIF de captura
+  y modificación no coinciden.
 - **Compatibilidad:** se conservan `/predict`, `/predict/batch`, `/metrics`, `/cases`,
   `/notes`, `/report/pdf` y `/audit/export` (ahora autenticados).
 
@@ -165,6 +183,20 @@ uv run deteccion-imagenes-antifraude evaluate ./muestra.png --format json
 uv run deteccion-imagenes-antifraude evaluate ./muestra.webp --tau 0.7
 ```
 
+Mantenimiento y trazabilidad:
+
+```bash
+uv run deteccion-imagenes-antifraude purge          # simula la purga por retención
+uv run deteccion-imagenes-antifraude purge --apply  # elimina evidencias vencidas
+uv run deteccion-imagenes-antifraude verify-audit   # verifica la cadena de hashes
+uv run deteccion-imagenes-antifraude deliver-webhooks --limit 100
+```
+
+Los webhooks salientes se administran en `/api/webhooks` (solo administración). Cada entrega
+incluye `X-Antifraude-Event`, `X-Antifraude-Delivery` y `X-Antifraude-Signature`
+(HMAC-SHA256 del cuerpo), con reintentos y backoff. Para integraciones de solo lectura, el
+SIEM puede consumir `GET /api/audit/siem?since_id=<ultimo-id>` en NDJSON incremental.
+
 Configura `image_dir` (en `.deteccion/config.toml` o `DETECCION_IMAGE_DIR`) para evaluar con solo el
 nombre, o usa el atajo `make run IMAGEN=foto_local.jpg`.
 
@@ -172,7 +204,10 @@ La salida en texto es un reporte con veredicto, confianza y porcentajes Real/Fak
 `[0,1]`, el modelo, el **tau (umbral)** y la línea del registro auditable (`./.deteccion/audit.jsonl`)
 se exponen con `--format json`. El tau (umbral) es ajustable (`--tau`, alias `--threshold`, o
 `DETECCION_THRESHOLD` / TOML). Códigos de salida: `0` éxito, `2` entrada inválida, `3` fuentes no
-disponibles, `4` error de configuración. El respaldo externo es **opt-in** (`--allow-external`).
+disponibles, `4` error de configuración. El respaldo externo es **opt-in** (`--allow-external`) y
+requiere el extra `external` (`uv sync --extra external`); el OCR documental es otro extra
+opcional (`uv sync --extra document`). La revisión del modelo se fija con
+`DETECCION_MODEL_REVISION` para que el mismo binario produzca el mismo score.
 Guía completa: [`docs/uso-cli.md`](./docs/uso-cli.md).
 
 ## ✅ Calidad y automatización
@@ -198,9 +233,12 @@ Guía completa: [`docs/uso-cli.md`](./docs/uso-cli.md).
 | `make serve-dev` | Igual que `serve`, con recarga automática. |
 | `make build` | Construye el paquete (sdist + wheel). |
 | `make dataset` | Estandariza y divide `Real/Fake` en validación/test (`DATASET=data/raw`). |
+| `make scores` | Calcula `scores.json` (`sha256 → score`) desde el manifiesto. |
 | `make evaluate` | Calibra el umbral en validación y evalúa test (`SCORES=scores.json`). |
 
-> `make dataset` acepta `DATASET` (entrada), `PROCESSED` y `MANIFEST`; `make evaluate`
+> `make dataset` acepta `DATASET` (entrada), `PROCESSED` y `MANIFEST`; `make scores`
+> escribe `SCORES_OUT` (`data/scores.json` por defecto) y acepta `SCORES_ARGS`
+> (`--resume`, `--limit`, `--skip-errors`); `make evaluate`
 > exige `SCORES` (JSON `sha256 → score`) y acepta `THRESHOLD` y `REPORT`. Los argumentos
 > adicionales se pasan con `SPLIT_ARGS` y `EVAL_ARGS`.
 

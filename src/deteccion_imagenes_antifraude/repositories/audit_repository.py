@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from dataclasses import dataclass
@@ -11,6 +12,9 @@ from typing import Any
 from ..db.database import Database
 from ..domain.clock import parse_iso, to_iso
 from ..domain.models import AuditEvent
+
+#: Primer eslabon de la cadena verificable.
+CHAIN_GENESIS = "GENESIS"
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,30 +56,105 @@ class AuditRepository:
         ip_address: str | None = None,
         user_agent: str | None = None,
     ) -> int:
+        created = to_iso(created_at)
+        payload_detail = detail or {}
         with self._database.connect() as connection:
-            cursor = connection.execute(
-                """
-                INSERT INTO audit_events (
-                    created_at, action, action_label, actor, actor_name, case_id,
-                    result, description, detail_json, ip_address, user_agent
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    to_iso(created_at),
-                    action,
-                    action_label,
-                    actor,
-                    actor_name,
-                    case_id,
-                    result,
-                    description,
-                    json.dumps(detail or {}, ensure_ascii=False, sort_keys=True),
-                    ip_address,
-                    user_agent,
-                ),
-            )
-            connection.commit()
+            try:
+                # BEGIN IMMEDIATE serializa a los escritores: nadie puede leer
+                # el mismo eslabon anterior y encadenar dos eventos en paralelo.
+                connection.execute("BEGIN IMMEDIATE")
+                row = connection.execute(
+                    """
+                    SELECT event_hash FROM audit_events
+                     WHERE event_hash IS NOT NULL
+                     ORDER BY id DESC LIMIT 1
+                    """
+                ).fetchone()
+                prev_hash = str(row["event_hash"]) if row else CHAIN_GENESIS
+                event_hash = _event_hash(
+                    prev_hash=prev_hash,
+                    created_at=created,
+                    action=action,
+                    action_label=action_label,
+                    actor=actor,
+                    actor_name=actor_name,
+                    case_id=case_id,
+                    result=result,
+                    description=description,
+                    detail=payload_detail,
+                    ip_address=ip_address,
+                    user_agent=user_agent,
+                )
+                cursor = connection.execute(
+                    """
+                    INSERT INTO audit_events (
+                        created_at, action, action_label, actor, actor_name, case_id,
+                        result, description, detail_json, ip_address, user_agent,
+                        prev_hash, event_hash
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        created,
+                        action,
+                        action_label,
+                        actor,
+                        actor_name,
+                        case_id,
+                        result,
+                        description,
+                        json.dumps(payload_detail, ensure_ascii=False, sort_keys=True),
+                        ip_address,
+                        user_agent,
+                        prev_hash,
+                        event_hash,
+                    ),
+                )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
             return int(cursor.lastrowid or 0)
+
+    def verify_chain(self) -> tuple[bool, int | None]:
+        """Verifica la cadena de hashes.
+
+        Returns:
+            ``(True, None)`` si es valida, o ``(False, id)`` del primer evento
+            alterado o fuera de orden. Las filas anteriores a la migracion
+            (``event_hash`` NULL) no participan.
+        """
+        with self._database.connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT * FROM audit_events
+                 WHERE event_hash IS NOT NULL
+                 ORDER BY id ASC
+                """
+            ).fetchall()
+
+        expected_prev = CHAIN_GENESIS
+        for row in rows:
+            stored_prev = str(row["prev_hash"] or "")
+            if stored_prev != expected_prev:
+                return False, int(row["id"])
+            computed = _event_hash(
+                prev_hash=stored_prev,
+                created_at=str(row["created_at"]),
+                action=str(row["action"]),
+                action_label=str(row["action_label"]),
+                actor=str(row["actor"]),
+                actor_name=str(row["actor_name"]),
+                case_id=str(row["case_id"]) if row["case_id"] else None,
+                result=str(row["result"]),
+                description=str(row["description"]),
+                detail=_detail(row["detail_json"]),
+                ip_address=str(row["ip_address"]) if row["ip_address"] else None,
+                user_agent=str(row["user_agent"]) if row["user_agent"] else None,
+            )
+            if computed != str(row["event_hash"]):
+                return False, int(row["id"])
+            expected_prev = str(row["event_hash"])
+        return True, None
 
     def list(self, query: AuditQuery) -> tuple[list[AuditEvent], int]:
         where, params = _where(query)
@@ -103,6 +182,28 @@ class AuditRepository:
                  LIMIT ?
                 """,
                 (case_id, limit),
+            ).fetchall()
+        return [_event_from_row(row) for row in rows]
+
+    def max_id(self) -> int:
+        """Ultimo identificador de evento registrado."""
+        with self._database.connect() as connection:
+            row = connection.execute(
+                "SELECT COALESCE(MAX(id), 0) AS max_id FROM audit_events"
+            ).fetchone()
+        return int(row["max_id"])
+
+    def stream_since(self, since_id: int, limit: int = 200) -> list[AuditEvent]:
+        """Eventos posteriores a un id, en orden ascendente (para SIEM)."""
+        with self._database.connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT * FROM audit_events
+                 WHERE id > ?
+                 ORDER BY id ASC
+                 LIMIT ?
+                """,
+                (max(0, int(since_id)), max(1, min(int(limit), 500))),
             ).fetchall()
         return [_event_from_row(row) for row in rows]
 
@@ -145,11 +246,55 @@ def _where(query: AuditQuery) -> tuple[str, list[Any]]:
     return " WHERE " + " AND ".join(clauses), params
 
 
-def _event_from_row(row: sqlite3.Row) -> AuditEvent:
+def _detail(raw: object) -> dict[str, Any]:
+    """Parsea el detalle JSON y tolera filas corruptas."""
     try:
-        detail = json.loads(str(row["detail_json"] or "{}"))
+        value = json.loads(str(raw or "{}"))
     except json.JSONDecodeError:
-        detail = {}
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _event_hash(
+    *,
+    prev_hash: str,
+    created_at: str,
+    action: str,
+    action_label: str,
+    actor: str,
+    actor_name: str,
+    case_id: str | None,
+    result: str,
+    description: str,
+    detail: dict[str, Any],
+    ip_address: str | None,
+    user_agent: str | None,
+) -> str:
+    """Hash canonico del evento, encadenado al anterior."""
+    payload = json.dumps(
+        {
+            "prev_hash": prev_hash,
+            "created_at": created_at,
+            "action": action,
+            "action_label": action_label,
+            "actor": actor,
+            "actor_name": actor_name,
+            "case_id": case_id,
+            "result": result,
+            "description": description,
+            "detail": detail,
+            "ip_address": ip_address,
+            "user_agent": user_agent,
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _event_from_row(row: sqlite3.Row) -> AuditEvent:
+    detail = _detail(row["detail_json"])
     return AuditEvent(
         id=int(row["id"]),
         created_at=parse_iso(row["created_at"]) or datetime.min,

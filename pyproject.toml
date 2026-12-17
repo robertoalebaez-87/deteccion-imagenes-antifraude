@@ -19,18 +19,25 @@ classifiers = [
 dependencies = [
     "fastapi>=0.165.1",
     "fpdf2>=2.9.0",
-    "gradio-client>=2.7.2",
     "huggingface-hub>=2.5.0",
-    "mlflow>=3.18.0",
     "numpy>=2.5.5",
     "openpyxl>=3.1.5",
     "pillow>=13.0.0",
     "pyjwt>=2.15.1",
+    "pyspellchecker>=0.9.1",
     "python-dotenv>=1.2.4",
     "python-multipart>=0.0.34",
+    "pyyaml>=6.0.4",
     "torch>=2.15.0",
     "transformers>=5.26.0",
     "uvicorn[standard]>=0.55.0",
+]
+
+[project.optional-dependencies]
+# Respaldo externo (MaaS): solo se instala con `uv sync --extra external`.
+external = ["gradio-client>=2.7.2"]
+document = [
+    "rapidocr-onnxruntime>=1.4.4",
 ]
 
 [project.scripts]

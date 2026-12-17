@@ -1193,6 +1193,38 @@ code {
   overflow: visible;
 }
 
+/* Medidor circular del score: centrado y con relleno proporcional. */
+.gauge {
+  max-width: 260px;
+  margin: 0 auto;
+}
+
+.gauge__track {
+  stroke: var(--line);
+}
+
+.gauge__value {
+  stroke: var(--ok);
+}
+
+.gauge__value--alert {
+  stroke: var(--accent);
+}
+
+.gauge__threshold {
+  stroke: var(--ink);
+  opacity: 0.45;
+}
+
+.gauge__value-text {
+  fill: var(--ink);
+}
+
+.gauge__caption,
+.gauge__tau {
+  fill: var(--muted);
+}
+
 .chart__legend {
   display: flex;
   gap: 16px;
@@ -2979,6 +3011,43 @@ html[data-theme="dark"] .table tbody tr:hover {
 
 html[data-theme="dark"] .bi-tabs {
   background: var(--paper-deep);
+}
+
+/* ------------------------------------------------------- ortografía */
+.spelling {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.spelling__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.spelling__status {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.spelling__results {
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--surface);
+}
+
+.spelling__results ul {
+  margin: 0 0 6px;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+}
+
+.spelling__results li {
+  font-size: 12.5px;
 }
 
 /* ------------------------------------------------------ asistente de IA */

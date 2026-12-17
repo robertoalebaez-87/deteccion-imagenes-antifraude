@@ -159,9 +159,9 @@ export function palette() {
   return {
     dark,
     ink: dark ? "#f0ece3" : "#16181c",
-    inkSoft: dark ? "#c9c4b8" : "#33373d",
-    muted: dark ? "#9b9a94" : "#6d7178",
-    line: dark ? "#343944" : "#e1dbce",
+    inkSoft: dark ? "#d7d2c7" : "#33373d",
+    muted: dark ? "#b3b1a9" : "#6d7178",
+    line: dark ? "#3a404c" : "#e1dbce",
     surface: dark ? "#1b1f27" : "#fffdf9",
     paper: dark ? "#12151b" : "#f5f2ea",
     accent: dark ? "#e06678" : "#8b1a28",
@@ -228,6 +228,12 @@ export function chartCard({
   actions = "",
   className = "",
 }) {
+  const labeledBody = body.includes("aria-label")
+    ? body
+    : body.replace(
+        "data-chart",
+        `data-chart role="img" aria-label="${esc(title)}"`,
+      );
   return `
     <article class="card bi-card ${className}" data-chart-card>
       <div class="card__head">
@@ -243,7 +249,7 @@ export function chartCard({
             aria-label="Pantalla completa">⛶</button>
         </div>
       </div>
-      ${body}
+      ${labeledBody}
       ${footer ? `<div class="card__body bi-card__foot">${footer}</div>` : ""}
     </article>
   `;
@@ -864,6 +870,17 @@ export function emptyChart(host, message = "Sin datos en el periodo seleccionado
   box.className = "bi-empty";
   box.innerHTML = `<span aria-hidden="true">◇</span><p>${esc(message)}</p>`;
   host.append(box);
+}
+
+/**
+ * Color del texto sobre celdas de calor: oscuro sobre tonos claros y claro
+ * sobre tonos oscuros, para que el número sea legible en ambos temas.
+ */
+export function heatLabelColor(value, max, theme) {
+  const ratio = Number(max) > 0 ? Number(value) / Number(max) : 0;
+  const strong = ratio >= 0.7;
+  if (theme.dark) return strong ? "#16181c" : theme.ink;
+  return strong ? "#ffffff" : theme.ink;
 }
 
 export function baseChartOption() {

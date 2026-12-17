@@ -14,6 +14,12 @@ export class ApiError extends Error {
 }
 
 const JSON_HEADERS = { Accept: "application/json" };
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+function csrfToken() {
+  const match = document.cookie.match(/(?:^|;\s*)antifraude_csrf=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : "";
+}
 
 async function request(path, { method = "GET", body, headers = {}, as = "json" } = {}) {
   const init = {
@@ -21,6 +27,10 @@ async function request(path, { method = "GET", body, headers = {}, as = "json" }
     credentials: "same-origin",
     headers: { ...JSON_HEADERS, ...headers },
   };
+  if (!SAFE_METHODS.has(method.toUpperCase())) {
+    const token = csrfToken();
+    if (token) init.headers["X-CSRF-Token"] = token;
+  }
 
   if (body instanceof FormData) {
     init.body = body;
@@ -106,10 +116,10 @@ function query(params = {}) {
 
 export const api = {
   // ------------------------------------------------------------- sesión
-  login(email, password) {
+  login(email, password, otp) {
     return request("/api/auth/login", {
       method: "POST",
-      body: { email, password },
+      body: { email, password, ...(otp ? { otp } : {}) },
     });
   },
   logout() {
@@ -122,6 +132,18 @@ export const api = {
     return request("/api/auth/password", {
       method: "POST",
       body: { current_password: currentPassword, new_password: newPassword },
+    });
+  },
+  mfaSetup() {
+    return request("/api/auth/mfa/setup", { method: "POST" });
+  },
+  mfaEnable(code) {
+    return request("/api/auth/mfa/enable", { method: "POST", body: { code } });
+  },
+  mfaDisable(password, code) {
+    return request("/api/auth/mfa/disable", {
+      method: "POST",
+      body: { password, code },
     });
   },
 
@@ -215,6 +237,18 @@ export const api = {
         body: { email },
       });
     },
+    bulkAssign(caseIds, email) {
+      return request("/api/cases/bulk/assign", {
+        method: "POST",
+        body: { case_ids: caseIds, email },
+      });
+    },
+    bulkRisk(caseIds, riskLevel, reason = "") {
+      return request("/api/cases/bulk/risk", {
+        method: "POST",
+        body: { case_ids: caseIds, risk_level: riskLevel, reason },
+      });
+    },
     notes(caseId) {
       return request(`/api/cases/${encodeURIComponent(caseId)}/notes`);
     },
@@ -233,8 +267,38 @@ export const api = {
     audit(caseId) {
       return request(`/api/cases/${encodeURIComponent(caseId)}/audit`);
     },
+    feedback(caseId) {
+      return request(`/api/cases/${encodeURIComponent(caseId)}/feedback`);
+    },
+    recordFeedback(caseId, payload) {
+      return request(`/api/cases/${encodeURIComponent(caseId)}/feedback`, {
+        method: "POST",
+        body: payload,
+      });
+    },
+    links(caseId) {
+      return request(`/api/cases/${encodeURIComponent(caseId)}/links`);
+    },
+    linkCase(caseId, linkedCaseId, reason = "") {
+      return request(`/api/cases/${encodeURIComponent(caseId)}/links`, {
+        method: "POST",
+        body: { linked_case_id: linkedCaseId, reason },
+      });
+    },
+    unlinkCase(caseId, linkedCaseId) {
+      return request(
+        `/api/cases/${encodeURIComponent(caseId)}/links/${encodeURIComponent(linkedCaseId)}`,
+        { method: "DELETE" },
+      );
+    },
     async report(caseId) {
       return request(`/api/cases/${encodeURIComponent(caseId)}/report`, { as: "blob" });
+    },
+    verify(caseId) {
+      return request(`/api/cases/${encodeURIComponent(caseId)}/verify`);
+    },
+    package(caseId) {
+      return request(`/api/cases/${encodeURIComponent(caseId)}/package`, { as: "blob" });
     },
     exportCsv(params) {
       return request(`/api/cases/export${query(params)}`, { as: "blob" });
@@ -275,6 +339,34 @@ export const api = {
     },
     exportReport(format, params) {
       return request(`/api/analytics/export/${format}${query(params)}`, { as: "blob" });
+    },
+  },
+
+  // -------------------------------------------------- listas de vigilancia
+  watchlist: {
+    list() {
+      return request("/api/watchlist");
+    },
+    create(payload) {
+      return request("/api/watchlist", { method: "POST", body: payload });
+    },
+    update(entryId, payload) {
+      return request(`/api/watchlist/${encodeURIComponent(entryId)}`, {
+        method: "PATCH",
+        body: payload,
+      });
+    },
+    remove(entryId) {
+      return request(`/api/watchlist/${encodeURIComponent(entryId)}`, {
+        method: "DELETE",
+      });
+    },
+  },
+
+  // ------------------------------------------------------------ ortografía
+  spelling: {
+    check(text) {
+      return request("/api/spelling/check", { method: "POST", body: { text } });
     },
   },
 

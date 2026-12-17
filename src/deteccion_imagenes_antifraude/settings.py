@@ -42,6 +42,8 @@ _ENV_KEYS = {
     "jwt_ttl_minutes": "DETECCION_JWT_TTL_MINUTES",
     "cookie_secure": "DETECCION_COOKIE_SECURE",
     "cors_origins": "DETECCION_CORS_ORIGINS",
+    "trusted_hosts": "DETECCION_TRUSTED_HOSTS",
+    "docs_enabled": "DETECCION_DOCS_ENABLED",
     "max_upload_bytes": "DETECCION_MAX_UPLOAD_BYTES",
     "max_batch_files": "DETECCION_MAX_BATCH_FILES",
     "url_fetch_timeout_seconds": "DETECCION_URL_FETCH_TIMEOUT_SECONDS",
@@ -57,6 +59,7 @@ _ENV_KEYS = {
     "smtp_ssl": "DETECCION_SMTP_SSL",
     "admin_email": "DETECCION_ADMIN_EMAIL",
     "admin_password": "DETECCION_ADMIN_PASSWORD",
+    "model_revision": "DETECCION_MODEL_REVISION",
     "ai_provider": "DETECCION_AI_PROVIDER",
     "ollama_url": "DETECCION_OLLAMA_URL",
     "ollama_model": "DETECCION_OLLAMA_MODEL",
@@ -77,7 +80,7 @@ _INT_KEYS = frozenset(
     }
 )
 _FLOAT_KEYS = frozenset({"url_fetch_timeout_seconds", "ai_timeout_seconds"})
-_BOOL_KEYS = frozenset({"cookie_secure", "smtp_starttls", "smtp_ssl"})
+_BOOL_KEYS = frozenset({"cookie_secure", "smtp_starttls", "smtp_ssl", "docs_enabled"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,6 +96,10 @@ class Settings:
     cookie_name: str = "antifraude_session"
     cookie_secure: bool = False
     cors_origins: tuple[str, ...] = ()
+    #: Hosts aceptados por TrustedHostMiddleware (vacio = sin restriccion).
+    trusted_hosts: tuple[str, ...] = ()
+    #: Expone /api/docs y /api/openapi.json; desactivar en produccion.
+    docs_enabled: bool = True
     max_upload_bytes: int = 10 * 1024 * 1024
     max_batch_files: int = 20
     url_fetch_timeout_seconds: float = 10.0
@@ -108,6 +115,8 @@ class Settings:
     smtp_ssl: bool = False
     admin_email: str = DEFAULT_ADMIN_EMAIL
     admin_password: str = DEFAULT_ADMIN_PASSWORD
+    #: Revision del modelo en Hugging Face; vacia usa la fijada por inference.
+    model_revision: str = ""
     #: Proveedor de IA opcional: "none" (por defecto) u "ollama".
     ai_provider: str = "none"
     ollama_url: str = "http://127.0.0.1:11434"
@@ -162,6 +171,7 @@ class Settings:
         """Crea los directorios de datos con permisos razonables."""
         for path in (self.database_path.parent, self.storage_dir, self.secret_file.parent):
             path.mkdir(parents=True, exist_ok=True)
+            _restrict_permissions(path, 0o700)
 
 
 def load_settings(
@@ -189,6 +199,8 @@ def load_settings(
         "jwt_ttl_minutes": 480,
         "cookie_secure": False,
         "cors_origins": (),
+        "trusted_hosts": (),
+        "docs_enabled": True,
         "max_upload_bytes": 10 * 1024 * 1024,
         "max_batch_files": 20,
         "url_fetch_timeout_seconds": 10.0,
@@ -204,6 +216,7 @@ def load_settings(
         "smtp_ssl": False,
         "admin_email": DEFAULT_ADMIN_EMAIL,
         "admin_password": DEFAULT_ADMIN_PASSWORD,
+        "model_revision": "",
         "ai_provider": "none",
         "ollama_url": "http://127.0.0.1:11434",
         "ollama_model": "",
@@ -225,6 +238,8 @@ def load_settings(
             jwt_ttl_minutes=int(values["jwt_ttl_minutes"]),
             cookie_secure=bool(values["cookie_secure"]),
             cors_origins=_as_tuple(values["cors_origins"]),
+            trusted_hosts=_as_tuple(values["trusted_hosts"]),
+            docs_enabled=bool(values["docs_enabled"]),
             max_upload_bytes=int(values["max_upload_bytes"]),
             max_batch_files=int(values["max_batch_files"]),
             url_fetch_timeout_seconds=float(values["url_fetch_timeout_seconds"]),
@@ -240,6 +255,7 @@ def load_settings(
             smtp_ssl=bool(values["smtp_ssl"]),
             admin_email=str(values["admin_email"]),
             admin_password=str(values["admin_password"]),
+            model_revision=str(values["model_revision"]),
             ai_provider=str(values["ai_provider"]).strip().lower(),
             ollama_url=str(values["ollama_url"]),
             ollama_model=str(values["ollama_model"]),
@@ -284,7 +300,7 @@ def _environment_overrides(env: Mapping[str, str]) -> dict[str, Any]:
                 raise ConfigurationError(f"valor invalido en {variable}: {raw}") from exc
         elif field in _BOOL_KEYS:
             overrides[field] = raw.strip().lower() in _TRUE_VALUES
-        elif field == "cors_origins":
+        elif field in ("cors_origins", "trusted_hosts"):
             overrides[field] = tuple(item.strip() for item in raw.split(",") if item.strip())
         else:
             overrides[field] = raw
@@ -312,10 +328,10 @@ def _resolve_jwt_secret(values: Mapping[str, Any], env: Mapping[str, str]) -> st
         ) from exc
 
 
-def _restrict_permissions(path: Path) -> None:
-    """Limita el acceso al archivo a su propietario (mejor esfuerzo)."""
+def _restrict_permissions(path: Path, mode: int = 0o600) -> None:
+    """Limita el acceso al archivo o directorio a su propietario (mejor esfuerzo)."""
     with contextlib.suppress(OSError):
-        path.chmod(0o600)
+        path.chmod(mode)
 
 
 def _as_tuple(value: object) -> tuple[str, ...]:

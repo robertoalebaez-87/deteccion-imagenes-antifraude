@@ -18,11 +18,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .. import __version__
 from ..container import Container
 from ..domain.errors import PlatformError
 from ..settings import Settings, load_settings
+from .csrf import SameOriginMiddleware
+from .observability import RequestContextMiddleware
 from .routers import (
     ai,
     alerts,
@@ -35,8 +38,11 @@ from .routers import (
     legacy,
     predict,
     reports,
+    spelling,
     system,
     users,
+    watchlist,
+    webhooks,
 )
 from .schemas import SaludResponse
 from .security_headers import SecurityHeadersMiddleware
@@ -74,6 +80,7 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         resolved.startup()
         app.state.container = resolved
+        resolved.analysis.warm_up()
         try:
             yield
         finally:
@@ -87,9 +94,9 @@ def create_app(
         ),
         version=__version__,
         lifespan=lifespan,
-        docs_url="/api/docs",
-        redoc_url="/api/redoc",
-        openapi_url="/api/openapi.json",
+        docs_url="/api/docs" if resolved.settings.docs_enabled else None,
+        redoc_url="/api/redoc" if resolved.settings.docs_enabled else None,
+        openapi_url="/api/openapi.json" if resolved.settings.docs_enabled else None,
         openapi_tags=_TAGS,
         contact={"name": "Equipo antifraude"},
         license_info={"name": "MIT"},
@@ -104,11 +111,21 @@ def create_app(
             allow_methods=["*"],
             allow_headers=["*"],
         )
+    if resolved.settings.trusted_hosts:
+        app.add_middleware(
+            TrustedHostMiddleware,
+            allowed_hosts=list(resolved.settings.trusted_hosts),
+        )
 
     _register_errors(app)
     _register_routes(app)
     _register_openapi(app, resolved.settings)
     app.add_middleware(SecurityHeadersMiddleware, hsts=resolved.settings.cookie_secure)
+    app.add_middleware(
+        SameOriginMiddleware,
+        cookie_name=resolved.settings.cookie_name,
+    )
+    app.add_middleware(RequestContextMiddleware)
     return app
 
 
@@ -154,6 +171,9 @@ def _register_routes(app: FastAPI) -> None:
     app.include_router(audit.router, prefix="/api")
     app.include_router(reports.router, prefix="/api")
     app.include_router(users.router, prefix="/api")
+    app.include_router(watchlist.router, prefix="/api")
+    app.include_router(webhooks.router, prefix="/api")
+    app.include_router(spelling.router, prefix="/api")
     # Compatibilidad: mismos paths y forma de respuesta que el piloto.
     app.include_router(legacy.router)
 

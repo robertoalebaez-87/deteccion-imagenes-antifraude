@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
@@ -71,6 +71,16 @@ class HashCandidate:
     status: str
     result: str
     decision: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class PurgeCandidate:
+    """Caso cuya evidencia supero su periodo de retencion."""
+
+    case_id: str
+    created_at: datetime
+    retention_days: int
+    expires_at: datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -281,6 +291,54 @@ class CaseRepository:
             ).fetchall()
         return [_case_from_row(row) for row in rows]
 
+    def purge_candidates(self, now: datetime, *, limit: int = 100) -> list[PurgeCandidate]:
+        """Casos sin purgar cuya retencion ya vencio, del mas antiguo al mas nuevo."""
+        with self._database.connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT id, created_at, retention_days
+                  FROM cases
+                 WHERE purged_at IS NULL
+                 ORDER BY created_at ASC
+                 LIMIT ?
+                """,
+                (max(1, int(limit)),),
+            ).fetchall()
+        candidates: list[PurgeCandidate] = []
+        for row in rows:
+            created = parse_iso(row["created_at"])
+            if created is None:
+                continue
+            days = int(row["retention_days"])
+            expires = _purge_expiry(created, days)
+            if expires <= now:
+                candidates.append(
+                    PurgeCandidate(
+                        case_id=str(row["id"]),
+                        created_at=created,
+                        retention_days=days,
+                        expires_at=expires,
+                    )
+                )
+        return candidates
+
+    def mark_purged(self, case_ids: list[str], now: datetime) -> int:
+        """Marca evidencias eliminadas y borra sus rutas; no toca el historial."""
+        if not case_ids:
+            return 0
+        placeholders = ", ".join("?" for _ in case_ids)
+        with self._database.connect() as connection:
+            cursor = connection.execute(
+                f"""
+                UPDATE cases
+                   SET purged_at = ?, original_path = NULL, heatmap_path = NULL
+                 WHERE id IN ({placeholders}) AND purged_at IS NULL
+                """,
+                [to_iso(now), *case_ids],
+            )
+            connection.commit()
+            return int(cursor.rowcount or 0)
+
     def update_workflow(self, case_id: str, **fields: Any) -> Case | None:
         """Actualiza columnas del flujo de revision (lista blanca explicita)."""
         unknown = set(fields) - _WORKFLOW_COLUMNS
@@ -476,6 +534,11 @@ class CaseRepository:
                 "SELECT * FROM cases ORDER BY created_at DESC LIMIT ?", (limit,)
             ).fetchall()
         return [_case_from_row(row) for row in rows]
+
+
+def _purge_expiry(created_at: datetime, retention_days: int) -> datetime:
+    """Fecha en que la evidencia de un caso deja de retenerse."""
+    return created_at + timedelta(days=max(1, int(retention_days)))
 
 
 def _where(query: CaseQuery) -> tuple[str, list[Any]]:

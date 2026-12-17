@@ -26,6 +26,10 @@ coverage.xml
 # Artefactos pesados / datos (revisar caso a caso)
 data/raw/
 data/processed/
+data/splits_manifest.json
+data/scores.json
+/real/
+/fake/
 artifacts/
 *.h5
 *.pt

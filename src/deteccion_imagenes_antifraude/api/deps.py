@@ -47,9 +47,15 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 
 
 def require(permission: str) -> Callable[[User], User]:
-    """Fabrica una dependencia que exige un permiso atomico."""
+    """Fabrica una dependencia que exige un permiso atomico.
+
+    Si la cuenta conserva una contrasena temporal, solo puede consultar su
+    perfil y cambiarla: el resto de operaciones queda bloqueado en el servidor.
+    """
 
     def dependency(user: User = Depends(get_current_user)) -> User:
+        if user.must_change_password:
+            raise PermissionDeniedError("debes cambiar la contrasena temporal antes de operar")
         if not has_permission(user.role, permission):
             raise PermissionDeniedError(
                 f"el rol {user.role.label.lower()} no tiene el permiso '{permission}'"

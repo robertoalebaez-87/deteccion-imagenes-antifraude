@@ -55,6 +55,7 @@ _HEADINGS = {
     "cases": "Bandeja de revisión",
     "audit": "Historial inmutable",
     "team": "Usuarios y roles",
+    "watchlist": "Listas de vigilancia",
     "system": "Capacidades del despliegue",
     "bi": "Inteligencia de la operación",
     "operations": "Operación en tiempo real",
@@ -312,7 +313,8 @@ def _go(page: Any, base_url: str, route: str) -> None:
         page.reload()
         page.wait_for_selector("#app:not([hidden])")
     page.goto(f"{base_url}/#/{route}")
-    expect(page.locator("#view h1")).to_have_text(_HEADINGS[route])
+    # Margen amplio: en CI una vista con gráficos puede tardar en pintar.
+    expect(page.locator("#view h1")).to_have_text(_HEADINGS[route], timeout=15_000)
     page.wait_for_function("() => !document.querySelector('#view .skeleton')")
     expect(page.locator(".toast--error")).to_have_count(0)
     if directory := os.environ.get("QA_SCREENSHOTS_DIR"):
@@ -352,6 +354,13 @@ def _unique_case_image(image: Path) -> Path:
     return target
 
 
+def _csrf_headers(page: Any) -> dict[str, str]:
+    """Cabecera CSRF para peticiones de API fuera del navegador."""
+    cookies = page.context.cookies()
+    token = next((item["value"] for item in cookies if item["name"] == "antifraude_csrf"), "")
+    return {"X-CSRF-Token": token} if token else {}
+
+
 def _create_case(page: Any, base_url: str, image: Path) -> str:
     _go(page, base_url, "analyze")
     page.set_input_files("[data-file]", str(_unique_case_image(image)))
@@ -363,7 +372,11 @@ def _create_case(page: Any, base_url: str, image: Path) -> str:
         page.click("[data-run]")
     case_id = response_info.value.json()["case"]["id"]
     expect(page.locator("[data-result] .card__head h2")).to_have_text(case_id)
-    expect(page.locator("[data-result] [data-gauge] svg")).to_be_visible()
+    gauge = page.locator("[data-result] [data-gauge] svg.gauge")
+    expect(gauge).to_be_visible()
+    # Medidor circular: riel completo centrado y marca del umbral.
+    expect(gauge.locator("circle.gauge__track")).to_have_count(1)
+    expect(gauge.locator(".gauge__threshold")).to_have_count(1)
     return case_id
 
 
@@ -494,6 +507,7 @@ def test_casos_filtra_por_responsable(
             "role": "analyst",
             "password": "Analista2026!",
         },
+        headers=_csrf_headers(page),
     )
     assert created.ok, created.text()
 
@@ -1257,7 +1271,7 @@ def test_auditor_comenta_y_valida(
                 "decision": "fake",
             }
         ),
-        headers={"Content-Type": "application/json"},
+        headers={**_csrf_headers(page), "Content-Type": "application/json"},
     )
     assert closed.ok, closed.text()
 
@@ -1270,6 +1284,7 @@ def test_auditor_comenta_y_valida(
             "role": "auditor",
             "password": "Auditor2026!",
         },
+        headers=_csrf_headers(page),
     )
     assert created.ok, created.text()
 
@@ -1363,7 +1378,7 @@ def test_pestanas_del_caso_son_accesibles_por_teclado(
     _open_case(page, case_id)
 
     tabs = page.get_by_role("dialog", name="Detalle del caso").get_by_role("tab")
-    expect(tabs).to_have_count(7)
+    expect(tabs).to_have_count(9)
     expect(tabs.nth(0)).to_have_attribute("aria-selected", "true")
     expect(page.locator("[data-panel='1']")).to_have_attribute("role", "tabpanel")
 
@@ -1375,8 +1390,8 @@ def test_pestanas_del_caso_son_accesibles_por_teclado(
     expect(page.locator("[data-panel='1']")).to_be_hidden()
 
     page.keyboard.press("End")
-    expect(tabs.nth(6)).to_have_attribute("aria-selected", "true")
-    expect(page.locator("[data-panel='7']")).to_be_visible()
+    expect(tabs.nth(8)).to_have_attribute("aria-selected", "true")
+    expect(page.locator("[data-panel='9']")).to_be_visible()
 
 
 def test_el_foco_no_escapa_del_modal(page: Any, base_url: str, sample_image: Path) -> None:
@@ -1425,3 +1440,51 @@ def test_vistas_sin_desbordamiento_horizontal_movil(page: Any, base_url: str) ->
             assert overflow <= 1, f"{route} desborda {overflow}px en 390px de ancho"
     finally:
         page.set_viewport_size({"width": 1440, "height": 900})
+
+
+def test_bi_tema_oscuro_sin_errores(
+    browser_errors: list[str], page: Any, base_url: str, sample_image: Path
+) -> None:
+    # Arrange: un caso y tema oscuro persistido.
+    _create_case(page, base_url, sample_image)
+    _go(page, base_url, "bi")
+    page.click("#theme-toggle")
+    expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+
+    # Act: todas las vistas de inteligencia se pintan en oscuro.
+    for route in ("operations", "risk", "model", "trends", "timeline", "explorer"):
+        _go(page, base_url, route)
+
+    # Assert: sin errores de consola ni de red; regresa al tema claro.
+    assert browser_errors == [], "\n".join(browser_errors)
+    page.click("#theme-toggle")
+    expect(page.locator("html")).to_have_attribute("data-theme", "light")
+
+
+def test_watchlist_crea_y_elimina(page: Any, base_url: str) -> None:
+    _go(page, base_url, "watchlist")
+    page.select_option("[data-form] [name='entry_type']", "domain")
+    page.fill("[data-form] [name='value']", "demo.ejemplo.test")
+    page.fill("[data-form] [name='label']", "Demo E2E")
+    page.click("[data-form] [data-submit]")
+    expect(page.locator("[data-table]")).to_contain_text("demo.ejemplo.test")
+
+    page.on("dialog", lambda dialog: dialog.accept())
+    page.click("[data-delete]")
+    expect(page.locator("[data-table]")).not_to_contain_text("demo.ejemplo.test")
+
+
+def test_ortografia_sugiere_en_observaciones(page: Any, base_url: str, sample_image: Path) -> None:
+    case_id = _create_case(page, base_url, sample_image)
+    _go(page, base_url, "cases")
+    _open_case(page, case_id)
+    modal = page.get_by_role("dialog", name="Detalle del caso")
+    modal.locator("[data-tab='6']").click()
+    form = modal.locator("[data-note-form]")
+    expect(form).to_be_visible()
+    form.locator("textarea[name='note']").fill("holaa equipo")
+    form.locator("[data-spelling-check]").click()
+    apply = form.locator("[data-apply]").first
+    expect(apply).to_be_visible()
+    apply.click()
+    expect(form.locator("textarea[name='note']")).to_have_value("hola equipo")

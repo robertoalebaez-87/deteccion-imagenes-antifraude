@@ -14,11 +14,13 @@ import {
   setBusy,
   toast,
 } from "./components.js";
+import { attachSpelling } from "./spelling.js";
 import { openCaseDetail, renderCases } from "./views/cases.js";
 import { renderDashboard } from "./views/dashboard.js";
 import { renderAnalyze } from "./views/analyze.js";
 import { renderAudit } from "./views/audit.js";
 import { renderSystem, renderTeam } from "./views/team.js";
+import { renderWatchlist } from "./views/watchlist.js";
 import { renderBiOverview, renderOperations, renderRisk } from "./views/intelligence.js";
 import { renderModel, renderTimeline, renderTrends } from "./views/analytics.js";
 import { renderExplorer } from "./views/explorer.js";
@@ -107,6 +109,13 @@ const ROUTES = {
     icon: "users",
     permission: PERMISSIONS.usersManage,
     render: renderTeam,
+  },
+  watchlist: {
+    title: "Listas de vigilancia",
+    group: "Gobierno",
+    icon: "risk",
+    permission: PERMISSIONS.watchlistManage,
+    render: renderWatchlist,
   },
   system: {
     title: "Sistema",
@@ -248,6 +257,7 @@ function wireLogin() {
     const data = new FormData(form);
     const email = String(data.get("email") || "").trim();
     const password = String(data.get("password") || "");
+    const otp = String(data.get("otp") || "").trim();
     if (!email || !password) {
       errorBox.textContent = "Completa correo y contraseña.";
       errorBox.hidden = false;
@@ -255,7 +265,7 @@ function wireLogin() {
     }
     setBusy(submit, true);
     try {
-      const session = await api.login(email, password);
+      const session = await api.login(email, password, otp);
       form.reset();
       await startSession(session.user);
       if (location.hash === "" || location.hash === "#/") {
@@ -465,6 +475,7 @@ function wireShell() {
     dropdown.hidden = true;
     userMenu.setAttribute("aria-expanded", "false");
     if (action === "password") openPasswordModal(false);
+    if (action === "mfa") openMfaModal();
     if (action === "logout") await logout();
   });
 
@@ -1288,6 +1299,129 @@ function openPasswordModal(forced) {
   });
 }
 
+/* --------------------------------------------------------------------- MFA */
+function openMfaModal() {
+  const enabled = Boolean(state.user?.mfa_enabled);
+  const body = document.createElement("div");
+  body.innerHTML = enabled
+    ? `
+      <p class="muted" style="font-size:12.5px;margin-bottom:12px">
+        MFA está activo. Para desactivarlo confirma tu contraseña y un código del
+        autenticador (o uno de recuperación).
+      </p>
+      <label class="field">
+        <span class="field__label">Contraseña actual</span>
+        <input class="input" name="password" type="password" autocomplete="current-password" required />
+      </label>
+      <label class="field" style="margin-top:12px">
+        <span class="field__label">Código MFA</span>
+        <input class="input" name="code" inputmode="numeric" autocomplete="one-time-code" required />
+      </label>
+      <p class="form-error" data-error hidden></p>
+    `
+    : `
+      <p class="muted" style="font-size:12.5px;margin-bottom:12px">
+        Agrega un segundo factor con cualquier aplicación autenticadora
+        (Google Authenticator, Authy, 1Password…).
+      </p>
+      <div data-setup hidden>
+        <p class="field__label">Secreto</p>
+        <code data-secret style="display:block;padding:8px;background:var(--surface-2);border-radius:6px;overflow-wrap:anywhere"></code>
+        <p class="field__label" style="margin-top:10px">URI otpauth</p>
+        <code data-uri style="display:block;font-size:11px;overflow-wrap:anywhere"></code>
+        <label class="field" style="margin-top:12px">
+          <span class="field__label">Código de 6 dígitos</span>
+          <input class="input" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" />
+        </label>
+      </div>
+      <div data-recovery hidden>
+        <p class="field__label">Guarda estos códigos de recuperación (solo se muestran una vez):</p>
+        <pre data-codes style="white-space:pre-wrap;padding:10px;background:var(--surface-2);border-radius:6px"></pre>
+      </div>
+      <p class="form-error" data-error hidden></p>
+    `;
+
+  const dialog = openModal({
+    title: "Autenticación en dos pasos",
+    subtitle: enabled ? "MFA activo" : "MFA inactivo",
+    body,
+    footer: enabled
+      ? '<button class="btn" data-cancel type="button">Cancelar</button><button class="btn btn--warn" data-disable type="button">Desactivar</button>'
+      : '<button class="btn" data-cancel type="button">Cancelar</button><button class="btn btn--primary" data-start type="button">Generar secreto</button><button class="btn btn--primary" data-enable type="button" hidden>Confirmar</button>',
+  });
+  const errorBox = body.querySelector("[data-error]");
+  const fail = (message) => {
+    errorBox.textContent = message;
+    errorBox.hidden = false;
+  };
+  dialog.element.querySelector("[data-cancel]").addEventListener("click", dialog.close);
+
+  if (enabled) {
+    dialog.element.querySelector("[data-disable]").addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      const password = body.querySelector("input[name='password']").value;
+      const code = body.querySelector("input[name='code']").value.trim();
+      if (!password || !code) {
+        fail("Completa contraseña y código.");
+        return;
+      }
+      setBusy(button, true);
+      try {
+        await api.mfaDisable(password, code);
+        state.user.mfa_enabled = false;
+        toast("Autenticación en dos pasos desactivada.", "ok");
+        dialog.close();
+        await context.refreshUser();
+      } catch (error) {
+        fail(error.message);
+        setBusy(button, false);
+      }
+    });
+    return;
+  }
+
+  const start = dialog.element.querySelector("[data-start]");
+  const enable = dialog.element.querySelector("[data-enable]");
+  const setup = body.querySelector("[data-setup]");
+  const recovery = body.querySelector("[data-recovery]");
+  start.addEventListener("click", async () => {
+    setBusy(start, true);
+    try {
+      const result = await api.mfaSetup();
+      body.querySelector("[data-secret]").textContent = result.secret;
+      body.querySelector("[data-uri]").textContent = result.otpauth_url;
+      setup.hidden = false;
+      start.hidden = true;
+      enable.hidden = false;
+      body.querySelector("input[name='code']").focus();
+    } catch (error) {
+      fail(error.message);
+      setBusy(start, false);
+    }
+  });
+  enable.addEventListener("click", async () => {
+    const code = body.querySelector("input[name='code']").value.trim();
+    if (!code) {
+      fail("Escribe el código del autenticador.");
+      return;
+    }
+    setBusy(enable, true);
+    try {
+      const result = await api.mfaEnable(code);
+      setup.hidden = true;
+      enable.hidden = true;
+      recovery.hidden = false;
+      body.querySelector("[data-codes]").textContent = result.recovery_codes.join("\n");
+      state.user.mfa_enabled = true;
+      toast("Autenticación en dos pasos activada.", "ok");
+      await context.refreshUser();
+    } catch (error) {
+      fail(error.message);
+      setBusy(enable, false);
+    }
+  });
+}
+
 /* -------------------------------------------------------- búsqueda global */
 const globalSearch = document.getElementById("global-search");
 if (globalSearch) {
@@ -1296,6 +1430,18 @@ if (globalSearch) {
     if (value) sessionStorage.setItem("antifraude:search", value);
   });
 }
+
+/* ------------------------------------------------------------ ortografía */
+let spellingFrame = 0;
+const spellingObserver = new MutationObserver(() => {
+  if (spellingFrame) return;
+  spellingFrame = requestAnimationFrame(() => {
+    spellingFrame = 0;
+    attachSpelling(document);
+  });
+});
+spellingObserver.observe(document.body, { childList: true, subtree: true });
+attachSpelling(document);
 
 /* --------------------------------------------------------------- arranque */
 boot();

@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from ..domain.detection import DetectionContext, DetectionRegistry, DetectionSignal
 from ..domain.enums import DetectionStatus
+from .document_service import check_document
+from .ocr_service import OcrService
 
 
 class AiGeneratedDetector:
@@ -252,6 +254,76 @@ class SuspiciousAlterationDetector:
         )
 
 
+class DocumentConsistencyDetector:
+    """Contradicciones internas en documentos leidos por OCR."""
+
+    key = "document_consistency"
+    label = "Consistencia documental (OCR)"
+    description = "Extrae el texto con OCR y busca totales, fechas y campos contradictorios."
+
+    def __init__(self, ocr: OcrService | None = None) -> None:
+        self._ocr = ocr or OcrService()
+
+    @property
+    def available(self) -> bool:
+        return self._ocr.available
+
+    def detect(self, context: DetectionContext) -> DetectionSignal:
+        result = self._ocr.extract(context.image_path)
+        if result is None:
+            return DetectionSignal(
+                key=self.key,
+                label=self.label,
+                status=DetectionStatus.NOT_AVAILABLE,
+                score=None,
+                confidence=None,
+                source="ocr",
+                detail=(
+                    "El motor OCR no esta instalado. Instala el extra: uv sync --extra document"
+                ),
+            )
+        report = check_document(result.text, [line.confidence for line in result.lines])
+        if report["text_chars"] < 20:
+            status = DetectionStatus.NOT_APPLICABLE
+            detail = (
+                "No se reconocio texto suficiente: la imagen no parece un documento "
+                "o el OCR no lo pudo leer."
+            )
+        elif report["confidence"] < 0.5:
+            status = DetectionStatus.INCONCLUSIVE
+            detail = (
+                f"OCR de baja calidad (confianza media {report['confidence']:.2f}); "
+                "el resultado no es fiable."
+            )
+        elif report["findings"]:
+            status = DetectionStatus.SUSPICIOUS
+            labels = ", ".join(str(item["label"]) for item in report["findings"])
+            detail = (
+                f"Contradicciones internas: {labels}. Son indicios para revision "
+                "humana, no un veredicto."
+            )
+        else:
+            status = DetectionStatus.NOT_DETECTED
+            detail = (
+                "Sin contradicciones internas en el texto reconocido; esto no prueba autenticidad."
+            )
+        evidence_lines = [f"{item['label']}: {item['detail']}" for item in report["findings"][:4]]
+        evidence_lines.append(
+            f"Lineas OCR: {report['lines']} · confianza media: {report['confidence']:.2f}"
+        )
+        evidence = tuple(evidence_lines)
+        return DetectionSignal(
+            key=self.key,
+            label=self.label,
+            status=status,
+            score=report["risk"] if status is DetectionStatus.SUSPICIOUS else None,
+            confidence=report["confidence"] if report["lines"] else None,
+            source="ocr + reglas documentales",
+            detail=detail,
+            evidence=evidence,
+        )
+
+
 def build_default_registry() -> DetectionRegistry:
     """Registra los detectores disponibles por defecto."""
     registry = DetectionRegistry()
@@ -260,4 +332,5 @@ def build_default_registry() -> DetectionRegistry:
     registry.register(FaceSwapDetector())
     registry.register(DigitalManipulationDetector())
     registry.register(SuspiciousAlterationDetector())
+    registry.register(DocumentConsistencyDetector())
     return registry
