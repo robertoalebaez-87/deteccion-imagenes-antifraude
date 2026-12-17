@@ -44,7 +44,13 @@ _REDIRECT_CODES = frozenset({301, 302, 303, 307, 308})
 _MAX_REDIRECTS = 3
 _MAX_PIXELS = 40_000_000
 _CHUNK = 64 * 1024
-_USER_AGENT = "AntifraudeEvidence/1.0"
+_USER_AGENT = (
+    "Mozilla/5.0 (compatible; AntifraudeEvidence/1.0; "
+    "+https://github.com/robertoalebaez-87/deteccion-imagenes-antifraude)"
+)
+# Muchos servidores devuelven 406 si el Accept no admite su tipo real
+# (una página HTML, por ejemplo); la validación de imagen ocurre después.
+_ACCEPT = "image/avif,image/webp,image/apng,image/*,*/*;q=0.8"
 
 AddressCheck = Callable[[ipaddress.IPv4Address | ipaddress.IPv6Address], bool]
 
@@ -101,7 +107,7 @@ class UrlImageFetcher:
                 target = _parse_target(urljoin(target.url, location))
                 continue
             if status != 200:
-                raise ValidationError(f"no se pudo descargar la imagen (HTTP {status})")
+                raise ValidationError(_status_message(status))
             return _build_image(target.url, headers, payload, self._max_bytes)
         raise ValidationError("la URL genera demasiadas redirecciones")
 
@@ -155,7 +161,8 @@ class UrlImageFetcher:
                 target.request_path,
                 headers={
                     "User-Agent": _USER_AGENT,
-                    "Accept": "image/jpeg,image/png,image/webp,image/*",
+                    "Accept": _ACCEPT,
+                    "Accept-Language": "es,en;q=0.8",
                     "Accept-Encoding": "identity",
                 },
             )
@@ -260,6 +267,26 @@ def _parse_target(url: str) -> _Target:
         port=port or (443 if scheme == "https" else 80),
         request_path=path,
     )
+
+
+def _status_message(status: int) -> str:
+    """Explica el fallo HTTP sin ocultar el código."""
+    if status in (401, 403):
+        return (
+            f"el servidor rechazó la descarga (HTTP {status}): requiere sesión "
+            "o bloquea clientes automáticos"
+        )
+    if status == 406:
+        return (
+            "el servidor rechazó la petición (HTTP 406): puede que la URL no sea "
+            "una imagen directa o que exija navegador/sesión. Descarga la imagen "
+            "y súbela como archivo"
+        )
+    if status == 404:
+        return "la URL no existe (HTTP 404)"
+    if status == 429:
+        return "el servidor limitó las peticiones (HTTP 429); espera e intenta de nuevo"
+    return f"no se pudo descargar la imagen (HTTP {status})"
 
 
 def _build_image(
